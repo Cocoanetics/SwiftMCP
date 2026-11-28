@@ -47,6 +47,10 @@ final class NIOHTTPServerAdapter: @unchecked Sendable {
     static let slowHandlerWarningDelay: TimeInterval = 5
 
     init(engine: any MCPHTTPEngine, logger: Logger) {
+        // Event-loop threads inherit this mask, so their writev returns EPIPE
+        // even if libcurl's sigpipe_restore later puts SIG_DFL back. NIO
+        // ignores SIGPIPE only once and cannot pass MSG_NOSIGNAL to writev.
+        POSIXSignalShield.ignoreSIGPIPEOnThisThread()
         self.engine = engine
         self.logger = logger
         self.connections = NIOConnectionRegistry(logger: logger)

@@ -88,12 +88,10 @@ struct HTTPTransportLifecycleTests {
         #else
         let (iterations, churnThreads) = (15, 4)
         #endif
-        for iteration in 0..<iterations {
-            ProcessDeathDiagnostics.checkpoint("churn \(iteration): starting transport")
+        for _ in 0..<iterations {
             let transport = HTTPSSETransport(server: Calculator(), host: "127.0.0.1", port: 0)
             try await transport.start()
             let port = transport.port
-            ProcessDeathDiagnostics.checkpoint("churn \(iteration): listening on \(port), starting churn")
             let churn = ConnectionChurn(port: port, threads: churnThreads)
             churn.start()
             // The time limit cancels this task: the churn threads ignore task
@@ -101,9 +99,7 @@ struct HTTPTransportLifecycleTests {
             defer { churn.stop() }
             do {
                 try await Task.sleep(nanoseconds: 2_000_000)
-                ProcessDeathDiagnostics.checkpoint("churn \(iteration): stopping transport")
                 try await transport.stop()
-                ProcessDeathDiagnostics.checkpoint("churn \(iteration): transport stopped")
             } catch {
                 try? await transport.stop()
                 throw error
