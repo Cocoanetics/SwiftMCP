@@ -83,7 +83,8 @@ struct MCPEventStreamOrderingTests {
     func overlappingEmitsStayOrdered() async throws {
         let server = GatedLogStreamServer()
         let subscription = await server.eventStreamRegistry.register(
-            id: .integer(1), run: UUID(), principal: "p", name: "tick", filter: .object([:]), capacity: 16
+            MCPEventStreamSpec(id: .integer(1), run: UUID(), principal: "p", name: "tick", filter: .object([:])),
+            capacity: 16
         )
 
         // The first emit parks inside its log append; the second must not overtake it.

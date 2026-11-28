@@ -62,6 +62,17 @@ enum MCPEventStreamEnd: Sendable, Equatable {
     case closed
 }
 
+/// What a stream registers for.
+struct MCPEventStreamSpec: Sendable {
+    /// The `events/stream` request id.
+    let id: JSONRPCID
+    /// The stream's run, stable across overflow re-registrations.
+    let run: UUID
+    let principal: String
+    let name: String
+    let filter: JSONValue
+}
+
 /// One stream's registration: its buffer and why the registry ended it.
 struct MCPEventStreamSubscription: Sendable {
     let token: UUID
@@ -146,15 +157,8 @@ actor MCPEventStreamRegistry {
         runs.removeValue(forKey: run)?.forEach { $0.resume() }
     }
 
-    /// Registers a stream; occurrences of `name` matching `filter` are buffered for it from now on.
-    func register(
-        id: JSONRPCID,
-        run: UUID,
-        principal: String,
-        name: String,
-        filter: JSONValue,
-        capacity: Int
-    ) -> MCPEventStreamSubscription {
+    /// Registers a stream; occurrences of its event matching its filter are buffered for it from now on.
+    func register(_ stream: MCPEventStreamSpec, capacity: Int) -> MCPEventStreamSubscription {
         let token = UUID()
         let ending = MCPEventStreamEnding()
         let (items, continuation) = AsyncStream.makeStream(
@@ -162,11 +166,11 @@ actor MCPEventStreamRegistry {
             bufferingPolicy: .bufferingOldest(max(1, capacity))
         )
         entries[token] = Entry(
-            id: id,
-            run: run,
-            principal: principal,
-            name: name,
-            filter: filter,
+            id: stream.id,
+            run: stream.run,
+            principal: stream.principal,
+            name: stream.name,
+            filter: stream.filter,
             send: {
                 if case .dropped = continuation.yield($0) { return false }
                 return true

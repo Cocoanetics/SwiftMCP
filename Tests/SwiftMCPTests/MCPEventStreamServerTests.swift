@@ -252,7 +252,8 @@ struct MCPEventStreamOverflowTests {
     func registryOverflow() async throws {
         let registry = MCPEventStreamRegistry()
         let subscription = await registry.register(
-            id: .integer(1), run: UUID(), principal: "p", name: "e", filter: .object([:]), capacity: 2
+            MCPEventStreamSpec(id: .integer(1), run: UUID(), principal: "p", name: "e", filter: .object([:])),
+            capacity: 2
         )
         for index in 1...3 {
             await registry.publish(MCPEventLogRecord(

@@ -249,7 +249,7 @@ struct MCPEventStreamRunner: Sendable {
         let lock = registry.publishLock
         await lock.acquire()
         let subscription = await registry.register(
-            id: id, run: run, principal: principal, name: params.name, filter: params.arguments,
+            MCPEventStreamSpec(id: id, run: run, principal: principal, name: params.name, filter: params.arguments),
             capacity: configuration.bufferCapacity
         )
         do {
