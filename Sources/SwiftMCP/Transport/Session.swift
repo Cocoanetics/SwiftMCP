@@ -95,7 +95,16 @@ public actor Session {
     /// Cancellations that raced ahead of their request's registration
     /// (dispatch tasks are unordered); consumed on registration so the
     /// request is cancelled the moment it registers.
-    private var pendingCancellations: Set<JSONRPCID> = []
+    internal var pendingCancellations: Set<JSONRPCID> = []
+
+    /// Live `events/stream` push streams of this session, keyed by request id:
+    /// they outlive their request's dispatch (see `MCPServer+EventStream.swift`),
+    /// so `notifications/cancelled` has to find them here.
+    internal var eventStreams: [JSONRPCID: EventStreamRegistration] = [:]
+
+    /// Streamable HTTP request streams whose client already went, so a push
+    /// stream that registers on one late is cancelled at once.
+    internal var closedRequestStreams: Set<UUID> = []
 
     /// Marked once the client is disconnected (``Transport/disconnect(_:)``) —
     /// from any isolation, so that the session manager marks it before anything
@@ -306,6 +315,7 @@ public actor Session {
     /// This prevents continuation leaks when sessions are disconnected.
     internal func cancelAllWaitingTasks() {
         responses.failAll()
+        cancelEventStreams()
     }
 
     // MARK: - In-Flight Request Cancellation
@@ -346,6 +356,7 @@ public actor Session {
             cancelledRequestIDs.insert(id)
             cancel()
         }
+        cancelEventStreams()
     }
 
     /// Cancels the in-flight request with the given id. The request's task
@@ -355,6 +366,10 @@ public actor Session {
     /// reused within a session, so retention cannot misfire. A completed id
     /// is a no-op, as the MCP cancellation spec requires.
     public func cancelInFlightRequest(id: JSONRPCID) {
+        if let stream = eventStreams.removeValue(forKey: id) {
+            stream.cancel()
+            return
+        }
         if let cancel = inFlightRequests.removeValue(forKey: id) {
             cancelledRequestIDs.insert(id)
             cancel()

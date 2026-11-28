@@ -32,15 +32,15 @@ extension MCPServer {
     }
 }
 
-// MARK: - Shared checks, events/poll and events/stream (modern only)
+// MARK: - Shared checks and events/poll (modern only)
 extension MCPServer {
 
-    fileprivate func eventsError(_ id: JSONRPCID?, _ code: Int, _ message: String) -> JSONRPCMessage {
+    internal func eventsError(_ id: JSONRPCID?, _ code: Int, _ message: String) -> JSONRPCMessage {
         JSONRPCMessage.errorResponse(id: id, error: .init(code: code, message: message))
     }
 
     /// Resolves the provider when the request is on a modern revision with events.
-    fileprivate func eventsProvider(for request: JSONRPCMessage.JSONRPCRequestData) async -> (any MCPEventProviding)? {
+    internal func eventsProvider(for request: JSONRPCMessage.JSONRPCRequestData) async -> (any MCPEventProviding)? {
         guard let profile = await RequestContext.current?.modernProfile, profile.has(.events),
               let provider = self as? MCPEventProviding,
               await serverDeclaresEvents() else { return nil }
@@ -49,7 +49,7 @@ extension MCPServer {
 
     /// Whether the caller has an identity. Event delivery is scoped to
     /// authenticated callers, the same rule for subscribe, poll and stream.
-    fileprivate func eventsCallerIsAuthenticated() async -> Bool {
+    internal func eventsCallerIsAuthenticated() async -> Bool {
         await MCPTaskPrincipal.current().rawValue != "anonymous"
     }
 
@@ -70,7 +70,7 @@ extension MCPServer {
     }
 
     /// Resolves the event `name` and checks `mode` and the filter `arguments`.
-    fileprivate func resolveEvent(
+    internal func resolveEvent(
         _ name: String,
         arguments: JSONValue,
         mode: String,
@@ -168,35 +168,14 @@ extension MCPServer {
         )
     }
 
-    /// Handles `events/stream`. Validates the request like poll does; push
-    /// delivery itself is not implemented yet, so a valid request is answered
-    /// `-32026` for the `push` mode and clients fall back to polling.
-    internal func handleEventsStream(_ request: JSONRPCMessage.JSONRPCRequestData) async -> JSONRPCMessage {
-        guard let provider = await eventsProvider(for: request) else {
-            return eventsError(request.id, -32601, "Method not found")
-        }
-        guard await eventsCallerIsAuthenticated() else {
-            return eventsError(request.id, -32600, "Event streams require an authenticated caller")
-        }
-        guard let params = try? request.params?.decoded(EventsStreamParams.self) else {
-            return eventsError(request.id, -32602, "Invalid params")
-        }
-        if case .failure(let error) = await resolveEvent(
-            params.name, arguments: params.arguments, mode: "push", provider: provider
-        ) {
-            return JSONRPCMessage.errorResponse(id: request.id, error: error)
-        }
-        return JSONRPCMessage.errorResponse(id: request.id, error: Self.unsupportedDeliveryMode("push"))
-    }
-
     /// Routes the `events/*` methods; `nil` when `request` is not one of them.
+    /// `events/stream` is answered later (or never) and is routed by `handleRequest`.
     internal func dispatchEventsRequest(_ request: JSONRPCMessage.JSONRPCRequestData) async -> JSONRPCMessage? {
         switch request.method {
         case MCPEventsExtension.listMethod: return await handleEventsList(request)
         case MCPEventsExtension.subscribeMethod: return await handleEventsSubscribe(request)
         case MCPEventsExtension.unsubscribeMethod: return await handleEventsUnsubscribe(request)
         case MCPEventsExtension.pollMethod: return await handleEventsPoll(request)
-        case MCPEventsExtension.streamMethod: return await handleEventsStream(request)
         default: return nil
         }
     }
@@ -216,10 +195,13 @@ extension MCPServer {
 
     /// Revocation hook: drops every webhook subscription owned by `principal`
     /// (for example after its token was revoked) and returns the removed records.
+    /// The principal's live `events/stream` push streams are terminated too.
     @discardableResult
     public func revokeEventSubscriptions(forPrincipal principal: String) async throws -> [MCPEventSubscription] {
         guard let provider = self as? MCPEventProviding else { return [] }
-        return try await provider.eventSubscriptionStore.revoke(principal: Self.eventPrincipalDigest(principal))
+        let digest = Self.eventPrincipalDigest(principal)
+        await provider.eventStreamRegistry.close(principal: digest)
+        return try await provider.eventSubscriptionStore.revoke(principal: digest)
     }
 
     /// The caller's stored principal, or `nil` when the request is unauthenticated.

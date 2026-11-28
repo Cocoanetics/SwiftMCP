@@ -27,6 +27,9 @@ public protocol MCPEventProviding {
     /// Most occurrences one `events/poll` returns, whatever `maxEvents` asks for.
     var eventPollMaxEvents: Int { get }
 
+    /// Heartbeat range, per-stream buffer and clock of `events/stream` push delivery.
+    var eventStreamConfiguration: MCPEventStreamConfiguration { get }
+
     #if Server
     /// URL policy, transport and retry limits used by ``emit(_:_:eventId:attributes:)``.
     /// Defaults to HTTPS-only delivery to public addresses.
@@ -49,11 +52,27 @@ extension MCPEventProviding {
 
     public var eventPollMaxEvents: Int { 100 }
 
+    public var eventStreamConfiguration: MCPEventStreamConfiguration { MCPEventStreamConfiguration() }
+
     #if Server
     public var eventDeliveryConfiguration: MCPEventDeliveryConfiguration { MCPEventDeliveryConfiguration() }
     #endif
 
     public var mcpEventMetadata: [MCPEventMetadata] {
         get async { [] }
+    }
+}
+
+extension MCPEventProviding {
+    /// The live `events/stream` push streams of this server.
+    var eventStreamRegistry: MCPEventStreamRegistry {
+        MCPDefaultEventStoreRegistry.shared.streams(for: self)
+    }
+
+    /// Ends every live `events/stream` push stream: each gets
+    /// `notifications/events/terminated` and then its final empty result.
+    /// `serve(over:)` calls this when the server shuts down.
+    public func closeEventStreams() async {
+        await eventStreamRegistry.close()
     }
 }

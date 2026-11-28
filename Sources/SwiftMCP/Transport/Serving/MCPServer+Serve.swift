@@ -61,15 +61,26 @@ public extension MCPServer {
         }
         Self.crossPopulateAdvertisements(server: self, transports: transports)
 
+        var services: [ServiceGroupConfiguration.ServiceConfiguration] = transports.map { transport in
+            .init(
+                service: transport,
+                successTerminationBehavior: .gracefullyShutdownGroup,
+                failureTerminationBehavior: .gracefullyShutdownGroup
+            )
+        }
+        // Registered last, so shut down first: live `events/stream` push streams
+        // get `terminated` and their final result while the transports still run.
+        if self is MCPEventProviding {
+            services.append(.init(
+                service: EventStreamCloser { await (self as? MCPEventProviding)?.closeEventStreams() },
+                successTerminationBehavior: .gracefullyShutdownGroup,
+                failureTerminationBehavior: .gracefullyShutdownGroup
+            ))
+        }
+
         let group = ServiceGroup(
             configuration: .init(
-                services: transports.map { transport in
-                    .init(
-                        service: transport,
-                        successTerminationBehavior: .gracefullyShutdownGroup,
-                        failureTerminationBehavior: .gracefullyShutdownGroup
-                    )
-                },
+                services: services,
                 gracefulShutdownSignals: gracefulShutdownSignals,
                 logger: logger
             )
@@ -121,6 +132,15 @@ public extension MCPServer {
         for case let bonjour as TCPBonjourTransport in transports {
             bonjour.advertise(server: server, httpEndpoint: httpEndpoint)
         }
+    }
+}
+/// Closes the server's event push streams when the service group shuts down.
+private struct EventStreamCloser: Service {
+    let close: @Sendable () async -> Void
+
+    func run() async throws {
+        try? await gracefulShutdown()
+        await close()
     }
 }
 #endif

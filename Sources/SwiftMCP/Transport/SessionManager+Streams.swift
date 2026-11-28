@@ -167,6 +167,11 @@ extension SessionManager {
             return
         }
 
+        // An `events/stream` push stream writing here ends with its client.
+        if meta.kind == .request, let session = sessions[meta.sessionID] {
+            await session.requestStreamDisconnected(streamID)
+        }
+
         if meta.kind.isGeneral {
             selectPrimaryGeneralStream(for: meta.sessionID, keepRetainedCurrent: true)
         }
