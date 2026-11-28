@@ -20,6 +20,9 @@ extension MCPServerProxy {
         if isDisconnecting {
             throw CancellationError()
         }
+        // libcurl's sigpipe_restore writes back the disposition this session
+        // saved. Set SIG_IGN first, without blocking this thread.
+        POSIXSignalShield.ignoreSIGPIPE()
         if let httpSession {
             return httpSession
         }

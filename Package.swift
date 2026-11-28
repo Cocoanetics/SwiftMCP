@@ -148,9 +148,24 @@ let package = Package(
 				.product(name: "SwiftCompilerPlugin", package: "swift-syntax")
 			]
 		),
+		// Its own target: the SwiftBuild backend rejects Swift and C in one
+		// target, and the shield's constructor must stay out of the Swift runtime.
+		.target(
+			name: "CSwiftMCPSIGPIPE",
+			path: "Sources/CSwiftMCPSIGPIPE",
+			publicHeadersPath: "include"
+		),
+		// Test-only C: the SIGPIPE round trip restores the previous disposition
+		// and this thread's mask. It never enters the Swift runtime.
+		.target(
+			name: "CSwiftMCPTestDiagnostics",
+			path: "Tests/CSwiftMCPTestDiagnostics",
+			publicHeadersPath: "include"
+		),
 		.target(
 			name: "SwiftMCP",
 			dependencies: [
+				"CSwiftMCPSIGPIPE",
 				"SwiftMCPMacros",
 				.product(name: "JSONFoundation", package: "JSONFoundation"),
 				// The JSON-RPC runtime shared with LSP and SwiftACP: the
@@ -277,6 +292,8 @@ let package = Package(
 			name: "SwiftMCPTests",
 			dependencies: [
 				"SwiftMCP",
+				"CSwiftMCPSIGPIPE",
+				"CSwiftMCPTestDiagnostics",
 				"SwiftMCPMacros",
 				"SwiftMCPUtilityCore",
 				.product(name: "SwiftCross", package: "SwiftCross"),

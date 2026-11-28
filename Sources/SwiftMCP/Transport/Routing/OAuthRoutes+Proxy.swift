@@ -176,6 +176,9 @@ extension HTTPSSETransport {
 		let proxyRequest = makeProxyRequest(from: request, config: config, targetURL: targetURL)
 
 		do {
+			// libcurl's sigpipe_restore writes back the disposition it saved.
+			// Set SIG_IGN first. This does not block SIGPIPE on this thread.
+			POSIXSignalShield.ignoreSIGPIPE()
 			let sessionConfig = URLSessionConfiguration.default
 			let delegate = NoRedirectDelegate()
 			let session = URLSession(configuration: sessionConfig, delegate: delegate, delegateQueue: nil)
