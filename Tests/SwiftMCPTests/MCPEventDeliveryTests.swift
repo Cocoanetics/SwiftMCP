@@ -42,8 +42,9 @@ final class LocalWebhookReceiver: @unchecked Sendable {
         self.handler = handler
         let socketFD = socket(AF_INET, streamSocket, 0)
         guard socketFD >= 0 else { throw POSIXError(.EIO) }
-        var reuse: Int32 = 1
-        setsockopt(socketFD, SOL_SOCKET, SO_REUSEADDR, &reuse, socklen_t(MemoryLayout<Int32>.size))
+        // No SO_REUSEADDR: with it, binding port 0 may hand out a port another
+        // reuse-enabled listener (e.g. a NIO test server) already holds, and
+        // this receiver's webhooks then reach that listener instead.
         var address = sockaddr_in()
         address.sin_family = sa_family_t(AF_INET)
         address.sin_addr.s_addr = inet_addr("127.0.0.1")
