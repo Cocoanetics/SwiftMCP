@@ -23,25 +23,6 @@ import Android
 import Bionic
 #endif
 
-/// One event occurrence as POSTed to a subscriber's webhook.
-public struct MCPEventOccurrence: Codable, Sendable, Equatable {
-    /// Stable identifier, also sent as `webhook-id`; receivers deduplicate on it.
-    public let eventId: String
-    public let name: String
-    /// ISO 8601 time the event occurred.
-    public let timestamp: String
-    public let data: JSONValue
-    public let cursor: String?
-
-    public init(eventId: String, name: String, timestamp: String, data: JSONValue, cursor: String? = nil) {
-        self.eventId = eventId
-        self.name = name
-        self.timestamp = timestamp
-        self.data = data
-        self.cursor = cursor
-    }
-}
-
 /// How delivery to one subscription ended.
 public enum MCPEventDeliveryStatus: String, Codable, Sendable, Equatable {
     /// The receiver answered 2xx.
