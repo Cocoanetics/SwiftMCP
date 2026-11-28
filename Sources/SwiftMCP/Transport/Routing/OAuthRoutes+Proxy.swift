@@ -177,8 +177,8 @@ extension HTTPSSETransport {
 
 		do {
 			// libcurl's sigpipe_restore writes back the disposition it saved.
-			// Ignoring SIGPIPE first keeps that saved action at SIG_IGN.
-			POSIXSignalShield.ignoreSIGPIPEOnThisThread()
+			// Set SIG_IGN first. This does not block SIGPIPE on this thread.
+			POSIXSignalShield.ignoreSIGPIPE()
 			let sessionConfig = URLSessionConfiguration.default
 			let delegate = NoRedirectDelegate()
 			let session = URLSession(configuration: sessionConfig, delegate: delegate, delegateQueue: nil)

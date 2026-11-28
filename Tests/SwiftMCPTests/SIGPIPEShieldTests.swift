@@ -13,8 +13,8 @@ import Testing
 
 @Suite("SIGPIPE shield", .serialized)
 struct SIGPIPEShieldTests {
-    @Test("Ignoring SIGPIPE blocks it on this thread and sets SIG_IGN")
-    func ignoreBlocksAndIgnores() {
+    @Test("SIG_IGN does not block SIGPIPE, and the temporary block is restored")
+    func ignoreDoesNotBlockAndMaskRestores() {
         #expect(swiftmcp_test_sigpipe_roundtrip() == 0)
     }
 }

@@ -38,8 +38,8 @@ public struct URLSessionWebhookTransport: MCPWebhookTransport {
         url: URL, headers: [String: String], body: Data, timeout: TimeInterval
     ) async throws -> MCPWebhookResponse {
         // libcurl's sigpipe_restore writes back the disposition it saved.
-        // Ignoring SIGPIPE first makes that saved action SIG_IGN.
-        POSIXSignalShield.ignoreSIGPIPEOnThisThread()
+        // Set SIG_IGN first. This does not block SIGPIPE on this thread.
+        POSIXSignalShield.ignoreSIGPIPE()
         var request = URLRequest(url: url, timeoutInterval: timeout)
         request.httpMethod = "POST"
         request.httpBody = body

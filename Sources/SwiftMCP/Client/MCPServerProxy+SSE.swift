@@ -15,8 +15,8 @@ extension MCPServerProxy {
 
     internal func sharedURLSession() -> URLSession {
         // libcurl's sigpipe_restore writes back the disposition this session
-        // saved. Saving SIG_IGN keeps that restore from reviving SIG_DFL.
-        POSIXSignalShield.ignoreSIGPIPEOnThisThread()
+        // saved. Set SIG_IGN first, without blocking this thread.
+        POSIXSignalShield.ignoreSIGPIPE()
         if let urlSession {
             return urlSession
         }
