@@ -102,6 +102,10 @@ public actor Session {
     /// so `notifications/cancelled` has to find them here.
     internal var eventStreams: [JSONRPCID: EventStreamRegistration] = [:]
 
+    /// Streamable HTTP request streams whose client already went, so a push
+    /// stream that registers on one late is cancelled at once.
+    internal var closedRequestStreams: Set<UUID> = []
+
     /// Marked once the client is disconnected (``Transport/disconnect(_:)``) —
     /// from any isolation, so that the session manager marks it before anything
     /// else of the disconnect, and every check sees it at once: a request that

@@ -169,7 +169,7 @@ extension SessionManager {
 
         // An `events/stream` push stream writing here ends with its client.
         if meta.kind == .request, let session = sessions[meta.sessionID] {
-            await session.cancelEventStreams(onStream: streamID)
+            await session.requestStreamDisconnected(streamID)
         }
 
         if meta.kind.isGeneral {

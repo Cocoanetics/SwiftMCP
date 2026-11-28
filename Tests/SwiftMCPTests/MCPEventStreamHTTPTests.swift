@@ -105,5 +105,29 @@ struct MCPEventStreamHTTPTests {
         #expect(await EventStreamTestWire.eventually { await server.eventStreamRegistry.streamIDs.isEmpty })
         #expect(await EventStreamTestWire.eventually { await opened.transport.sessionManager.sessionIDs.isEmpty })
     }
+
+    @Test("HTTP: a stream registering after its request stream's client left is cancelled at once")
+    func lateRegistrationOnClosedStream() async throws {
+        let session = Session(id: UUID())
+        let closed = UUID()
+        await session.requestStreamDisconnected(closed)
+
+        let cancelled = CancelFlag()
+        await session.registerEventStream(id: .integer(1), streamID: closed) { cancelled.set() }
+        #expect(cancelled.isSet)
+        #expect(!(await session.hasEventStream(id: .integer(1))))
+
+        let open = CancelFlag()
+        await session.registerEventStream(id: .integer(2), streamID: UUID()) { open.set() }
+        #expect(!open.isSet)
+        #expect(await session.hasEventStream(id: .integer(2)))
+    }
+}
+
+private final class CancelFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+    var isSet: Bool { lock.withLock { value } }
+    func set() { lock.withLock { value = true } }
 }
 #endif
