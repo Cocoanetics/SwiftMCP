@@ -138,7 +138,8 @@ that request id.
 let stream = proxy.streamEvents(name: "ci.failed", cursor: storedCursor)
 for try await element in stream {
     switch element {
-    case .active(_, let truncated, _):
+    case .active(let cursor, let truncated, _):
+        storedCursor = cursor ?? storedCursor
         if truncated { /* the stored cursor had fallen out of the log */ }
     case .event(let occurrence):
         storedCursor = occurrence.cursor ?? storedCursor
