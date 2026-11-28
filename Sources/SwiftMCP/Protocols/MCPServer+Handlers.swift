@@ -130,13 +130,8 @@ public extension MCPServer {
             )
         }
 
-        // Answered later (or never), so it cannot ride the `nil`-means-unhandled
-        // dispatch chain below.
-        if requestData.method == ModernRequestMethods.subscriptionsListen {
-            return await handleLineSubscriptionsListen(requestData)
-        }
-        if requestData.method == MCPEventsExtension.streamMethod {
-            return await handleEventsStream(requestData)
+        if let response = await dispatchOpenEndedRequest(requestData) {
+            return response
         }
         if let response = await dispatchInitializationOrMetaRequest(requestData) {
             return response
@@ -165,6 +160,19 @@ public extension MCPServer {
             id: requestData.id,
             error: .init(code: -32601, message: "Method not found")
         )
+    }
+
+    /// Requests answered later (or never), off the `nil`-means-unhandled chain:
+    /// `.some(nil)` is "no response now", `nil` is "not one of them".
+    private func dispatchOpenEndedRequest(_ requestData: JSONRPCMessage.JSONRPCRequestData) async -> JSONRPCMessage?? {
+        switch requestData.method {
+        case ModernRequestMethods.subscriptionsListen:
+            return .some(await handleLineSubscriptionsListen(requestData))
+        case MCPEventsExtension.streamMethod:
+            return .some(await handleEventsStream(requestData))
+        default:
+            return nil
+        }
     }
 
     /// Handles `initialize` / `ping` requests.

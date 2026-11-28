@@ -95,12 +95,12 @@ public actor Session {
     /// Cancellations that raced ahead of their request's registration
     /// (dispatch tasks are unordered); consumed on registration so the
     /// request is cancelled the moment it registers.
-    private var pendingCancellations: Set<JSONRPCID> = []
+    internal var pendingCancellations: Set<JSONRPCID> = []
 
     /// Live `events/stream` push streams of this session, keyed by request id:
     /// they outlive their request's dispatch (see `MCPServer+EventStream.swift`),
     /// so `notifications/cancelled` has to find them here.
-    private var eventStreams: [JSONRPCID: EventStreamRegistration] = [:]
+    internal var eventStreams: [JSONRPCID: EventStreamRegistration] = [:]
 
     /// Marked once the client is disconnected (``Transport/disconnect(_:)``) —
     /// from any isolation, so that the session manager marks it before anything
@@ -355,40 +355,6 @@ public actor Session {
         cancelEventStreams()
     }
 
-    // MARK: - Event Streams
-
-    /// Registers the task of a live `events/stream` push stream under its request
-    /// id, so `notifications/cancelled` reaches it after its request's dispatch
-    /// returned. A cancellation that already arrived, or a disconnected client,
-    /// cancels it at once. `streamID` is the Streamable HTTP stream it writes to.
-    internal func registerEventStream(id: JSONRPCID, streamID: UUID? = nil, cancel: @escaping @Sendable () -> Void) {
-        if pendingCancellations.remove(id) != nil || disconnection.isMarked {
-            cancel()
-            return
-        }
-        eventStreams[id] = EventStreamRegistration(streamID: streamID, cancel: cancel)
-    }
-
-    /// Drops the registration of a stream that ended.
-    internal func unregisterEventStream(id: JSONRPCID) {
-        eventStreams.removeValue(forKey: id)
-        pendingCancellations.remove(id)
-    }
-
-    /// Whether a push stream is registered under `id`.
-    internal func hasEventStream(id: JSONRPCID) -> Bool {
-        eventStreams[id] != nil
-    }
-
-    /// Cancels every push stream of this session, as on teardown; with
-    /// `streamID`, only those writing to that Streamable HTTP stream.
-    internal func cancelEventStreams(onStream streamID: UUID? = nil) {
-        for (id, stream) in eventStreams where streamID == nil || stream.streamID == streamID {
-            eventStreams.removeValue(forKey: id)
-            stream.cancel()
-        }
-    }
-
     /// Cancels the in-flight request with the given id. The request's task
     /// sees ordinary Swift cooperative cancellation. An id that has not
     /// registered yet is retained briefly (dispatch tasks are unordered, so
@@ -411,12 +377,6 @@ public actor Session {
         guard pendingCancellations.count < 128 else { return }
         pendingCancellations.insert(id)
     }
-}
-
-/// A live `events/stream` push stream on a session.
-struct EventStreamRegistration: Sendable {
-    let streamID: UUID?
-    let cancel: @Sendable () -> Void
 }
 
 /// Whether a session's client was disconnected: set once, read from anywhere.

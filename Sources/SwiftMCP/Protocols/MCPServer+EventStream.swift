@@ -29,42 +29,12 @@ extension MCPServer {
     ///   handler returns `nil` at once and the stream runs in its own task,
     ///   registered on the session so `notifications/cancelled` and teardown reach it.
     func handleEventsStream(_ request: JSONRPCMessage.JSONRPCRequestData) async -> JSONRPCMessage? {
-        guard let provider = await eventsProvider(for: request) else {
-            return eventsError(request.id, -32601, "Method not found")
+        let runner: MCPEventStreamRunner
+        let session: Session
+        switch await acceptEventStream(request) {
+        case .rejected(let response): return response
+        case .accepted(let accepted, let current): (runner, session) = (accepted, current)
         }
-        guard await eventsCallerIsAuthenticated() else {
-            return eventsError(request.id, -32600, "Event streams require an authenticated caller")
-        }
-        guard let params = try? request.params?.decoded(EventsStreamParams.self) else {
-            return eventsError(request.id, -32602, "Invalid params")
-        }
-        if case .failure(let error) = await resolveEvent(
-            params.name, arguments: params.arguments, mode: "push", provider: provider
-        ) {
-            return JSONRPCMessage.errorResponse(id: request.id, error: error)
-        }
-        if let maxAgeMs = params.maxAgeMs, maxAgeMs < 0 {
-            return eventsError(request.id, -32602, "maxAgeMs must not be negative")
-        }
-        if let heartbeatMs = params.heartbeatMs, heartbeatMs <= 0 {
-            return eventsError(request.id, -32602, "heartbeatMs must be positive")
-        }
-        guard let session = Session.current else {
-            return eventsError(request.id, -32600, "Event streams need a connection to push on")
-        }
-
-        let runner = MCPEventStreamRunner(
-            id: request.id,
-            params: params,
-            principal: await eventStreamPrincipal(),
-            log: provider.eventLog,
-            registry: provider.eventStreamRegistry,
-            configuration: provider.eventStreamConfiguration,
-            send: { message in
-                guard let transport = await session.transport else { throw CancellationError() }
-                try await transport.send(message)
-            }
-        )
 
         #if Server
         if let stream = Session.currentStreamContext, stream.kind == .request {
@@ -88,6 +58,47 @@ extension MCPServer {
         return nil
     }
 
+    /// Validates an `events/stream` request and builds its stream, or the error to answer.
+    private func acceptEventStream(_ request: JSONRPCMessage.JSONRPCRequestData) async -> EventStreamAcceptance {
+        guard let provider = await eventsProvider(for: request) else {
+            return .rejected(eventsError(request.id, -32601, "Method not found"))
+        }
+        guard await eventsCallerIsAuthenticated() else {
+            return .rejected(eventsError(request.id, -32600, "Event streams require an authenticated caller"))
+        }
+        guard let params = try? request.params?.decoded(EventsStreamParams.self) else {
+            return .rejected(eventsError(request.id, -32602, "Invalid params"))
+        }
+        if case .failure(let error) = await resolveEvent(
+            params.name, arguments: params.arguments, mode: "push", provider: provider
+        ) {
+            return .rejected(JSONRPCMessage.errorResponse(id: request.id, error: error))
+        }
+        if let maxAgeMs = params.maxAgeMs, maxAgeMs < 0 {
+            return .rejected(eventsError(request.id, -32602, "maxAgeMs must not be negative"))
+        }
+        if let heartbeatMs = params.heartbeatMs, heartbeatMs <= 0 {
+            return .rejected(eventsError(request.id, -32602, "heartbeatMs must be positive"))
+        }
+        guard let session = Session.current else {
+            return .rejected(eventsError(request.id, -32600, "Event streams need a connection to push on"))
+        }
+
+        let runner = MCPEventStreamRunner(
+            id: request.id,
+            params: params,
+            principal: await eventStreamPrincipal(),
+            log: provider.eventLog,
+            registry: provider.eventStreamRegistry,
+            configuration: provider.eventStreamConfiguration,
+            send: { message in
+                guard let transport = await session.transport else { throw CancellationError() }
+                try await transport.send(message)
+            }
+        )
+        return .accepted(runner, session)
+    }
+
     #if Server
     /// Runs the stream inside the Streamable HTTP request stream it was opened on,
     /// returning the final result once it ends (`nil` when it was cancelled).
@@ -107,6 +118,12 @@ extension MCPServer {
         return outcome == .cancelled ? nil : runner.finalResult
     }
     #endif
+}
+
+/// An accepted `events/stream` request, or the error it is answered with.
+private enum EventStreamAcceptance {
+    case rejected(JSONRPCMessage)
+    case accepted(MCPEventStreamRunner, Session)
 }
 
 /// The task of a line-transport push stream, cancellable before it started.
@@ -210,7 +227,8 @@ struct MCPEventStreamRunner: Sendable {
                 MCPEventsExtension.Notification.error, EventsErrorNotificationParams(error: failure, meta: meta)
             )
             try? await sendNotification(
-                MCPEventsExtension.Notification.terminated, EventsTerminatedNotificationParams(error: failure, meta: meta)
+                MCPEventsExtension.Notification.terminated,
+                EventsTerminatedNotificationParams(error: failure, meta: meta)
             )
             return .failed
         }
@@ -233,13 +251,18 @@ struct MCPEventStreamRunner: Sendable {
     /// Reads every retained occurrence after `cursor` that matches the filter.
     private func readReplay(after cursor: String?) async throws -> Replay {
         let maxAge = params.maxAgeMs.map { TimeInterval($0) / 1000 }
-        var page = try await log.read(name: params.name, after: cursor, maxAge: maxAge, limit: 100, now: Date())
+        func read(after cursor: String?) async throws -> MCPEventLogPage {
+            try await log.read(name: params.name, after: cursor, maxAge: maxAge, limit: 100, now: Date())
+        }
+        var page = try await read(after: cursor)
         var replay = Replay(cursor: page.nextCursor, truncated: page.truncated)
         while true {
-            replay.records += page.events.filter { MCPEventFilter.matches(params.arguments, attributes: $0.attributes) }
+            replay.records += page.events.filter {
+                MCPEventFilter.matches(params.arguments, attributes: $0.attributes)
+            }
             replay.cursor = page.nextCursor
             guard page.hasMore else { return replay }
-            page = try await log.read(name: params.name, after: page.nextCursor, maxAge: maxAge, limit: 100, now: Date())
+            page = try await read(after: page.nextCursor)
         }
     }
 
