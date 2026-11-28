@@ -9,8 +9,9 @@
 
 import Foundation
 
-/// Hands out the default in-memory store of each server, so servers in one
-/// process never share subscriptions unless they are given the same store.
+/// Hands out the default in-memory subscription store and replay log of each
+/// server, so servers in one process never share subscriptions or occurrences
+/// unless they are given the same store or log.
 ///
 /// A reference-type server (class or actor) gets one store per instance; a value
 /// type has no identity, so its instances share one store per type.
@@ -19,6 +20,7 @@ final class MCPDefaultEventStoreRegistry: @unchecked Sendable {
 
     private final class Box {
         let store = MCPInMemoryEventSubscriptionStore()
+        let log = MCPRingBufferEventLog()
     }
 
     private let lock = NSLock()
@@ -31,22 +33,30 @@ final class MCPDefaultEventStoreRegistry: @unchecked Sendable {
     private var types: [String: Box] = [:]
 
     func store(for server: Any) -> any MCPEventSubscriptionStore {
+        box(for: server).store
+    }
+
+    func log(for server: Any) -> any MCPEventLog {
+        box(for: server).log
+    }
+
+    private func box(for server: Any) -> Box {
         lock.lock()
         defer { lock.unlock() }
         if type(of: server) is AnyClass {
             // Drop entries of deallocated servers so identifiers cannot be reused stale.
             instances = instances.filter { $0.value.owner != nil }
             let object = server as AnyObject
-            if let entry = instances[ObjectIdentifier(object)] { return entry.box.store }
+            if let entry = instances[ObjectIdentifier(object)] { return entry.box }
             let box = Box()
             instances[ObjectIdentifier(object)] = Entry(owner: object, box: box)
-            return box.store
+            return box
         }
         let name = String(reflecting: type(of: server))
-        if let box = types[name] { return box.store }
+        if let box = types[name] { return box }
         let box = Box()
         types[name] = box
-        return box.store
+        return box
     }
 }
 
