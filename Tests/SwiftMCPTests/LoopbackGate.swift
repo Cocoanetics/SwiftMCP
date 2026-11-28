@@ -85,6 +85,7 @@ struct LoopbackGateTrait: TestTrait, SuiteTrait, TestScoping {
 
     func provideScope(for test: Test, testCase: Test.Case?,
                       performing function: @Sendable () async throws -> Void) async throws {
+        ProcessDeathDiagnostics.install()
         // Suites recurse into their tests; only test functions take the gate.
         guard !test.isSuite else { return try await function() }
         await LoopbackGate.shared.acquire(exclusive: exclusive)
