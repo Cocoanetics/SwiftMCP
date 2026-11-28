@@ -136,11 +136,6 @@ final class LocalWebhookReceiver: @unchecked Sendable {
         let split = data.range(of: separator)!
         let head = String(bytes: data[..<split.lowerBound], encoding: .utf8) ?? ""
         let lines = head.components(separatedBy: "\r\n")
-        let requestTarget = lines.first?.split(separator: " ").dropFirst().first.map(String.init)
-        guard requestTarget == path else {
-            respond(on: connection, status: 421, headers: [:])
-            return
-        }
         var headers: [String: String] = [:]
         for line in lines.dropFirst() {
             guard let colon = line.firstIndex(of: ":") else { continue }
@@ -153,6 +148,14 @@ final class LocalWebhookReceiver: @unchecked Sendable {
             let count = read(connection, &buffer, buffer.count)
             if count <= 0 { break }
             body.append(contentsOf: buffer[0..<count])
+        }
+
+        // Checked only after the body is drained: closing with unread bytes would send
+        // a TCP RST that can discard the 421 before the client reads it.
+        let requestTarget = lines.first?.split(separator: " ").dropFirst().first.map(String.init)
+        guard requestTarget == path else {
+            respond(on: connection, status: 421, headers: [:])
+            return
         }
 
         let request = ReceivedWebhook(headers: headers, body: body)
