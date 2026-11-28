@@ -14,6 +14,9 @@ extension MCPServerProxy {
     static let streamTimeout: TimeInterval = TimeInterval(1 << 53)
 
     internal func sharedURLSession() -> URLSession {
+        // libcurl's sigpipe_restore writes back the disposition this session
+        // saved. Set SIG_IGN first, without blocking this thread.
+        POSIXSignalShield.ignoreSIGPIPE()
         if let urlSession {
             return urlSession
         }
