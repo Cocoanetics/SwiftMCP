@@ -57,6 +57,12 @@ extension MCPServerProxy {
                     continuation.resume(throwing: CancellationError())
                     return
                 }
+                // The inbound stream already ended and failed every pending
+                // response, so nothing would ever answer this one.
+                if let endError = (lineTransport as? ProxyNumberedLineTransport)?.inboundEndError {
+                    continuation.resume(throwing: endError)
+                    return
+                }
                 responses.register(requestID, continuation)
                 do {
                     try lineTransport.send(message)

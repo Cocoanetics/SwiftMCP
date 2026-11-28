@@ -17,6 +17,8 @@ final class ProxyNumberedLineTransport: JSONRPCMessageTransport, @unchecked Send
     private let base: any JSONRPCMessageTransport
     private let onResponse: @Sendable (JSONRPCMessage) async -> Void
     private let onEnd: @Sendable (Error) async -> Void
+    private let lock = NSLock()
+    private var endError: Error?
 
     /// - Parameters:
     ///   - onResponse: Receives each response or error response with a string id.
@@ -45,6 +47,14 @@ final class ProxyNumberedLineTransport: JSONRPCMessageTransport, @unchecked Send
         )
     }
 
+    /// Why the inbound stream ended, once it has. It is set before `onEnd`
+    /// runs, so a request registered after `onEnd` failed the pending ones
+    /// sees it, even while ``send(_:)`` still succeeds because the peer has not
+    /// closed the base transport yet.
+    var inboundEndError: Error? {
+        lock.withLock { endError }
+    }
+
     func send(_ message: JSONRPCMessage) throws {
         try base.send(message)
     }
@@ -56,7 +66,14 @@ final class ProxyNumberedLineTransport: JSONRPCMessageTransport, @unchecked Send
     func makeInboundStream() -> AsyncThrowingStream<JSONRPCMessage, Error> {
         let inbound = InboundIterator(base.makeInboundStream().makeAsyncIterator())
         let onResponse = self.onResponse
-        let onEnd = self.onEnd
+        let end: @Sendable (Error) async -> Void = { [self] error in
+            lock.withLock {
+                if endError == nil {
+                    endError = error
+                }
+            }
+            await onEnd(error)
+        }
         return AsyncThrowingStream {
             do {
                 while let message = try await inbound.next() {
@@ -65,10 +82,10 @@ final class ProxyNumberedLineTransport: JSONRPCMessageTransport, @unchecked Send
                     }
                     await onResponse(message)
                 }
-                await onEnd(JSONRPCPeerError.closed)
+                await end(JSONRPCPeerError.closed)
                 return nil
             } catch {
-                await onEnd(error)
+                await end(error)
                 throw error
             }
         }

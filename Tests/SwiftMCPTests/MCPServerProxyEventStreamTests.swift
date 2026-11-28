@@ -169,6 +169,25 @@ struct MCPServerProxyEventStreamTests {
         await proxy.disconnect()
     }
 
+    @Test("A stream opened after the line inbound ended throws instead of waiting forever")
+    func streamAfterInboundEndThrows() async throws {
+        let fake = makeStreamServer()
+        let proxy = await connectedProxy(fake)
+        // The window between the inbound EOF failing pending responses and the
+        // peer closing the base transport: sends still succeed, nothing answers.
+        let base = SilentOpenTransport()
+        let ended = ProxyNumberedLineTransport(wrapping: base, onResponse: { _ in }, onEnd: { _ in })
+        for try await _ in ended.makeInboundStream() {}
+        await proxy.useLineTransportForTesting(ended)
+
+        let stream = proxy.streamEvents(name: "ci.failed", reconnect: .disabled)
+        await #expect(throws: JSONRPCPeerError.self) {
+            for try await _ in stream {}
+        }
+        #expect(base.sent.isEmpty)
+        await proxy.disconnect()
+    }
+
     @Test("A JSON-RPC error reply ends the stream with the typed error")
     func errorResponseThrows() async throws {
         let fake = makeModernServer { request in

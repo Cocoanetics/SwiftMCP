@@ -93,5 +93,30 @@ extension MCPServerProxy {
         negotiatedEra = .modern
         modernProtocolVersion = MCPProtocolVersion.modern
     }
+
+    func useLineTransportForTesting(_ transport: any JSONRPCMessageTransport) {
+        lineTransport = transport
+    }
+}
+
+/// A line transport whose inbound stream has already ended but which still
+/// accepts sends, recording them.
+final class SilentOpenTransport: JSONRPCMessageTransport, @unchecked Sendable {
+    private let lock = NSLock()
+    private var messages: [JSONRPCMessage] = []
+
+    var sent: [JSONRPCMessage] {
+        lock.withLock { messages }
+    }
+
+    func send(_ message: JSONRPCMessage) throws {
+        lock.withLock { messages.append(message) }
+    }
+
+    func close() {}
+
+    func makeInboundStream() -> AsyncThrowingStream<JSONRPCMessage, Error> {
+        AsyncThrowingStream { $0.finish() }
+    }
 }
 #endif
