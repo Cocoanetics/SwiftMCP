@@ -1,0 +1,176 @@
+#if Server
+import Foundation
+@testable import SwiftMCP
+
+#if canImport(Glibc)
+import Glibc
+private let streamSocket = Int32(SOCK_STREAM.rawValue)
+#elseif canImport(Musl)
+import Musl
+private let streamSocket = SOCK_STREAM
+#elseif canImport(Android)
+import Android
+private let streamSocket = SOCK_STREAM
+#elseif canImport(Bionic)
+import Bionic
+private let streamSocket = SOCK_STREAM
+#else
+import Darwin
+private let streamSocket = SOCK_STREAM
+#endif
+
+/// One request seen by ``LocalWebhookReceiver``.
+struct ReceivedWebhook: Sendable {
+    let headers: [String: String]
+    let body: Data
+}
+
+/// Where ``LoopbackTransport`` sends a webhook: a loopback port and the path that
+/// identifies one receiver on it.
+struct LoopbackTarget: Sendable {
+    let port: Int
+    let path: String
+
+    /// For tests whose deliveries never reach the transport.
+    static let unused = LoopbackTarget(port: 1, path: "/unused")
+}
+
+/// Binds a TCP socket to an ephemeral port on 127.0.0.1, without `SO_REUSEADDR`,
+/// so the kernel never hands out a port another socket still holds.
+private func bindLoopbackSocket() throws -> (descriptor: Int32, port: Int) {
+    let socketFD = socket(AF_INET, streamSocket, 0)
+    guard socketFD >= 0 else { throw POSIXError(.EIO) }
+    var address = sockaddr_in()
+    address.sin_family = sa_family_t(AF_INET)
+    address.sin_addr.s_addr = inet_addr("127.0.0.1")
+    address.sin_port = 0
+    let bound = withUnsafePointer(to: &address) {
+        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+            bind(socketFD, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+        }
+    }
+    guard bound == 0 else { close(socketFD); throw POSIXError(.EADDRINUSE) }
+    var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+    _ = withUnsafeMutablePointer(to: &address) {
+        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(socketFD, $0, &length) }
+    }
+    return (socketFD, Int(UInt16(bigEndian: address.sin_port)))
+}
+
+/// A loopback port that is held but never listened on, so every connection is
+/// refused for as long as the endpoint lives. Unlike a stopped receiver's port,
+/// a parallel test cannot bind it in the meantime.
+final class RefusingEndpoint: @unchecked Sendable {
+    private let lock = NSLock()
+    private var descriptor: Int32
+    let target: LoopbackTarget
+
+    init() throws {
+        let (descriptor, port) = try bindLoopbackSocket()
+        self.descriptor = descriptor
+        self.target = LoopbackTarget(port: port, path: "/refused")
+    }
+
+    func stop() {
+        lock.lock()
+        let held = descriptor
+        descriptor = -1
+        lock.unlock()
+        if held >= 0 { close(held) }
+    }
+}
+
+/// A minimal HTTP/1.1 receiver on an ephemeral loopback port.
+///
+/// Each receiver only accepts requests for its own random path and answers
+/// anything else with 421 Misdirected Request without recording it, so a POST
+/// that reaches the wrong receiver fails the test instead of counting as a delivery.
+final class LocalWebhookReceiver: @unchecked Sendable {
+    typealias Handler = @Sendable (Int, ReceivedWebhook) -> (status: Int, headers: [String: String])
+
+    private let lock = NSLock()
+    private var received: [ReceivedWebhook] = []
+    private var descriptor: Int32 = -1
+    private let handler: Handler
+    let port: Int
+    let path = "/hook/\(UUID().uuidString)"
+
+    var target: LoopbackTarget { LoopbackTarget(port: port, path: path) }
+    var requests: [ReceivedWebhook] { lock.lock(); defer { lock.unlock() }; return received }
+
+    init(handler: @escaping Handler) throws {
+        self.handler = handler
+        let (socketFD, port) = try bindLoopbackSocket()
+        guard listen(socketFD, 16) == 0 else { close(socketFD); throw POSIXError(.EADDRINUSE) }
+        self.port = port
+        self.descriptor = socketFD
+        Thread.detachNewThread { [self] in serve(socketFD) }
+    }
+
+    func stop() {
+        lock.lock()
+        let listener = descriptor
+        descriptor = -1
+        lock.unlock()
+        if listener >= 0 { shutdown(listener, Int32(SHUT_RDWR)); close(listener) }
+    }
+
+    private func serve(_ listener: Int32) {
+        while true {
+            let connection = accept(listener, nil, nil)
+            guard connection >= 0 else { return }
+            handle(connection)
+            close(connection)
+        }
+    }
+
+    private func handle(_ connection: Int32) {
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        let separator = Data("\r\n\r\n".utf8)
+        while data.range(of: separator) == nil {
+            let count = read(connection, &buffer, buffer.count)
+            if count <= 0 { return }
+            data.append(contentsOf: buffer[0..<count])
+        }
+        let split = data.range(of: separator)!
+        let head = String(bytes: data[..<split.lowerBound], encoding: .utf8) ?? ""
+        let lines = head.components(separatedBy: "\r\n")
+        let requestTarget = lines.first?.split(separator: " ").dropFirst().first.map(String.init)
+        guard requestTarget == path else {
+            respond(on: connection, status: 421, headers: [:])
+            return
+        }
+        var headers: [String: String] = [:]
+        for line in lines.dropFirst() {
+            guard let colon = line.firstIndex(of: ":") else { continue }
+            let value = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+            headers[line[..<colon].lowercased()] = value
+        }
+        var body = Data(data[split.upperBound...])
+        let expected = Int(headers["content-length"] ?? "") ?? 0
+        while body.count < expected {
+            let count = read(connection, &buffer, buffer.count)
+            if count <= 0 { break }
+            body.append(contentsOf: buffer[0..<count])
+        }
+
+        let request = ReceivedWebhook(headers: headers, body: body)
+        lock.lock()
+        received.append(request)
+        let number = received.count
+        lock.unlock()
+
+        let (status, extra) = handler(number, request)
+        respond(on: connection, status: status, headers: extra)
+    }
+
+    private func respond(on connection: Int32, status: Int, headers: [String: String]) {
+        var response = "HTTP/1.1 \(status) X\r\nContent-Length: 0\r\nConnection: close\r\n"
+        for (name, value) in headers { response += "\(name): \(value)\r\n" }
+        response += "\r\n"
+        let bytes = Array(response.utf8)
+        _ = write(connection, bytes, bytes.count)
+    }
+}
+#endif
