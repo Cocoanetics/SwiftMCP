@@ -219,3 +219,95 @@ struct MCPEventPollServerTests {
     }
     #endif
 }
+
+#if Server
+/// Wraps a ring buffer but hands out a long cursor from `append`, like a durable
+/// log with verbose positions.
+private actor LongCursorEventLog: MCPEventLog {
+    let inner = MCPRingBufferEventLog()
+
+    func append(_ occurrence: MCPEventOccurrence, attributes: JSONValue, at date: Date) async throws -> String {
+        _ = try await inner.append(occurrence, attributes: attributes, at: date)
+        return String(repeating: "c", count: 4096)
+    }
+
+    func read(
+        name: String, after cursor: String?, maxAge: TimeInterval?, limit: Int, now: Date
+    ) async throws -> MCPEventLogPage {
+        try await inner.read(name: name, after: cursor, maxAge: maxAge, limit: limit, now: now)
+    }
+
+    func head(name: String) async throws -> String {
+        try await inner.head(name: name)
+    }
+}
+
+/// Counts webhook POSTs.
+private struct CountingWebhookTransport: MCPWebhookTransport {
+    let posts = HTTPTransportBox<Int>(0)
+
+    func post(
+        url: URL, headers: [String: String], body: Data, timeout: TimeInterval
+    ) async throws -> MCPWebhookResponse {
+        posts.modify { $0 += 1 }
+        return MCPWebhookResponse(statusCode: 200)
+    }
+}
+
+@MCPServer(name: "BodyLimitTestServer", version: "1.0")
+actor BodyLimitTestServer {
+    let log: any MCPEventLog
+    let store = MCPInMemoryEventSubscriptionStore()
+    let configuration: MCPEventDeliveryConfiguration
+
+    init(log: any MCPEventLog, transport: any MCPWebhookTransport) {
+        self.log = log
+        self.configuration = MCPEventDeliveryConfiguration(
+            resolver: { _ in ["93.184.216.34"] }, transport: transport, maxBodyBytes: 1024
+        )
+    }
+
+    nonisolated var eventLog: any MCPEventLog { log }
+    nonisolated var eventSubscriptionStore: any MCPEventSubscriptionStore { store }
+    nonisolated var eventDeliveryConfiguration: MCPEventDeliveryConfiguration { configuration }
+
+    /// Something changed.
+    @MCPEvent(delivery: ["poll", "webhook"])
+    func changed() -> String { "" }
+}
+
+@Suite("MCPEvent: emit body limit")
+struct MCPEventEmitBodyLimitTests {
+    @Test("The body limit applies to the final webhook body, cursor included")
+    func limitIncludesAssignedCursor() async throws {
+        let transport = CountingWebhookTransport()
+        let server = BodyLimitTestServer(log: LongCursorEventLog(), transport: transport)
+        _ = try await server.store.upsert(MCPEventSubscription(
+            principal: "p", name: "changed", arguments: .object([:]),
+            url: "https://hooks.example.com/hook", secret: WebhookSigner.generateSecret(),
+            expiresAt: Date().addingTimeInterval(3600)
+        ), now: Date())
+
+        // Small enough on its own, too large once the 4 KiB cursor is added.
+        await #expect {
+            try await server.emit("changed", "small")
+        } throws: { error in
+            guard case MCPEventEmitError.payloadTooLarge(let size) = error else { return false }
+            return size > 1024
+        }
+        #expect(transport.posts.value == 0, "no oversized body reaches a webhook")
+    }
+
+    @Test("A payload over the limit is refused before it is recorded")
+    func oversizedPayloadIsNotRecorded() async throws {
+        let log = MCPRingBufferEventLog()
+        let server = BodyLimitTestServer(log: log, transport: CountingWebhookTransport())
+        let origin = try await log.head(name: "changed")
+        await #expect(throws: MCPEventEmitError.self) {
+            try await server.emit("changed", String(repeating: "x", count: 2048))
+        }
+        let page = try await log.read(name: "changed", after: origin, maxAge: nil, limit: 10, now: Date())
+        #expect(page.events.isEmpty)
+    }
+}
+#endif

@@ -297,13 +297,23 @@ extension MCPEventProviding {
 
         let bodyEncoder = JSONEncoder()
         bodyEncoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        // Refuse before recording, so a rejected emit leaves no trace in the log.
-        let size = try bodyEncoder.encode(unrecorded).count
-        guard size <= configuration.maxBodyBytes else { throw MCPEventEmitError.payloadTooLarge(size) }
+        // Refuse before recording where possible, so a rejected emit leaves no
+        // trace in the log; the head cursor stands in for the one to be assigned.
+        let estimate = MCPEventOccurrence(
+            eventId: unrecorded.eventId, name: unrecorded.name, timestamp: unrecorded.timestamp,
+            data: unrecorded.data, cursor: try await eventLog.head(name: name), meta: unrecorded.meta
+        )
+        let estimatedSize = try bodyEncoder.encode(estimate).count
+        guard estimatedSize <= configuration.maxBodyBytes else {
+            throw MCPEventEmitError.payloadTooLarge(estimatedSize)
+        }
 
         let occurrence = try await recordEventOccurrence(unrecorded, attributes: attributes, now: now)
         let id = occurrence.eventId
         let body = try bodyEncoder.encode(occurrence)
+        // The limit is hard: a longer assigned cursor still stops webhook delivery
+        // (the occurrence stays in the log for pollers).
+        guard body.count <= configuration.maxBodyBytes else { throw MCPEventEmitError.payloadTooLarge(body.count) }
 
         let store = eventSubscriptionStore
         _ = try await store.purgeExpired(now: now)
