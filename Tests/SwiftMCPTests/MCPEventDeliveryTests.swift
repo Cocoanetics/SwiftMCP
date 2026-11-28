@@ -3,132 +3,15 @@ import Foundation
 import Testing
 @testable import SwiftMCP
 
-#if canImport(Glibc)
-import Glibc
-private let streamSocket = Int32(SOCK_STREAM.rawValue)
-#elseif canImport(Musl)
-import Musl
-private let streamSocket = SOCK_STREAM
-#elseif canImport(Android)
-import Android
-private let streamSocket = SOCK_STREAM
-#elseif canImport(Bionic)
-import Bionic
-private let streamSocket = SOCK_STREAM
-#else
-import Darwin
-private let streamSocket = SOCK_STREAM
-#endif
-
-/// One request seen by ``LocalWebhookReceiver``.
-struct ReceivedWebhook: Sendable {
-    let headers: [String: String]
-    let body: Data
-}
-
-/// A minimal HTTP/1.1 receiver on an ephemeral loopback port.
-final class LocalWebhookReceiver: @unchecked Sendable {
-    typealias Handler = @Sendable (Int, ReceivedWebhook) -> (status: Int, headers: [String: String])
-
-    private let lock = NSLock()
-    private var received: [ReceivedWebhook] = []
-    private var descriptor: Int32 = -1
-    private let handler: Handler
-    let port: Int
-
-    var requests: [ReceivedWebhook] { lock.lock(); defer { lock.unlock() }; return received }
-
-    init(handler: @escaping Handler) throws {
-        self.handler = handler
-        let socketFD = socket(AF_INET, streamSocket, 0)
-        guard socketFD >= 0 else { throw POSIXError(.EIO) }
-        var reuse: Int32 = 1
-        setsockopt(socketFD, SOL_SOCKET, SO_REUSEADDR, &reuse, socklen_t(MemoryLayout<Int32>.size))
-        var address = sockaddr_in()
-        address.sin_family = sa_family_t(AF_INET)
-        address.sin_addr.s_addr = inet_addr("127.0.0.1")
-        address.sin_port = 0
-        let bound = withUnsafePointer(to: &address) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                bind(socketFD, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
-            }
-        }
-        guard bound == 0, listen(socketFD, 16) == 0 else { close(socketFD); throw POSIXError(.EADDRINUSE) }
-        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
-        _ = withUnsafeMutablePointer(to: &address) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(socketFD, $0, &length) }
-        }
-        self.port = Int(UInt16(bigEndian: address.sin_port))
-        self.descriptor = socketFD
-        Thread.detachNewThread { [self] in serve(socketFD) }
-    }
-
-    func stop() {
-        lock.lock()
-        let listener = descriptor
-        descriptor = -1
-        lock.unlock()
-        if listener >= 0 { shutdown(listener, Int32(SHUT_RDWR)); close(listener) }
-    }
-
-    private func serve(_ listener: Int32) {
-        while true {
-            let connection = accept(listener, nil, nil)
-            guard connection >= 0 else { return }
-            handle(connection)
-            close(connection)
-        }
-    }
-
-    private func handle(_ connection: Int32) {
-        var data = Data()
-        var buffer = [UInt8](repeating: 0, count: 4096)
-        let separator = Data("\r\n\r\n".utf8)
-        while data.range(of: separator) == nil {
-            let count = read(connection, &buffer, buffer.count)
-            if count <= 0 { return }
-            data.append(contentsOf: buffer[0..<count])
-        }
-        let split = data.range(of: separator)!
-        let head = String(bytes: data[..<split.lowerBound], encoding: .utf8) ?? ""
-        var headers: [String: String] = [:]
-        for line in head.components(separatedBy: "\r\n").dropFirst() {
-            guard let colon = line.firstIndex(of: ":") else { continue }
-            let value = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
-            headers[line[..<colon].lowercased()] = value
-        }
-        var body = Data(data[split.upperBound...])
-        let expected = Int(headers["content-length"] ?? "") ?? 0
-        while body.count < expected {
-            let count = read(connection, &buffer, buffer.count)
-            if count <= 0 { break }
-            body.append(contentsOf: buffer[0..<count])
-        }
-
-        let request = ReceivedWebhook(headers: headers, body: body)
-        lock.lock()
-        received.append(request)
-        let number = received.count
-        lock.unlock()
-
-        let (status, extra) = handler(number, request)
-        var response = "HTTP/1.1 \(status) X\r\nContent-Length: 0\r\nConnection: close\r\n"
-        for (name, value) in extra { response += "\(name): \(value)\r\n" }
-        response += "\r\n"
-        let bytes = Array(response.utf8)
-        _ = write(connection, bytes, bytes.count)
-    }
-}
-
 /// Sends through the real `URLSession` transport, but to the local receiver
 /// instead of the (non-routable) callback host.
 private struct LoopbackTransport: MCPWebhookTransport {
-    let port: Int
+    let target: LoopbackTarget
 
     func post(
         url: URL, headers: [String: String], body: Data, timeout: TimeInterval
     ) async throws -> MCPWebhookResponse {
-        let local = URL(string: "http://127.0.0.1:\(port)\(url.path)")!
+        let local = URL(string: "http://127.0.0.1:\(target.port)\(target.path)")!
         return try await URLSessionWebhookTransport().post(url: local, headers: headers, body: body, timeout: timeout)
     }
 }
@@ -166,7 +49,7 @@ struct MCPEventDeliveryTests {
     let publicResolver: WebhookURLPolicy.Resolver = { _ in ["93.184.216.34"] }
 
     func configuration(
-        port: Int,
+        target: LoopbackTarget,
         resolver: WebhookURLPolicy.Resolver? = nil,
         delays: HTTPTransportBox<[TimeInterval]> = .init([]),
         maxAttempts: Int = 4,
@@ -175,7 +58,7 @@ struct MCPEventDeliveryTests {
     ) -> MCPEventDeliveryConfiguration {
         MCPEventDeliveryConfiguration(
             resolver: resolver ?? publicResolver,
-            transport: LoopbackTransport(port: port),
+            transport: LoopbackTransport(target: target),
             maxAttempts: maxAttempts,
             initialBackoff: 1,
             maxConcurrentDeliveries: maxConcurrentDeliveries,
@@ -186,11 +69,13 @@ struct MCPEventDeliveryTests {
     }
 
     func makeServer(
-        port: Int, resolver: WebhookURLPolicy.Resolver? = nil, delays: HTTPTransportBox<[TimeInterval]> = .init([])
+        target: LoopbackTarget,
+        resolver: WebhookURLPolicy.Resolver? = nil,
+        delays: HTTPTransportBox<[TimeInterval]> = .init([])
     ) -> DeliveryTestServer {
         DeliveryTestServer(
             store: MCPInMemoryEventSubscriptionStore(),
-            configuration: configuration(port: port, resolver: resolver, delays: delays)
+            configuration: configuration(target: target, resolver: resolver, delays: delays)
         )
     }
 
@@ -229,7 +114,7 @@ struct MCPEventDeliveryTests {
     func endToEnd() async throws {
         let receiver = try LocalWebhookReceiver { _, _ in (200, [:]) }
         defer { receiver.stop() }
-        let server = makeServer(port: receiver.port)
+        let server = makeServer(target: receiver.target)
 
         let id = try #require(try await subscribe(server))
         _ = try await subscribe(server, project: "B")
@@ -261,7 +146,7 @@ struct MCPEventDeliveryTests {
         }
         defer { receiver.stop() }
         let delays = HTTPTransportBox<[TimeInterval]>([])
-        let server = makeServer(port: receiver.port, delays: delays)
+        let server = makeServer(target: receiver.target, delays: delays)
         _ = try await subscribe(server)
 
         let outcome = try #require(try await emitBuild(server, eventId: "evt_retry").first)
@@ -280,13 +165,12 @@ struct MCPEventDeliveryTests {
 
     @Test("An offline receiver exhausts its attempts and reports failure")
     func offlineReceiver() async throws {
-        let receiver = try LocalWebhookReceiver { _, _ in (200, [:]) }
-        let port = receiver.port
-        receiver.stop()
+        let endpoint = try RefusingEndpoint()
+        defer { endpoint.stop() }
         let delays = HTTPTransportBox<[TimeInterval]>([])
         let server = DeliveryTestServer(
             store: MCPInMemoryEventSubscriptionStore(),
-            configuration: configuration(port: port, delays: delays, maxAttempts: 3)
+            configuration: configuration(target: endpoint.target, delays: delays, maxAttempts: 3)
         )
         _ = try await subscribe(server)
 
@@ -304,7 +188,7 @@ struct MCPEventDeliveryTests {
                 (status, status == 302 ? ["Location": "http://127.0.0.1:1/elsewhere"] : [:])
             }
             defer { receiver.stop() }
-            let server = makeServer(port: receiver.port)
+            let server = makeServer(target: receiver.target)
             let id = try #require(try await subscribe(server))
 
             let outcome = try #require(try await emitBuild(server).first)
@@ -323,7 +207,7 @@ struct MCPEventDeliveryTests {
         defer { receiver.stop() }
         let server = DeliveryTestServer(
             store: MCPInMemoryEventSubscriptionStore(),
-            configuration: configuration(port: receiver.port, resolver: { _ in ["10.0.0.5"] })
+            configuration: configuration(target: receiver.target, resolver: { _ in ["10.0.0.5"] })
         )
         _ = try await subscribe(server)
 
@@ -352,7 +236,7 @@ struct MCPEventDeliveryTests {
 
     @Test("The subscribe-time URL policy is the configured one")
     func configuredPolicyAtSubscribe() async throws {
-        var config = configuration(port: 1)
+        var config = configuration(target: .unused)
         config.urlPolicy = WebhookURLPolicy(allowedPorts: [8443])
         let server = DeliveryTestServer(store: MCPInMemoryEventSubscriptionStore(), configuration: config)
         #expect(try await subscribe(server) == nil, "the default URL uses port 443")
@@ -362,7 +246,7 @@ struct MCPEventDeliveryTests {
     func boundedConcurrency() async throws {
         let receiver = try LocalWebhookReceiver { _, _ in (200, [:]) }
         defer { receiver.stop() }
-        var config = configuration(port: receiver.port)
+        var config = configuration(target: receiver.target)
         config.maxConcurrentDeliveries = 2
         let server = DeliveryTestServer(store: MCPInMemoryEventSubscriptionStore(), configuration: config)
         for index in 0..<5 { _ = try await subscribe(server, token: "user\(index)") }
@@ -373,7 +257,7 @@ struct MCPEventDeliveryTests {
 
     @Test("Unknown events and payloads that violate the schema are refused")
     func emitValidation() async throws {
-        let server = makeServer(port: 1)
+        let server = makeServer(target: .unused)
         await #expect(throws: MCPEventEmitError.unknownEvent("nope")) { try await server.emit("nope", "x") }
         do {
             _ = try await server.emit("buildFinished", 42)
