@@ -37,6 +37,9 @@ public struct URLSessionWebhookTransport: MCPWebhookTransport {
     public func post(
         url: URL, headers: [String: String], body: Data, timeout: TimeInterval
     ) async throws -> MCPWebhookResponse {
+        // libcurl's sigpipe_restore writes back the disposition it saved.
+        // Set SIG_IGN first. This does not block SIGPIPE on this thread.
+        POSIXSignalShield.ignoreSIGPIPE()
         var request = URLRequest(url: url, timeoutInterval: timeout)
         request.httpMethod = "POST"
         request.httpBody = body

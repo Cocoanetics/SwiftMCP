@@ -47,10 +47,18 @@ final class NIOHTTPServerAdapter: @unchecked Sendable {
     static let slowHandlerWarningDelay: TimeInterval = 5
 
     init(engine: any MCPHTTPEngine, logger: Logger) {
+        // Re-assert SIG_IGN without blocking this thread. Event-loop threads
+        // inherit a SIGPIPE block only while they are created, then this
+        // thread's mask is restored. Their writev returns EPIPE even if
+        // libcurl's sigpipe_restore later puts SIG_DFL back. NIO cannot pass
+        // MSG_NOSIGNAL to writev.
+        POSIXSignalShield.ignoreSIGPIPE()
         self.engine = engine
         self.logger = logger
         self.connections = NIOConnectionRegistry(logger: logger)
-        self.group = MultiThreadedEventLoopGroup(numberOfThreads: System.coreCount)
+        self.group = POSIXSignalShield.withSIGPIPEBlockedForNewThreads {
+            MultiThreadedEventLoopGroup(numberOfThreads: System.coreCount)
+        }
     }
 
     /// Bind the listener and return the actually-bound port (resolving an
