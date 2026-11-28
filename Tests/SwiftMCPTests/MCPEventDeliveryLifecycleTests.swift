@@ -70,7 +70,7 @@ extension MCPEventDeliveryTests {
     func dictionaryPayloadIsOpen() async throws {
         let receiver = try LocalWebhookReceiver { _, _ in (200, [:]) }
         defer { receiver.stop() }
-        let server = makeServer(port: receiver.port)
+        let server = makeServer(target: receiver.target)
         let arguments: JSONValue = .object([:])
         let delivery = EventsWebhookDelivery(url: Self.url, secret: secret)
         var params = try JSONDictionary(encoding: EventsSubscribeParams(
@@ -89,7 +89,7 @@ extension MCPEventDeliveryTests {
     func numericFilterMatchesJSONNumber() async throws {
         let receiver = try LocalWebhookReceiver { _, _ in (200, [:]) }
         defer { receiver.stop() }
-        let server = makeServer(port: receiver.port)
+        let server = makeServer(target: receiver.target)
         let arguments: JSONValue = .object(["count": .integer(1)])
         let delivery = EventsWebhookDelivery(url: Self.url, secret: secret)
         var params = try JSONDictionary(encoding: EventsSubscribeParams(
@@ -124,7 +124,7 @@ extension MCPEventDeliveryTests {
             return (200, [:])
         }
         defer { receiver.stop() }
-        let config = configuration(port: receiver.port, maxConcurrentDeliveries: 1)
+        let config = configuration(target: receiver.target, maxConcurrentDeliveries: 1)
         let store = MCPInMemoryEventSubscriptionStore()
         let server = DeliveryTestServer(store: store, configuration: config)
         let firstId = try #require(try await subscribe(server, token: "alice"))
@@ -164,7 +164,7 @@ extension MCPEventDeliveryTests {
             while !releaseValidation.value { try await Task.sleep(nanoseconds: 10_000_000) }
             return ["93.184.216.34"]
         }
-        var config = configuration(port: 0, resolver: resolver, maxConcurrentDeliveries: 2)
+        var config = configuration(target: .unused, resolver: resolver, maxConcurrentDeliveries: 2)
         config.transport = RecordingWebhookTransport(posted: posted)
         let store = MCPInMemoryEventSubscriptionStore()
         let server = DeliveryTestServer(store: store, configuration: config)
@@ -202,7 +202,7 @@ extension MCPEventDeliveryTests {
         let clock = HTTPTransportBox(initialTime)
         let store = DelayedLookupEventSubscriptionStore()
         defer { store.releaseFinalLookup.value = true }
-        var config = configuration(port: receiver.port)
+        var config = configuration(target: receiver.target)
         config.now = { clock.value }
         let server = DeliveryTestServer(store: store, configuration: config)
         _ = try #require(try await subscribe(server))
@@ -231,7 +231,7 @@ extension MCPEventDeliveryTests {
         let delays = HTTPTransportBox<[TimeInterval]>([])
         let server = DeliveryTestServer(
             store: MCPInMemoryEventSubscriptionStore(),
-            configuration: configuration(port: receiver.port, delays: delays, maxAttempts: 4)
+            configuration: configuration(target: receiver.target, delays: delays, maxAttempts: 4)
         )
         _ = try await subscribe(server)
 
@@ -254,25 +254,49 @@ extension MCPEventDeliveryTests {
         let delays = HTTPTransportBox<[TimeInterval]>([])
         let server = DeliveryTestServer(
             store: MCPInMemoryEventSubscriptionStore(),
-            configuration: configuration(port: receiver.port, delays: delays, maxAttempts: 2)
+            configuration: configuration(target: receiver.target, delays: delays, maxAttempts: 2)
         )
         _ = try await subscribe(server)
 
         let outcome = try #require(try await emitBuild(server).first)
         #expect(outcome.status == .failed)
+        #expect(outcome.attempts == 2)
+        #expect(outcome.statusCode == 429)
         #expect(delays.value == [300], "receiver Retry-After must not be shortened to maxBackoff")
+        #expect(receiver.requests.count == 2, "both attempts must reach this test's own receiver")
+    }
+
+    @Test("A POST that reaches another test's receiver is refused, not counted as delivered")
+    func misdirectedRequestIsNotDelivered() async throws {
+        let intended = try LocalWebhookReceiver { _, _ in (429, ["Retry-After": "300"]) }
+        defer { intended.stop() }
+        let foreign = try LocalWebhookReceiver { _, _ in (200, [:]) }
+        defer { foreign.stop() }
+        // The intended receiver's identity, but the foreign receiver's port: what a
+        // port collision between parallel tests looks like.
+        let collided = LoopbackTarget(port: foreign.port, path: intended.path)
+        let server = DeliveryTestServer(
+            store: MCPInMemoryEventSubscriptionStore(),
+            configuration: configuration(target: collided, maxAttempts: 2)
+        )
+        _ = try await subscribe(server)
+
+        let outcome = try #require(try await emitBuild(server).first)
+        #expect(outcome.status == .rejected)
+        #expect(outcome.statusCode == 421)
+        #expect(foreign.requests.isEmpty, "a foreign receiver must not record another test's POST")
+        #expect(intended.requests.isEmpty)
     }
 
     @Test("Repeated exhausted failures auto-disable the subscription")
     func autoDisableAfterRepeatedFailures() async throws {
-        // Fail with a live receiver: a stopped receiver's port can be rebound by a parallel test.
         let receiver = try LocalWebhookReceiver { _, _ in (503, [:]) }
         defer { receiver.stop() }
         let store = MCPInMemoryEventSubscriptionStore()
         let server = DeliveryTestServer(
             store: store,
             configuration: configuration(
-                port: receiver.port, maxAttempts: 2, disableAfterConsecutiveFailures: 2
+                target: receiver.target, maxAttempts: 2, disableAfterConsecutiveFailures: 2
             )
         )
         let id = try #require(try await subscribe(server))
@@ -281,13 +305,16 @@ extension MCPEventDeliveryTests {
         var record = try #require(try await store.subscription(id: id, now: Date()))
         #expect(record.isDeliveryActive)
         #expect(record.consecutiveDeliveryFailures == 1)
+        #expect(receiver.requests.count == 2)
 
         #expect(try await emitBuild(server).first?.status == .failed)
         record = try #require(try await store.subscription(id: id, now: Date()))
         #expect(!record.isDeliveryActive)
         #expect(record.consecutiveDeliveryFailures == 2)
+        #expect(receiver.requests.count == 4)
 
         #expect(try await emitBuild(server).isEmpty, "disabled subscriptions are not selected")
+        #expect(receiver.requests.count == 4)
 
         // A subscribe refresh re-enables delivery after the subscriber recovers.
         let refreshed = try #require(try await subscribe(server))
