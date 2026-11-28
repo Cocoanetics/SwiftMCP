@@ -86,7 +86,7 @@ extension MCPServerProxy {
             continuation.finish(throwing: error)
             return
         }
-        var position = EventStreamPosition(cursor: params.cursor, heartbeatMs: params.heartbeatMs)
+        var position = EventStreamPosition(cursor: params.cursor)
         var failures = 0
         while true {
             let outcome = await runEventStreamAttempt(
@@ -150,7 +150,8 @@ extension MCPServerProxy {
             input.finish()
             eventStreamRoutes[route] = nil
         }
-        watchdog.arm(heartbeatMs: position.heartbeatMs)
+        // The watchdog stays idle until this attempt's `active` grants an interval.
+        position.heartbeatMs = nil
         var receivedMessages = false
         for await item in inbox {
             switch item {

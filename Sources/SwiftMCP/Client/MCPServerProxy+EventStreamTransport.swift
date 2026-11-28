@@ -107,9 +107,8 @@ internal struct EventStreamPosition {
             if let cursor {
                 self.cursor = cursor
             }
-            if let heartbeatMs {
-                self.heartbeatMs = heartbeatMs
-            }
+            // Only the current attempt's grant counts; none means no watchdog.
+            self.heartbeatMs = heartbeatMs
         case .event(let occurrence):
             if let cursor = occurrence.cursor {
                 self.cursor = cursor
