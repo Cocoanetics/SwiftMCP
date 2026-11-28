@@ -201,6 +201,11 @@ public final actor MCPServerProxy {
         Int: Result<SubscriptionFilter, MCPServerProxyError>
     ] = [:]
 
+    /// The in-flight `events/stream` attempts, by the string form of their
+    /// request id — the subscription id the server echoes in the `_meta` of every
+    /// `notifications/events/*` (`MCPServerProxy+EventStream.swift`).
+    internal var eventStreamRoutes: [String: AsyncStream<EventStreamInboxItem>.Continuation] = [:]
+
     /// Optional handler for log notifications from the server.
     public var logNotificationHandler: (any MCPServerProxyLogNotificationHandling)? {
         didSet {
