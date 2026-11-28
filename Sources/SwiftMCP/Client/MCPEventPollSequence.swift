@@ -10,10 +10,21 @@ import Foundation
 public struct MCPEventPollSequence: AsyncSequence, Sendable {
     public typealias Element = EventsPollResult
 
+    /// Longest wait between polls (one hour), however large a server's
+    /// `nextPollMs`; keeps a hostile value from overflowing the sleep.
+    public static let maximumIntervalMs = 3_600_000
+
     let proxy: MCPServerProxy
     let params: EventsPollParams
     let minimumIntervalMs: Int
     let sleep: @Sendable (_ milliseconds: Int) async throws -> Void
+
+    /// `max(nextPollMs ?? 1000, minimumIntervalMs)`, clamped to
+    /// `0...maximumIntervalMs`.
+    func delay(afterNextPollMs nextPollMs: Int?) -> Int {
+        let requested = Swift.max(nextPollMs ?? 1000, minimumIntervalMs)
+        return Swift.min(Swift.max(requested, 0), Self.maximumIntervalMs)
+    }
 
     public func makeAsyncIterator() -> Iterator {
         Iterator(sequence: self, cursor: params.cursor)
@@ -51,7 +62,7 @@ public struct MCPEventPollSequence: AsyncSequence, Sendable {
                 )
                 cursor = result.cursor
                 if result.hasMore != true {
-                    pendingDelay = Swift.max(result.nextPollMs ?? 1000, sequence.minimumIntervalMs)
+                    pendingDelay = sequence.delay(afterNextPollMs: result.nextPollMs)
                 }
                 return result
             } catch {

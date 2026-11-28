@@ -56,9 +56,10 @@ extension MCPServerProxy {
     /// The sequence is pull-based: each `next()` waits as needed and then polls,
     /// so nothing is sent while nobody iterates. While a result has `hasMore` the
     /// next poll follows immediately; otherwise it waits
-    /// `max(nextPollMs ?? 1000, minimumIntervalMs)` so a misbehaving server cannot
-    /// induce a tight loop. Iteration ends when the consuming task is cancelled,
-    /// and throws the error of a failed poll.
+    /// `max(nextPollMs ?? 1000, minimumIntervalMs)`, capped at
+    /// ``MCPEventPollSequence/maximumIntervalMs``, so a misbehaving server can
+    /// induce neither a tight loop nor an unbounded wait. Iteration ends when the
+    /// consuming task is cancelled, and throws the error of a failed poll.
     ///
     /// - Parameters:
     ///   - cursor: The persisted cursor to resume from; `nil` starts from now.
@@ -72,7 +73,8 @@ extension MCPServerProxy {
         maxEvents: Int? = nil,
         minimumIntervalMs: Int = 1000,
         sleep: @escaping @Sendable (_ milliseconds: Int) async throws -> Void = { milliseconds in
-            try await Task.sleep(nanoseconds: UInt64(milliseconds) * 1_000_000)
+            let clamped = min(max(milliseconds, 0), MCPEventPollSequence.maximumIntervalMs)
+            try await Task.sleep(nanoseconds: UInt64(clamped) * 1_000_000)
         }
     ) -> MCPEventPollSequence {
         MCPEventPollSequence(

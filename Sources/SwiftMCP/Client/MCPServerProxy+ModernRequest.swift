@@ -128,19 +128,32 @@ extension MCPServerProxy {
         return headerParameters?[tool] ?? [:]
     }
 
+    /// Most `events/list` pages read to fill the event-header cache.
+    internal static let maxEventListPages = 100
+
     /// `parameter name → header suffix` for event type `event`, loading every
-    /// `events/list` page once when it is not known yet.
+    /// `events/list` page once when it is not known yet. Throws when the server
+    /// repeats a cursor or exceeds ``maxEventListPages``.
     private func mirroredParameters(forEvent event: String) async throws -> [String: String] {
         if eventHeaderParameters == nil {
             var pages: [JSONDictionary] = []
+            var seenCursors: Set<String> = []
             var cursor: String?
             repeat {
+                guard pages.count < Self.maxEventListPages else {
+                    throw MCPServerProxyError.communicationError(
+                        "events/list returned more than \(Self.maxEventListPages) pages"
+                    )
+                }
                 let result = try await requestResult(
                     method: MCPEventsExtension.listMethod,
                     params: cursor.map { ["cursor": .string($0)] }
                 )
                 pages.append(result)
                 cursor = result["nextCursor"]?.stringValue
+                if let cursor, !seenCursors.insert(cursor).inserted {
+                    throw MCPServerProxyError.communicationError("events/list repeated cursor \(cursor)")
+                }
             } while cursor != nil
             recordEventHeaderParameters(from: pages)
         }
