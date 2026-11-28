@@ -132,15 +132,17 @@ extension MCPServerProxy {
     /// `events/list` page once when it is not known yet.
     private func mirroredParameters(forEvent event: String) async throws -> [String: String] {
         if eventHeaderParameters == nil {
+            var pages: [JSONDictionary] = []
             var cursor: String?
             repeat {
                 let result = try await requestResult(
                     method: MCPEventsExtension.listMethod,
                     params: cursor.map { ["cursor": .string($0)] }
                 )
-                recordEventHeaderParameters(from: result, replacing: cursor == nil)
+                pages.append(result)
                 cursor = result["nextCursor"]?.stringValue
             } while cursor != nil
+            recordEventHeaderParameters(from: pages)
         }
         return eventHeaderParameters?[event] ?? [:]
     }
@@ -152,15 +154,12 @@ extension MCPServerProxy {
         headerParameters = Self.headerAnnotations(in: toolsListResult["tools"]?.arrayValue ?? [])
     }
 
-    /// Records the `x-mcp-header` annotations of a raw `events/list` page; the
-    /// first page replaces what is known, later pages add to it.
-    internal func recordEventHeaderParameters(from eventsListResult: JSONDictionary, replacing: Bool) {
-        let parameters = Self.headerAnnotations(in: eventsListResult["events"]?.arrayValue ?? [])
-        if replacing {
-            eventHeaderParameters = parameters
-        } else {
-            eventHeaderParameters = (eventHeaderParameters ?? [:]).merging(parameters) { _, new in new }
-        }
+    /// Records the `x-mcp-header` annotations of a complete raw `events/list`
+    /// listing (every page), replacing what was known.
+    internal func recordEventHeaderParameters(from eventsListPages: [JSONDictionary]) {
+        eventHeaderParameters = Self.headerAnnotations(
+            in: eventsListPages.flatMap { $0["events"]?.arrayValue ?? [] }
+        )
     }
 
     /// `name → (parameter → header suffix)` for tool or event definitions.

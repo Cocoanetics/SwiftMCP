@@ -16,7 +16,11 @@ extension MCPServerProxy {
             method: MCPEventsExtension.listMethod,
             params: params.isEmpty ? nil : params
         )
-        recordEventHeaderParameters(from: result, replacing: cursor == nil)
+        // Only a single-page listing is complete; otherwise the header lookup
+        // pages through events/list itself when it needs the annotations.
+        if cursor == nil, result["nextCursor"]?.stringValue == nil {
+            recordEventHeaderParameters(from: [result])
+        }
         return try result.decoded(EventsListResult.self)
     }
 
@@ -49,11 +53,12 @@ extension MCPServerProxy {
     /// Polls one subscription repeatedly, yielding every result (each carries
     /// the `cursor` to persist).
     ///
-    /// While a result has `hasMore` the next poll follows immediately; otherwise
-    /// the loop waits `max(nextPollMs ?? 1000, minimumIntervalMs)` so a
-    /// misbehaving server cannot induce a tight loop. The stream ends when its
-    /// consumer stops iterating or the task is cancelled, and finishes with the
-    /// error of a failed poll.
+    /// The sequence is pull-based: each `next()` waits as needed and then polls,
+    /// so nothing is sent while nobody iterates. While a result has `hasMore` the
+    /// next poll follows immediately; otherwise it waits
+    /// `max(nextPollMs ?? 1000, minimumIntervalMs)` so a misbehaving server cannot
+    /// induce a tight loop. Iteration ends when the consuming task is cancelled,
+    /// and throws the error of a failed poll.
     ///
     /// - Parameters:
     ///   - cursor: The persisted cursor to resume from; `nil` starts from now.
@@ -69,34 +74,19 @@ extension MCPServerProxy {
         sleep: @escaping @Sendable (_ milliseconds: Int) async throws -> Void = { milliseconds in
             try await Task.sleep(nanoseconds: UInt64(milliseconds) * 1_000_000)
         }
-    ) -> AsyncThrowingStream<EventsPollResult, Error> {
-        AsyncThrowingStream { continuation in
-            let task = Task {
-                var cursor = cursor
-                do {
-                    while !Task.isCancelled {
-                        let result = try await pollEvents(
-                            name: name,
-                            arguments: arguments,
-                            cursor: cursor,
-                            maxAgeMs: maxAgeMs,
-                            maxEvents: maxEvents
-                        )
-                        cursor = result.cursor
-                        continuation.yield(result)
-                        if result.hasMore != true {
-                            try await sleep(max(result.nextPollMs ?? 1000, minimumIntervalMs))
-                        }
-                    }
-                    continuation.finish()
-                } catch is CancellationError {
-                    continuation.finish()
-                } catch {
-                    continuation.finish(throwing: Task.isCancelled ? nil : error)
-                }
-            }
-            continuation.onTermination = { _ in task.cancel() }
-        }
+    ) -> MCPEventPollSequence {
+        MCPEventPollSequence(
+            proxy: self,
+            params: EventsPollParams(
+                name: name,
+                arguments: arguments,
+                cursor: cursor,
+                maxAgeMs: maxAgeMs,
+                maxEvents: maxEvents
+            ),
+            minimumIntervalMs: minimumIntervalMs,
+            sleep: sleep
+        )
     }
 
     /// Creates or refreshes a webhook subscription (`events/subscribe`).
