@@ -181,7 +181,9 @@ extension MCPServerProxy {
     /// ``JSONRPCPeer`` in pull mode: the peer owns the read loop, correlates our
     /// requests with their responses by id, dispatches inbound notifications to
     /// our handlers, and replies to inbound requests (e.g. `ping`).
-    internal func startLinePeer(transport: any JSONRPCMessageTransport) async {
+    internal func startLinePeer(transport base: any JSONRPCMessageTransport) async {
+        // Requests the proxy numbers itself (`events/stream`) bypass the peer.
+        let transport = ProxyNumberedLineTransport(wrapping: base, for: self)
         let peer = JSONRPCPeer(transport: transport)
         await peer.setHandlers(
             request: { [weak self] method, params in

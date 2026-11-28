@@ -43,6 +43,11 @@ final class FakeLineServer: @unchecked Sendable {
         return messages
     }
 
+    /// Sends `message` to the client unprompted (notifications, late replies).
+    func push(_ message: JSONRPCMessage) {
+        try? serverTransport.send(message)
+    }
+
     func requests(_ method: String) -> [JSONRPCMessage.JSONRPCRequestData] {
         received.compactMap { message in
             if case .request(let request) = message, request.method == method { return request }

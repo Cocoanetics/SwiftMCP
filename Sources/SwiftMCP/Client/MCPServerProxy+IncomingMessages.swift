@@ -53,6 +53,11 @@ extension MCPServerProxy {
     }
 
     internal func handleNotification(_ notification: JSONRPCMessage.JSONRPCNotificationData) async {
+        // Event stream notifications belong to one in-flight request, not to
+        // the global handler table.
+        if routeEventStreamNotification(notification) {
+            return
+        }
         if let handler = notificationHandlers[notification.method] {
             do {
                 try await handler.handle(self, notification)

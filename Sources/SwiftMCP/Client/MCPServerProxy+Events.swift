@@ -144,7 +144,7 @@ extension MCPServerProxy {
 
     /// Events require a negotiated modern revision whose profile includes
     /// ``MCPFeature/events``. Legacy connections fail here before a request is sent.
-    private func requireEventsSupport() throws {
+    internal func requireEventsSupport() throws {
         guard negotiatedEra == .modern,
               let version = modernProtocolVersion,
               MCPProtocolVersion.profile(for: version)?.has(.events) == true else {
