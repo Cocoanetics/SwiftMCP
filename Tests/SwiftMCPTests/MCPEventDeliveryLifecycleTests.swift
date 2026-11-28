@@ -265,14 +265,14 @@ extension MCPEventDeliveryTests {
 
     @Test("Repeated exhausted failures auto-disable the subscription")
     func autoDisableAfterRepeatedFailures() async throws {
-        let receiver = try LocalWebhookReceiver { _, _ in (200, [:]) }
-        let port = receiver.port
-        receiver.stop()
+        // Fail with a live receiver: a stopped receiver's port can be rebound by a parallel test.
+        let receiver = try LocalWebhookReceiver { _, _ in (503, [:]) }
+        defer { receiver.stop() }
         let store = MCPInMemoryEventSubscriptionStore()
         let server = DeliveryTestServer(
             store: store,
             configuration: configuration(
-                port: port, maxAttempts: 2, disableAfterConsecutiveFailures: 2
+                port: receiver.port, maxAttempts: 2, disableAfterConsecutiveFailures: 2
             )
         )
         let id = try #require(try await subscribe(server))
