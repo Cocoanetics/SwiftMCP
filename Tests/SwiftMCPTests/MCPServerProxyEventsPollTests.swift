@@ -3,10 +3,8 @@ import Foundation
 import Testing
 @testable import SwiftMCP
 
-@Suite("MCPServerProxy events/poll client")
-struct MCPServerProxyEventsPollTests {
-    // MARK: - Wire models
-
+@Suite("events/poll and events/stream wire models")
+struct EventsPollWireModelTests {
     @Test("EventsPollParams sends an explicit null cursor and decodes absent or null as nil")
     func pollParamsNullCursor() throws {
         let params = EventsPollParams(name: "email.received", arguments: .object(["from": .string("a")]))
@@ -15,7 +13,9 @@ struct MCPServerProxyEventsPollTests {
         #expect(encoded["maxAgeMs"] == nil)
         #expect(try encoded.decoded(EventsPollParams.self) == params)
 
-        let absent = try JSONDecoder().decode(EventsPollParams.self, from: Data(#"{"name":"e","arguments":{}}"#.utf8))
+        let absent = try JSONDecoder().decode(
+            EventsPollParams.self, from: Data(#"{"name":"e","arguments":{}}"#.utf8)
+        )
         let explicit = try JSONDecoder().decode(
             EventsPollParams.self,
             from: Data(#"{"name":"e","arguments":{},"cursor":null,"maxAgeMs":300000,"maxEvents":50}"#.utf8)
@@ -70,7 +70,8 @@ struct MCPServerProxyEventsPollTests {
         ))
 
         let event = try JSONDecoder().decode(EventsEventNotificationParams.self, from: Data(
-            #"{"eventId":"evt_001","name":"n","timestamp":"t","data":{},"cursor":"h2","_meta":{"\#(subscriptionId)":1}}"#.utf8
+            #"{"eventId":"e1","name":"n","timestamp":"t","data":{},"cursor":"h2","_meta":{"\#(subscriptionId)":1}}"#
+                .utf8
         ))
         #expect(event.cursor == "h2")
         #expect(event.meta?[subscriptionId] == .integer(1))
@@ -80,9 +81,11 @@ struct MCPServerProxyEventsPollTests {
         ))
         #expect(heartbeat == EventsHeartbeatNotificationParams(cursor: nil, meta: [subscriptionId: .string("s")]))
 
-        let terminated = try JSONDecoder().decode(EventsTerminatedNotificationParams.self, from: Data(
-            #"{"error":{"code":-32024,"message":"Forbidden","data":{"reason":"Access revoked"}},"_meta":{"\#(subscriptionId)":1}}"#.utf8
-        ))
+        let terminatedJSON = #"{"error":{"code":-32024,"message":"Forbidden","data":{"reason":"Access revoked"}},"#
+            + #""_meta":{"\#(subscriptionId)":1}}"#
+        let terminated = try JSONDecoder().decode(
+            EventsTerminatedNotificationParams.self, from: Data(terminatedJSON.utf8)
+        )
         #expect(terminated.error.code == -32024)
         #expect(terminated.error.data?["reason"]?.stringValue == "Access revoked")
 
@@ -103,6 +106,10 @@ struct MCPServerProxyEventsPollTests {
         #expect(MCPEventsExtension.Notification.terminated == "notifications/events/terminated")
     }
 
+}
+
+@Suite("MCPServerProxy events/poll client")
+struct MCPServerProxyEventsPollTests {
     // MARK: - pollEvents
 
     @Test("pollEvents sends name, arguments and a null cursor, and decodes the result")
@@ -154,10 +161,10 @@ struct MCPServerProxyEventsPollTests {
     @Test("The loop drains on hasMore, applies the 1000 ms floor and honours a larger nextPollMs")
     func loopTiming() async throws {
         let script = PollScript([
-            .object(["events": .array([]), "cursor": .string("c1"), "hasMore": .bool(true), "nextPollMs": .integer(5)]),
-            .object(["events": .array([]), "cursor": .string("c2"), "hasMore": .bool(false), "nextPollMs": .integer(200)]),
-            .object(["events": .array([]), "cursor": .string("c3"), "hasMore": .bool(false)]),
-            .object(["events": .array([]), "cursor": .string("c4"), "hasMore": .bool(false), "nextPollMs": .integer(30_000)])
+            Self.page(cursor: "c1", hasMore: true, nextPollMs: 5),
+            Self.page(cursor: "c2", hasMore: false, nextPollMs: 200),
+            Self.page(cursor: "c3", hasMore: false),
+            Self.page(cursor: "c4", hasMore: false, nextPollMs: 30_000)
         ])
         let fake = makeModernServer { script.reply(to: $0) }
         let proxy = await makeModernProxy(fake, preference: .modern)
@@ -301,6 +308,12 @@ struct MCPServerProxyEventsPollTests {
     }
 
     // MARK: - Helpers
+
+    private static func page(cursor: String, hasMore: Bool, nextPollMs: Int? = nil) -> JSONValue {
+        var result: JSONDictionary = ["events": .array([]), "cursor": .string(cursor), "hasMore": .bool(hasMore)]
+        result["nextPollMs"] = nextPollMs.map { .integer($0) }
+        return .object(result)
+    }
 
     private static func signalStream() -> (AsyncStream<String>, AsyncStream<String>.Continuation) {
         var continuation: AsyncStream<String>.Continuation!

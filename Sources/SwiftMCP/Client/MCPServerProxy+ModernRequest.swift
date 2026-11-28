@@ -80,34 +80,42 @@ extension MCPServerProxy {
         }
 
         var headers = ["Mcp-Method": method]
-        switch method {
-        case "tools/call", "prompts/get":
-            headers["Mcp-Name"] = params?["name"]?.stringValue
-        case _ where MCPEventsExtension.namedMethods.contains(method):
-            headers["Mcp-Name"] = params?["name"]?.stringValue
-        case "resources/read":
-            headers["Mcp-Name"] = params?["uri"]?.stringValue
-        default:
-            break
-        }
+        headers["Mcp-Name"] = Self.nameHeader(for: method, params: params)
 
         if let name = params?["name"]?.stringValue,
            let arguments = params?["arguments"]?.dictionaryValue, !arguments.isEmpty {
-            let mirrored: [String: String]
-            if method == "tools/call" {
-                mirrored = try await mirroredParameters(forTool: name)
-            } else if MCPEventsExtension.namedMethods.contains(method) {
-                mirrored = try await mirroredParameters(forEvent: name)
-            } else {
-                mirrored = [:]
-            }
-            for (parameter, suffix) in mirrored {
+            for (parameter, suffix) in try await mirroredParameters(for: method, name: name) {
                 if let value = arguments[parameter], let encoded = MCPParamHeader.encode(value) {
                     headers["Mcp-Param-\(suffix)"] = encoded
                 }
             }
         }
         return headers
+    }
+
+    /// The `Mcp-Name` value of `method`: `params.name` for `tools/call`,
+    /// `prompts/get` and the event-naming `events/*` requests, `params.uri` for
+    /// `resources/read`.
+    private static func nameHeader(for method: String, params: JSONValue?) -> String? {
+        switch method {
+        case "tools/call", "prompts/get":
+            return params?["name"]?.stringValue
+        case "resources/read":
+            return params?["uri"]?.stringValue
+        default:
+            return MCPEventsExtension.namedMethods.contains(method) ? params?["name"]?.stringValue : nil
+        }
+    }
+
+    /// `parameter name → header suffix` for the tool or event that `method` names.
+    private func mirroredParameters(for method: String, name: String) async throws -> [String: String] {
+        if method == "tools/call" {
+            return try await mirroredParameters(forTool: name)
+        }
+        if MCPEventsExtension.namedMethods.contains(method) {
+            return try await mirroredParameters(forEvent: name)
+        }
+        return [:]
     }
 
     /// `parameter name → header suffix` for `tool`, loading the tools list once
