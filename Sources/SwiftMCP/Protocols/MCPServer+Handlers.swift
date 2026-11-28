@@ -135,6 +135,9 @@ public extension MCPServer {
         if requestData.method == ModernRequestMethods.subscriptionsListen {
             return await handleLineSubscriptionsListen(requestData)
         }
+        if requestData.method == MCPEventsExtension.streamMethod {
+            return await handleEventsStream(requestData)
+        }
         if let response = await dispatchInitializationOrMetaRequest(requestData) {
             return response
         }

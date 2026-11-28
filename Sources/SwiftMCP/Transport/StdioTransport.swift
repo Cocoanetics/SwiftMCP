@@ -151,6 +151,7 @@ public final class StdioTransport: Transport, MCPTransport, Service, @unchecked 
                 try await handleReceived(data)
             }
         }
+        await session.cancelEventStreams()
         // The read loop ended (EOF or an explicit stop); ensure the running flag
         // is cleared so the transport's state stays consistent.
         await state.stop()
@@ -183,6 +184,8 @@ public final class StdioTransport: Transport, MCPTransport, Service, @unchecked 
                 await dispatchInbound(data)
             }
         }
+        // The connection is gone: its `events/stream` push streams end with it.
+        await session.cancelEventStreams()
         await state.stop()
     }
 

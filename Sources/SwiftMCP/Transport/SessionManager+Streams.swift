@@ -161,6 +161,11 @@ extension SessionManager {
             return
         }
 
+        // An `events/stream` push stream writing here ends with its client.
+        if meta.kind == .request, let session = sessions[meta.sessionID] {
+            await session.cancelEventStreams(onStream: streamID)
+        }
+
         // A listen stream is not resumable: its client leaving ends the subscription.
         if listenSubscriptions[streamID] != nil {
             await endListenStream(streamID: streamID)

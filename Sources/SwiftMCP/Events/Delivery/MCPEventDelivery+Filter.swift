@@ -11,6 +11,14 @@ extension MCPEventProviding {
     /// A subscription matches when each non-null filter entry equals the same-named
     /// attribute; numbers compare by JSON value across integer/unsigned/double cases.
     static func filter(_ filter: JSONValue, matches attributes: JSONValue) -> Bool {
+        MCPEventFilter.matches(filter, attributes: attributes)
+    }
+}
+
+/// Filter matching shared by webhook delivery, `events/poll` and push streams.
+enum MCPEventFilter {
+    /// See ``MCPEventProviding/filter(_:matches:)``.
+    static func matches(_ filter: JSONValue, attributes: JSONValue) -> Bool {
         guard case .object(let wanted) = filter else { return true }
         let present = wanted.filter { $0.value != .null }
         if present.isEmpty { return true }

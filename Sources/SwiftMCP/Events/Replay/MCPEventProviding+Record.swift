@@ -54,14 +54,16 @@ extension MCPEventProviding {
         )
     }
 
-    /// Appends `occurrence` to ``eventLog`` and returns it with the log's cursor.
+    /// Appends `occurrence` to ``eventLog``, fans it out to the live push streams
+    /// and returns it with the log's cursor.
     func recordEventOccurrence(
         _ occurrence: MCPEventOccurrence,
         attributes: JSONValue?,
         now: Date
     ) async throws -> MCPEventOccurrence {
-        let cursor = try await eventLog.append(occurrence, attributes: attributes ?? occurrence.data, at: now)
-        return MCPEventOccurrence(
+        let attributes = attributes ?? occurrence.data
+        let cursor = try await eventLog.append(occurrence, attributes: attributes, at: now)
+        let recorded = MCPEventOccurrence(
             eventId: occurrence.eventId,
             name: occurrence.name,
             timestamp: occurrence.timestamp,
@@ -69,6 +71,8 @@ extension MCPEventProviding {
             cursor: cursor,
             meta: occurrence.meta
         )
+        await eventStreamRegistry.publish(MCPEventLogRecord(occurrence: recorded, attributes: attributes, date: now))
+        return recorded
     }
 }
 
