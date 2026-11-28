@@ -76,19 +76,20 @@ actor StreamTestServer {
     func echo(text: String) -> String { text }
 }
 
-/// Records what a stream sends; a send of an event can be held until released.
+/// Records what a stream sends; a send of one method can be held until released.
 actor StreamSendRecorder {
     private(set) var messages: [JSONRPCMessage] = []
-    private var holdNextEvent = false
+    private var holdMethod: String?
     private var held: CheckedContinuation<Void, Never>?
     private var heldWaiters: [CheckedContinuation<Void, Never>] = []
     private var countWaiters: [(Int, CheckedContinuation<Void, Never>)] = []
 
-    func holdNextEventSend() { holdNextEvent = true }
+    /// Holds the next send of `method` until ``release()``.
+    func holdNext(_ method: String) { holdMethod = method }
 
     func record(_ message: JSONRPCMessage) async {
-        if holdNextEvent, message.method == MCPEventsExtension.Notification.event {
-            holdNextEvent = false
+        if let holdMethod, message.method == holdMethod {
+            self.holdMethod = nil
             await withCheckedContinuation { continuation in
                 held = continuation
                 heldWaiters.forEach { $0.resume() }

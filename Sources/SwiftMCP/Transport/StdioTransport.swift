@@ -56,6 +56,10 @@ public final class StdioTransport: Transport, MCPTransport, Service, @unchecked 
 
     private let state = TransportState()
 
+    /// Serializes stdout writes: replies and `events/stream` notifications are
+    /// written from different tasks, and a pipe write is atomic only up to `PIPE_BUF`.
+    private let writeLock = NSLock()
+
     /// Initializes a server-coupled StdioTransport with the given MCP server.
     ///
     /// - Parameter server: The MCP server to expose over standard input/output.
@@ -289,7 +293,9 @@ public final class StdioTransport: Transport, MCPTransport, Service, @unchecked 
         var out = data
         out.append(Data("\n".utf8))
 
-        try FileHandle.standardOutput.write(contentsOf: out)
+        try writeLock.withLock {
+            try FileHandle.standardOutput.write(contentsOf: out)
+        }
     }
 }
 #endif

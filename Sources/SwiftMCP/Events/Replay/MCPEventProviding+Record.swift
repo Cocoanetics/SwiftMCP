@@ -62,7 +62,17 @@ extension MCPEventProviding {
         now: Date
     ) async throws -> MCPEventOccurrence {
         let attributes = attributes ?? occurrence.data
-        let cursor = try await eventLog.append(occurrence, attributes: attributes, at: now)
+        let registry = eventStreamRegistry
+        // Held from the append through the fan-out: concurrent emits reach the
+        // streams in the order the log assigned their cursors.
+        await registry.publishLock.acquire()
+        let cursor: String
+        do {
+            cursor = try await eventLog.append(occurrence, attributes: attributes, at: now)
+        } catch {
+            await registry.publishLock.release()
+            throw error
+        }
         let recorded = MCPEventOccurrence(
             eventId: occurrence.eventId,
             name: occurrence.name,
@@ -71,7 +81,8 @@ extension MCPEventProviding {
             cursor: cursor,
             meta: occurrence.meta
         )
-        await eventStreamRegistry.publish(MCPEventLogRecord(occurrence: recorded, attributes: attributes, date: now))
+        await registry.publish(MCPEventLogRecord(occurrence: recorded, attributes: attributes, date: now))
+        await registry.publishLock.release()
         return recorded
     }
 }

@@ -83,11 +83,44 @@ final class MCPEventStreamEnding: @unchecked Sendable {
     }
 }
 
+/// A first-in, first-out lock held across suspensions.
+///
+/// `emit` holds it from the log append through the fan-out, so concurrent emits
+/// reach the streams in cursor order; a stream holds it while it registers and
+/// reads its starting position, so no occurrence is both behind that position
+/// and still on its way to the stream's buffer.
+actor MCPEventPublishLock {
+    private var held = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func acquire() async {
+        guard held else {
+            held = true
+            return
+        }
+        // Ownership is handed over by `release()`.
+        await withCheckedContinuation { waiters.append($0) }
+    }
+
+    func release() {
+        if waiters.isEmpty {
+            held = false
+        } else {
+            waiters.removeFirst().resume()
+        }
+    }
+}
+
 /// Live push streams of one provider.
 actor MCPEventStreamRegistry {
+    /// Serializes log appends with fan-out and with stream registration.
+    nonisolated let publishLock = MCPEventPublishLock()
+
     private struct Entry {
         /// The `events/stream` request id.
         let id: JSONRPCID
+        /// The stream's run (see ``begin(_:)``), stable across overflow re-registrations.
+        let run: UUID
         let principal: String
         let name: String
         let filter: JSONValue
@@ -100,10 +133,23 @@ actor MCPEventStreamRegistry {
     }
 
     private var entries: [UUID: Entry] = [:]
+    /// Runs that have not finished yet, with whoever waits for them.
+    private var runs: [UUID: [CheckedContinuation<Void, Never>]] = [:]
+
+    /// A stream's run starts; ``close(principal:)`` waits for it to ``finish(_:)``.
+    func begin(_ run: UUID) {
+        runs[run] = runs[run] ?? []
+    }
+
+    /// A stream's run has sent its last message.
+    func finish(_ run: UUID) {
+        runs.removeValue(forKey: run)?.forEach { $0.resume() }
+    }
 
     /// Registers a stream; occurrences of `name` matching `filter` are buffered for it from now on.
     func register(
         id: JSONRPCID,
+        run: UUID,
         principal: String,
         name: String,
         filter: JSONValue,
@@ -117,6 +163,7 @@ actor MCPEventStreamRegistry {
         )
         entries[token] = Entry(
             id: id,
+            run: run,
             principal: principal,
             name: name,
             filter: filter,
@@ -159,11 +206,23 @@ actor MCPEventStreamRegistry {
         _ = entry.send(.heartbeat(cursor: entry.position))
     }
 
-    /// Ends every stream, or those of `principal`, with ``MCPEventStreamEnd/closed``.
-    func close(principal: String? = nil) {
+    /// Ends every stream, or those of `principal`, with ``MCPEventStreamEnd/closed``,
+    /// and returns once each has sent `terminated` and its final result.
+    func close(principal: String? = nil) async {
+        var closing: [UUID] = []
         for (token, entry) in entries where principal == nil || entry.principal == principal {
             entries.removeValue(forKey: token)
             entry.cancel(.closed)
+            closing.append(entry.run)
+        }
+        for run in closing {
+            await withCheckedContinuation { continuation in
+                if runs[run] != nil {
+                    runs[run]?.append(continuation)
+                } else {
+                    continuation.resume()
+                }
+            }
         }
     }
 

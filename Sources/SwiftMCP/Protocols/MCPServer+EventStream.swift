@@ -45,11 +45,8 @@ extension MCPServer {
         let task = MCPEventStreamTask()
         await session.registerEventStream(id: request.id) { task.cancel() }
         task.start {
-            let outcome = await runner.run()
+            _ = await runner.run()
             await session.unregisterEventStream(id: request.id)
-            if outcome != .cancelled {
-                try? await runner.send(runner.finalResult)
-            }
         }
         // A `notifications/cancelled` that reached this dispatch before the stream registered.
         if Task.isCancelled {
@@ -101,7 +98,8 @@ extension MCPServer {
 
     #if Server
     /// Runs the stream inside the Streamable HTTP request stream it was opened on,
-    /// returning the final result once it ends (`nil` when it was cancelled).
+    /// until it ends. The runner sends the final result itself, so the request
+    /// has no response left to return.
     private func runOnRequestStream(
         _ runner: MCPEventStreamRunner,
         streamID: UUID,
@@ -109,13 +107,13 @@ extension MCPServer {
     ) async -> JSONRPCMessage? {
         let task = Task { await runner.run() }
         await session.registerEventStream(id: runner.id, streamID: streamID) { task.cancel() }
-        let outcome = await withTaskCancellationHandler {
+        _ = await withTaskCancellationHandler {
             await task.value
         } onCancel: {
             task.cancel()
         }
         await session.unregisterEventStream(id: runner.id)
-        return outcome == .cancelled ? nil : runner.finalResult
+        return nil
     }
     #endif
 }
@@ -152,9 +150,9 @@ final class MCPEventStreamTask: @unchecked Sendable {
 
 /// How a push stream ended.
 enum MCPEventStreamOutcome: Sendable, Equatable {
-    /// Closed by the server: `terminated` was sent, the final result follows.
+    /// Closed by the server: `terminated` and the final result were sent.
     case closed
-    /// The log or the connection failed: `error` and `terminated` were sent, the final result follows.
+    /// The log or the connection failed: `error`, `terminated` and the final result were sent.
     case failed
     /// Cancelled by the client or its disconnect: nothing more is sent.
     case cancelled
@@ -185,18 +183,29 @@ struct MCPEventStreamRunner: Sendable {
         [MCPMetaKey.subscriptionId: id.jsonValue]
     }
 
-    /// Runs the stream until it is closed, fails or is cancelled.
+    /// Runs the stream until it is closed, fails or is cancelled, sending the
+    /// final result unless it was cancelled. ``MCPEventStreamRegistry/close(principal:)``
+    /// waits for this to return.
     func run() async -> MCPEventStreamOutcome {
-        // Registered before the replay is read, so nothing emitted meanwhile is
-        // missed; what both deliver is sent once.
-        var subscription = await register()
+        let run = UUID()
+        await registry.begin(run)
+        let outcome = await stream(run: run)
+        if outcome != .cancelled, !Task.isCancelled {
+            try? await send(finalResult)
+        }
+        await registry.finish(run)
+        return outcome
+    }
+
+    private func stream(run: UUID) async -> MCPEventStreamOutcome {
+        var token: UUID?
         do {
-            let replay = try await readReplay(after: params.cursor)
+            var (subscription, replay) = try await start(run: run, after: params.cursor)
+            token = subscription.token
             try await sendActive(cursor: params.cursor ?? replay.cursor, truncated: replay.truncated)
             var position = try await deliver(replay)
-            var replayed = Set(replay.records.map(\.occurrence.eventId))
             while true {
-                let end = try await consume(subscription, from: &position, skipping: replayed)
+                let end = try await consume(subscription, from: &position)
                 await registry.unregister(subscription.token)
                 switch end {
                 case .closed:
@@ -212,15 +221,14 @@ struct MCPEventStreamRunner: Sendable {
                     return .cancelled
                 case .overflow:
                     // The buffer overflowed: resume from the log and report the gap.
-                    subscription = await register()
-                    let recovery = try await readReplay(after: position)
-                    try await sendActive(cursor: position, truncated: recovery.truncated)
-                    position = try await deliver(recovery)
-                    replayed = Set(recovery.records.map(\.occurrence.eventId))
+                    (subscription, replay) = try await start(run: run, after: position)
+                    token = subscription.token
+                    try await sendActive(cursor: position, truncated: replay.truncated)
+                    position = try await deliver(replay)
                 }
             }
         } catch {
-            await registry.unregister(subscription.token)
+            if let token { await registry.unregister(token) }
             if Task.isCancelled { return .cancelled }
             let failure = JSONRPCError(code: -32603, message: "Event stream failed: \(error)")
             try? await sendNotification(
@@ -234,11 +242,25 @@ struct MCPEventStreamRunner: Sendable {
         }
     }
 
-    private func register() async -> MCPEventStreamSubscription {
-        await registry.register(
-            id: id, principal: principal, name: params.name, filter: params.arguments,
+    /// Registers the live buffer and reads the occurrences after `cursor`, both
+    /// under the publish lock: every occurrence is then either in the replay
+    /// (at or before its cursor) or still to come in the buffer (after it).
+    private func start(run: UUID, after cursor: String?) async throws -> (MCPEventStreamSubscription, Replay) {
+        let lock = registry.publishLock
+        await lock.acquire()
+        let subscription = await registry.register(
+            id: id, run: run, principal: principal, name: params.name, filter: params.arguments,
             capacity: configuration.bufferCapacity
         )
+        do {
+            let replay = try await readReplay(after: cursor)
+            await lock.release()
+            return (subscription, replay)
+        } catch {
+            await lock.release()
+            await registry.unregister(subscription.token)
+            throw error
+        }
     }
 
     /// Occurrences read from the log, filtered, with the position after them.
@@ -278,10 +300,8 @@ struct MCPEventStreamRunner: Sendable {
     /// buffer (its reason) or the task is cancelled (`nil`).
     private func consume(
         _ subscription: MCPEventStreamSubscription,
-        from position: inout String,
-        skipping replayed: Set<String>
+        from position: inout String
     ) async throws -> MCPEventStreamEnd? {
-        var replayed = replayed
         let interval = heartbeat
         let configuration = configuration
         let registry = registry
@@ -297,7 +317,6 @@ struct MCPEventStreamRunner: Sendable {
             for await item in subscription.items {
                 switch item {
                 case .event(let record):
-                    if replayed.remove(record.occurrence.eventId) != nil { continue }
                     try await sendEvent(record)
                     position = record.occurrence.cursor ?? position
                 case .heartbeat(let cursor):
@@ -339,6 +358,8 @@ struct MCPEventStreamRunner: Sendable {
     }
 
     private func sendNotification<Params: Encodable>(_ method: String, _ params: Params) async throws {
+        // Transports do not check: a cancelled stream sends nothing more, even mid-replay.
+        try Task.checkCancellation()
         try await send(.notification(method: method, params: .object(try JSONDictionary(encoding: params))))
     }
 }

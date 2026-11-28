@@ -68,13 +68,17 @@ final class InProcessServerLoopback: @unchecked Sendable {
                     }
                 }
             } catch {
-                // Inbound stream ended (the client end closed) — nothing to do.
+                // Inbound stream ended (the client end closed).
             }
+            // The client is gone: its `events/stream` push streams end with it.
+            await session.cancelEventStreams()
         }
     }
 
     /// Stops the server loop and tears down both ends of the pair.
     func stop() {
+        let session = self.session
+        Task { await session.cancelEventStreams() }
         task?.cancel()
         serverTransport.close()
         clientTransport.close()
