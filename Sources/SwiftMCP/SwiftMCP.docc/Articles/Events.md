@@ -34,7 +34,7 @@ actor BuildServer {
 }
 ```
 
-Publish matching occurrences with ``MCPEventProviding/emit(_:_:eventId:attributes:cursor:)``.
+Publish matching occurrences with ``MCPEventProviding/emit(_:_:eventId:attributes:)``.
 The call validates the payload, finds active subscriptions whose filter matches,
 and POSTs a Standard Webhooks–signed body to each callback URL.
 

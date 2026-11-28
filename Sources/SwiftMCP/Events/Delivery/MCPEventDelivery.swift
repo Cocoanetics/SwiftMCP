@@ -269,72 +269,55 @@ enum MCPEventDeliveryEngine {
     }
 }
 
-/// Why `emit` refused an occurrence.
-public enum MCPEventEmitError: Error, Equatable, Sendable, CustomStringConvertible {
-    case unknownEvent(String)
-    case invalidPayload(String)
-    case payloadTooLarge(Int)
-
-    public var description: String {
-        switch self {
-        case .unknownEvent(let name): return "Unknown event: \(name)"
-        case .invalidPayload(let reason): return "Payload does not match the event's payloadSchema: \(reason)"
-        case .payloadTooLarge(let size): return "Event body of \(size) bytes exceeds the delivery limit"
-        }
-    }
-}
-
 extension MCPEventProviding {
-    /// Publishes an event to every matching webhook subscription.
+    /// Publishes an event: records it in ``eventLog`` for `events/poll`, then
+    /// delivers it to every matching webhook subscription.
     ///
     /// The payload is encoded, checked against the event's `payloadSchema`,
-    /// serialized once and sent, signed, to each active subscription whose filter
-    /// matches. The call returns when every delivery has finished, retries
-    /// included (up to `maxAttempts` with backoff), so wrap it in a `Task` where
-    /// that wait is unwanted.
+    /// appended to the log (which assigns its cursor), serialized once and sent,
+    /// signed, to each active subscription whose filter matches. The call returns
+    /// when every delivery has finished, retries included (up to `maxAttempts`
+    /// with backoff), so wrap it in a `Task` where that wait is unwanted.
     ///
     /// - Parameters:
     ///   - eventId: Stable id used for deduplication; generated when omitted.
     ///     Pass the upstream's own id so repeated surfacing of one event collapses.
+    ///   - attributes: Values subscriber filters are matched against; the payload when omitted.
     /// - Returns: One outcome per matched subscription.
     @discardableResult
     public func emit<Payload: Encodable>(
         _ name: String,
         _ payload: Payload,
         eventId: String? = nil,
-        attributes: JSONValue? = nil,
-        cursor: String? = nil
+        attributes: JSONValue? = nil
     ) async throws -> [MCPEventDeliveryOutcome] {
-        guard let metadata = await mcpEventMetadata.first(where: { $0.name == name }) else {
-            throw MCPEventEmitError.unknownEvent(name)
-        }
         let configuration = eventDeliveryConfiguration
-
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        let data: JSONValue
-        do {
-            data = try JSONDecoder().decode(JSONValue.self, from: encoder.encode(payload))
-            try EventFilterValidator.validate(
-                data, against: metadata.descriptor.payloadSchema, additionalProperties: .openUnlessForbidden
-            )
-        } catch {
-            throw MCPEventEmitError.invalidPayload("\(error)")
-        }
-
         let now = configuration.now()
-        let id = eventId ?? "evt_" + UUID().uuidString.lowercased()
-        let occurrence = MCPEventOccurrence(
-            eventId: id, name: name, timestamp: ISO8601DateFormatter().string(from: now), data: data, cursor: cursor
-        )
+        let unrecorded = try await makeEventOccurrence(name, payload, eventId: eventId, now: now)
+
         let bodyEncoder = JSONEncoder()
         bodyEncoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        // Refuse before recording where possible, so a rejected emit leaves no
+        // trace in the log; the head cursor stands in for the one to be assigned.
+        let estimate = MCPEventOccurrence(
+            eventId: unrecorded.eventId, name: unrecorded.name, timestamp: unrecorded.timestamp,
+            data: unrecorded.data, cursor: try await eventLog.head(name: name), meta: unrecorded.meta
+        )
+        let estimatedSize = try bodyEncoder.encode(estimate).count
+        guard estimatedSize <= configuration.maxBodyBytes else {
+            throw MCPEventEmitError.payloadTooLarge(estimatedSize)
+        }
+
+        let occurrence = try await recordEventOccurrence(unrecorded, attributes: attributes, now: now)
+        let id = occurrence.eventId
         let body = try bodyEncoder.encode(occurrence)
+        // The limit is hard: a longer assigned cursor still stops webhook delivery
+        // (the occurrence stays in the log for pollers).
         guard body.count <= configuration.maxBodyBytes else { throw MCPEventEmitError.payloadTooLarge(body.count) }
 
         let store = eventSubscriptionStore
         _ = try await store.purgeExpired(now: now)
-        let attributes = attributes ?? data
+        let attributes = attributes ?? occurrence.data
         let targets = try await store.subscriptions(principal: nil, now: now).filter {
             $0.name == name && $0.isDeliveryActive && Self.filter($0.arguments, matches: attributes)
         }

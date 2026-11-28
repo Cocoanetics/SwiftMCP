@@ -1,9 +1,8 @@
-#if Server
 //
 //  MCPEventDelivery+Filter.swift
 //  SwiftMCP
 //
-//  Subscription filter matching for emit, with JSON-number equivalence.
+//  Subscription filter matching for emit and events/poll, with JSON-number equivalence.
 //
 
 import Foundation
@@ -52,4 +51,3 @@ extension MCPEventProviding {
         }
     }
 }
-#endif

@@ -16,8 +16,19 @@ public protocol MCPEventProviding {
     /// subscriber suggests none. Subscribers must refresh before it lapses.
     var eventSubscriptionMaxTTL: TimeInterval { get }
 
+    /// Where every emitted occurrence is recorded for `events/poll` replay.
+    /// Defaults to an ``MCPRingBufferEventLog`` private to this server; return a
+    /// durable log to serve cursors that survive restarts.
+    var eventLog: any MCPEventLog { get }
+
+    /// Delay recommended to pollers between `events/poll` requests (`nextPollMs`).
+    var eventPollInterval: TimeInterval { get }
+
+    /// Most occurrences one `events/poll` returns, whatever `maxEvents` asks for.
+    var eventPollMaxEvents: Int { get }
+
     #if Server
-    /// URL policy, transport and retry limits used by ``emit(_:_:eventId:attributes:cursor:)``.
+    /// URL policy, transport and retry limits used by ``emit(_:_:eventId:attributes:)``.
     /// Defaults to HTTPS-only delivery to public addresses.
     var eventDeliveryConfiguration: MCPEventDeliveryConfiguration { get }
     #endif
@@ -29,6 +40,14 @@ extension MCPEventProviding {
     }
 
     public var eventSubscriptionMaxTTL: TimeInterval { 3600 }
+
+    public var eventLog: any MCPEventLog {
+        MCPDefaultEventStoreRegistry.shared.log(for: self)
+    }
+
+    public var eventPollInterval: TimeInterval { 1 }
+
+    public var eventPollMaxEvents: Int { 100 }
 
     #if Server
     public var eventDeliveryConfiguration: MCPEventDeliveryConfiguration { MCPEventDeliveryConfiguration() }

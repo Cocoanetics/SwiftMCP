@@ -142,7 +142,6 @@ struct MCPEventSubscriptionTests {
             ("wrong filter type", try subscribeParams(arguments: .object(["project": .integer(3)]), secret: secret)),
             ("non-object filter", try subscribeParams(arguments: .string("x"), secret: secret)),
             ("unknown event", try subscribeParams(name: "missing", secret: secret)),
-            ("no webhook delivery", try subscribeParams(name: "heartbeat", arguments: .object([:]), secret: secret)),
             ("http url", try subscribeParams(url: "http://example.com/hook", secret: secret)),
             ("loopback url", try subscribeParams(url: "https://127.0.0.1/hook", secret: secret)),
             ("missing secret", try subscribeParams(secret: nil)),
