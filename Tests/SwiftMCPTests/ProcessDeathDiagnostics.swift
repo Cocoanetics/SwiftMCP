@@ -40,18 +40,32 @@ private let quietlyFatalSignals: [Int32] = [
     SIGHUP, SIGINT, SIGQUIT, SIGTERM, SIGUSR1, SIGUSR2, SIGALRM, SIGXCPU, SIGXFSZ, SIGVTALRM, SIGPROF
 ]
 
-/// Rendered before any handler runs, so a handler only calls `write`.
-nonisolated(unsafe) private var signalMessages = [UnsafeMutablePointer<CChar>?](repeating: nil, count: 65)
-
 private func emitDiagnostic(_ line: String) {
     let millis = Int(ProcessInfo.processInfo.systemUptime * 1000)
     "[death-diag +\(millis)ms] \(line)\n".withCString { _ = write(2, $0, strlen($0)) }
 }
 
-private func reportSignalAndDie(_ sig: Int32) {
-    if sig >= 0, sig < 65, let message = signalMessages[Int(sig)] {
-        _ = write(2, message, strlen(message))
+/// The handlers' message, as a literal in the binary's constant data: a
+/// handler reads no heap storage and allocates nothing, it only calls `write`.
+private func signalMessage(_ sig: Int32) -> StaticString {
+    switch sig {
+    case SIGHUP: return "[death-diag] received SIGHUP\n"
+    case SIGINT: return "[death-diag] received SIGINT\n"
+    case SIGQUIT: return "[death-diag] received SIGQUIT\n"
+    case SIGTERM: return "[death-diag] received SIGTERM\n"
+    case SIGXCPU: return "[death-diag] received SIGXCPU\n"
+    case SIGPIPE: return "[death-diag] received SIGPIPE\n"
+    default: return "[death-diag] received SIGUSR1/2, SIGALRM, SIGXFSZ, SIGVTALRM or SIGPROF\n"
     }
+}
+
+private func writeSignalMessage(_ sig: Int32) {
+    let message = signalMessage(sig)
+    _ = write(2, message.utf8Start, message.utf8CodeUnitCount)
+}
+
+private func reportSignalAndDie(_ sig: Int32) {
+    writeSignalMessage(sig)
     _ = signal(sig, SIG_DFL)
     _ = raise(sig)
 }
@@ -59,9 +73,7 @@ private func reportSignalAndDie(_ sig: Int32) {
 /// Reports a SIGPIPE and returns, so the write fails with EPIPE as it would
 /// with SIGPIPE ignored.
 private func reportSIGPIPE(_ sig: Int32) {
-    if let message = signalMessages[Int(SIGPIPE)] {
-        _ = write(2, message, strlen(message))
-    }
+    writeSignalMessage(sig)
 }
 
 private func readProcFile(_ path: String) -> String {
@@ -78,9 +90,6 @@ private func procFields(_ path: String, _ keys: [String]) -> String {
 }
 
 private func startDeathDiagnostics() {
-    for sig in quietlyFatalSignals + [SIGPIPE] {
-        signalMessages[Int(sig)] = strdup("[death-diag] received signal \(sig)\n")
-    }
     for sig in quietlyFatalSignals {
         _ = signal(sig, reportSignalAndDie)
     }
