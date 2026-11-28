@@ -168,6 +168,11 @@ public final actor MCPServerProxy {
     /// `inputSchema` (`x-mcp-header`) — the typed schema model drops vendor keys.
     internal var headerParameters: [String: [String: String]]?
 
+    /// Mirrored-header parameters per event type, read from the raw `events/list`
+    /// `inputSchema` (`x-mcp-header`), for `events/poll`, `events/stream`,
+    /// `events/subscribe` and `events/unsubscribe`.
+    internal var eventHeaderParameters: [String: [String: String]]?
+
     internal var notificationHandlers: [String: NotificationHandlerBox] = [:]
 
     /// The desired set of subscribed resource URIs. `subscribeResource` adds to

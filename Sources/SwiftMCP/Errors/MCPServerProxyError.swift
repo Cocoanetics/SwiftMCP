@@ -38,6 +38,10 @@ public enum MCPServerProxyError: Error, LocalizedError {
     case httpStatus(Int, String)
     /// A multi-round (`input_required`) request could not be completed.
     case inputRequired(String)
+    /// The server does not support a requested capability or option (`-32026`
+    /// Unsupported), for example a delivery mode an event type does not offer.
+    /// `feature` and `value` come from the error data, when present.
+    case unsupported(feature: String?, value: JSONValue?)
 
     public var errorDescription: String? {
         switch self {
@@ -72,6 +76,14 @@ public enum MCPServerProxyError: Error, LocalizedError {
             return "The server rejected the request headers: \(message)"
         case .inputRequired(let message):
             return "Multi-round request failed: \(message)"
+        case .unsupported(let feature, let value):
+            guard let feature else {
+                return "The server does not support this request."
+            }
+            if let value {
+                return "The server does not support \(feature) \(value.stringValue ?? "\(value)")."
+            }
+            return "The server does not support \(feature)."
         }
     }
 }

@@ -2,8 +2,8 @@
 //  EventsRequests.swift
 //  SwiftMCP
 //
-//  Params and results for `events/list`, `events/subscribe` and
-//  `events/unsubscribe`.
+//  Params and results for `events/list`, `events/subscribe`,
+//  `events/unsubscribe`, `events/poll` and `events/stream`.
 //
 
 import Foundation
@@ -160,4 +160,179 @@ public struct EventsUnsubscribeParams: Codable, Sendable, Equatable {
 /// Result of `events/unsubscribe` (empty object).
 public struct EventsUnsubscribeResult: Codable, Sendable, Equatable {
     public init() {}
+}
+
+/// Params of `events/poll`: one subscription per request.
+public struct EventsPollParams: Codable, Sendable, Equatable {
+    /// Event type name, as listed by `events/list`.
+    public let name: String
+
+    /// Filter conforming to the event's `inputSchema`.
+    public let arguments: JSONValue
+
+    /// Cursor from the previous poll. `nil` (sent as an explicit `null`) starts
+    /// from now; an absent field decodes to `nil` too.
+    public let cursor: String?
+
+    /// Replay floor in milliseconds.
+    public let maxAgeMs: Int?
+
+    /// Cap on the number of events returned.
+    public let maxEvents: Int?
+
+    public init(
+        name: String,
+        arguments: JSONValue = .object([:]),
+        cursor: String? = nil,
+        maxAgeMs: Int? = nil,
+        maxEvents: Int? = nil
+    ) {
+        self.name = name
+        self.arguments = arguments
+        self.cursor = cursor
+        self.maxAgeMs = maxAgeMs
+        self.maxEvents = maxEvents
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case name, arguments, cursor, maxAgeMs, maxEvents
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(name, forKey: .name)
+        try container.encode(arguments, forKey: .arguments)
+        try container.encode(cursor, forKey: .cursor)
+        try container.encodeIfPresent(maxAgeMs, forKey: .maxAgeMs)
+        try container.encodeIfPresent(maxEvents, forKey: .maxEvents)
+    }
+}
+
+/// Result of `events/poll`.
+public struct EventsPollResult: Codable, Sendable, Equatable {
+    /// Result discriminator; `"complete"` for a poll result.
+    public let resultType: String
+
+    public let events: [MCPEventOccurrence]
+
+    /// Position to pass to the next poll; `nil` when the event type does not
+    /// support replay (the client then always polls with `nil`).
+    public let cursor: String?
+
+    /// `true` if delivery starts later than the supplied cursor (a possible gap).
+    public let truncated: Bool?
+
+    /// `true` when more events are available; poll again immediately.
+    public let hasMore: Bool?
+
+    /// Recommended delay before the next poll, in milliseconds.
+    public let nextPollMs: Int?
+
+    public init(
+        resultType: String = "complete",
+        events: [MCPEventOccurrence] = [],
+        cursor: String? = nil,
+        truncated: Bool? = nil,
+        hasMore: Bool? = nil,
+        nextPollMs: Int? = nil
+    ) {
+        self.resultType = resultType
+        self.events = events
+        self.cursor = cursor
+        self.truncated = truncated
+        self.hasMore = hasMore
+        self.nextPollMs = nextPollMs
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case resultType, events, cursor, truncated, hasMore, nextPollMs
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        resultType = try container.decodeIfPresent(String.self, forKey: .resultType) ?? "complete"
+        events = try container.decodeIfPresent([MCPEventOccurrence].self, forKey: .events) ?? []
+        cursor = try container.decodeIfPresent(String.self, forKey: .cursor)
+        truncated = try container.decodeIfPresent(Bool.self, forKey: .truncated)
+        hasMore = try container.decodeIfPresent(Bool.self, forKey: .hasMore)
+        nextPollMs = try container.decodeIfPresent(Int.self, forKey: .nextPollMs)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(resultType, forKey: .resultType)
+        try container.encode(events, forKey: .events)
+        try container.encode(cursor, forKey: .cursor)
+        try container.encodeIfPresent(truncated, forKey: .truncated)
+        try container.encodeIfPresent(hasMore, forKey: .hasMore)
+        try container.encodeIfPresent(nextPollMs, forKey: .nextPollMs)
+    }
+}
+
+/// Params of `events/stream`: one long-lived push subscription per request.
+public struct EventsStreamParams: Codable, Sendable, Equatable {
+    public let name: String
+    public let arguments: JSONValue
+
+    /// Resume position; `nil` (sent as an explicit `null`) starts from now.
+    public let cursor: String?
+
+    /// Replay floor in milliseconds.
+    public let maxAgeMs: Int?
+
+    /// Suggested heartbeat interval in milliseconds; the server's grant on
+    /// `notifications/events/active` is authoritative.
+    public let heartbeatMs: Int?
+
+    public init(
+        name: String,
+        arguments: JSONValue = .object([:]),
+        cursor: String? = nil,
+        maxAgeMs: Int? = nil,
+        heartbeatMs: Int? = nil
+    ) {
+        self.name = name
+        self.arguments = arguments
+        self.cursor = cursor
+        self.maxAgeMs = maxAgeMs
+        self.heartbeatMs = heartbeatMs
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case name, arguments, cursor, maxAgeMs, heartbeatMs
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(name, forKey: .name)
+        try container.encode(arguments, forKey: .arguments)
+        try container.encode(cursor, forKey: .cursor)
+        try container.encodeIfPresent(maxAgeMs, forKey: .maxAgeMs)
+        try container.encodeIfPresent(heartbeatMs, forKey: .heartbeatMs)
+    }
+}
+
+/// Final frame of `events/stream` (`StreamEventsResult`): empty apart from the
+/// subscription id in `_meta`. Clients must not depend on receiving it.
+public struct EventsStreamResult: Codable, Sendable, Equatable {
+    /// Result discriminator; `"complete"` for the final frame.
+    public let resultType: String
+
+    public let meta: JSONDictionary?
+
+    public init(resultType: String = "complete", meta: JSONDictionary? = nil) {
+        self.resultType = resultType
+        self.meta = meta
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case resultType
+        case meta = "_meta"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        resultType = try container.decodeIfPresent(String.self, forKey: .resultType) ?? "complete"
+        meta = try container.decodeIfPresent(JSONDictionary.self, forKey: .meta)
+    }
 }

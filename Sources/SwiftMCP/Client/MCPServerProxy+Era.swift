@@ -34,6 +34,7 @@ extension MCPServerProxy {
         negotiatedEra = nil
         modernProtocolVersion = nil
         headerParameters = nil
+        eventHeaderParameters = nil
 
         if try preferredVersionRequiresLegacy() {
             try await initializeLegacy(clientName: clientName, clientVersion: clientVersion)

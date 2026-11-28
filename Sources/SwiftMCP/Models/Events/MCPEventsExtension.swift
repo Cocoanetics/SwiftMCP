@@ -28,6 +28,35 @@ public enum MCPEventsExtension {
 
     /// Method name of the webhook unsubscription request.
     public static let unsubscribeMethod = "events/unsubscribe"
+
+    /// Method name of the poll request.
+    public static let pollMethod = "events/poll"
+
+    /// Method name of the long-lived push stream request.
+    public static let streamMethod = "events/stream"
+
+    /// Methods whose `params.name` is the event name, mirrored into `Mcp-Name`
+    /// on Streamable HTTP.
+    public static let namedMethods: Set<String> = [pollMethod, streamMethod, subscribeMethod, unsubscribeMethod]
+
+    /// Push-stream notifications. Each carries the `events/stream` request id in
+    /// `_meta` under ``MCPMetaKey/subscriptionId``.
+    public enum Notification {
+        /// Confirms the stream (and reports a gap with `truncated: true`).
+        public static let active = "notifications/events/active"
+
+        /// One event occurrence.
+        public static let event = "notifications/events/event"
+
+        /// Keepalive that advances the cursor.
+        public static let heartbeat = "notifications/events/heartbeat"
+
+        /// A recoverable failure; the stream stays open.
+        public static let error = "notifications/events/error"
+
+        /// The subscription has ended.
+        public static let terminated = "notifications/events/terminated"
+    }
 }
 
 /// Header names of the Standard Webhooks signing scheme used for event delivery.
