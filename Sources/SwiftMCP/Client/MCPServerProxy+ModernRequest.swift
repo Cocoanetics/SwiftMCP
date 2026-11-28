@@ -63,8 +63,9 @@ extension MCPServerProxy {
     }
 
     /// The required modern headers for an already-modernized `message`:
-    /// `Mcp-Method`, `Mcp-Name` (`tools/call`, `prompts/get`, `resources/read`)
-    /// and a `Mcp-Param-{name}` per mirrored tool argument. (`MCP-Protocol-Version`
+    /// `Mcp-Method`, `Mcp-Name` (`tools/call`, `prompts/get`, `resources/read`
+    /// and the `events/*` requests that name an event) and a `Mcp-Param-{name}`
+    /// per mirrored tool or event argument. (`MCP-Protocol-Version`
     /// is applied with the other transport headers.)
     internal func modernRequestHeaders(for message: JSONRPCMessage) async throws -> [String: String] {
         let method: String
@@ -82,15 +83,24 @@ extension MCPServerProxy {
         switch method {
         case "tools/call", "prompts/get":
             headers["Mcp-Name"] = params?["name"]?.stringValue
+        case _ where MCPEventsExtension.namedMethods.contains(method):
+            headers["Mcp-Name"] = params?["name"]?.stringValue
         case "resources/read":
             headers["Mcp-Name"] = params?["uri"]?.stringValue
         default:
             break
         }
 
-        if method == "tools/call", let name = params?["name"]?.stringValue,
+        if let name = params?["name"]?.stringValue,
            let arguments = params?["arguments"]?.dictionaryValue, !arguments.isEmpty {
-            let mirrored = try await mirroredParameters(forTool: name)
+            let mirrored: [String: String]
+            if method == "tools/call" {
+                mirrored = try await mirroredParameters(forTool: name)
+            } else if MCPEventsExtension.namedMethods.contains(method) {
+                mirrored = try await mirroredParameters(forEvent: name)
+            } else {
+                mirrored = [:]
+            }
             for (parameter, suffix) in mirrored {
                 if let value = arguments[parameter], let encoded = MCPParamHeader.encode(value) {
                     headers["Mcp-Param-\(suffix)"] = encoded
@@ -110,14 +120,47 @@ extension MCPServerProxy {
         return headerParameters?[tool] ?? [:]
     }
 
+    /// `parameter name → header suffix` for event type `event`, loading every
+    /// `events/list` page once when it is not known yet.
+    private func mirroredParameters(forEvent event: String) async throws -> [String: String] {
+        if eventHeaderParameters == nil {
+            var cursor: String?
+            repeat {
+                let result = try await requestResult(
+                    method: MCPEventsExtension.listMethod,
+                    params: cursor.map { ["cursor": .string($0)] }
+                )
+                recordEventHeaderParameters(from: result, replacing: cursor == nil)
+                cursor = result["nextCursor"]?.stringValue
+            } while cursor != nil
+        }
+        return eventHeaderParameters?[event] ?? [:]
+    }
+
     /// Records the `x-mcp-header` annotations of a raw `tools/list` result. The
     /// annotation is `true` (header named after the parameter) or a string (the
     /// header name suffix).
     internal func recordHeaderParameters(from toolsListResult: JSONDictionary) {
+        headerParameters = Self.headerAnnotations(in: toolsListResult["tools"]?.arrayValue ?? [])
+    }
+
+    /// Records the `x-mcp-header` annotations of a raw `events/list` page; the
+    /// first page replaces what is known, later pages add to it.
+    internal func recordEventHeaderParameters(from eventsListResult: JSONDictionary, replacing: Bool) {
+        let parameters = Self.headerAnnotations(in: eventsListResult["events"]?.arrayValue ?? [])
+        if replacing {
+            eventHeaderParameters = parameters
+        } else {
+            eventHeaderParameters = (eventHeaderParameters ?? [:]).merging(parameters) { _, new in new }
+        }
+    }
+
+    /// `name → (parameter → header suffix)` for tool or event definitions.
+    private static func headerAnnotations(in definitions: [JSONValue]) -> [String: [String: String]] {
         var parameters: [String: [String: String]] = [:]
-        for tool in toolsListResult["tools"]?.arrayValue ?? [] {
-            guard let name = tool["name"]?.stringValue,
-                  let properties = tool["inputSchema"]?["properties"]?.dictionaryValue else {
+        for definition in definitions {
+            guard let name = definition["name"]?.stringValue,
+                  let properties = definition["inputSchema"]?["properties"]?.dictionaryValue else {
                 continue
             }
             for (parameter, schema) in properties {
@@ -128,7 +171,7 @@ extension MCPServerProxy {
                 }
             }
         }
-        headerParameters = parameters
+        return parameters
     }
 
     /// Maps the modern-only protocol errors to typed ones; other codes pass through.
@@ -142,6 +185,8 @@ extension MCPServerProxy {
             return .unsupportedProtocolVersion(supported: supported)
         case -32001:
             return .headerMismatch(error.message)
+        case -32026:
+            return .unsupported(feature: error.data?["feature"]?.stringValue, value: error.data?["value"])
         default:
             return nil
         }

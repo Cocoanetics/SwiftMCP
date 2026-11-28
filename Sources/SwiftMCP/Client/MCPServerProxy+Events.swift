@@ -12,11 +12,91 @@ extension MCPServerProxy {
         if let cursor {
             params["cursor"] = .string(cursor)
         }
-        return try await requestResult(
+        let result = try await requestResult(
             method: MCPEventsExtension.listMethod,
-            params: params.isEmpty ? nil : params,
-            as: EventsListResult.self
+            params: params.isEmpty ? nil : params
         )
+        recordEventHeaderParameters(from: result, replacing: cursor == nil)
+        return try result.decoded(EventsListResult.self)
+    }
+
+    /// Polls one subscription once (`events/poll`).
+    ///
+    /// Pass the previous result's `cursor` back on the next poll; `nil` starts
+    /// from now. Throws when the negotiated protocol era does not support Events.
+    public func pollEvents(
+        name: String,
+        arguments: JSONValue = .object([:]),
+        cursor: String? = nil,
+        maxAgeMs: Int? = nil,
+        maxEvents: Int? = nil
+    ) async throws -> EventsPollResult {
+        try requireEventsSupport()
+        let params = try JSONDictionary(encoding: EventsPollParams(
+            name: name,
+            arguments: arguments,
+            cursor: cursor,
+            maxAgeMs: maxAgeMs,
+            maxEvents: maxEvents
+        ))
+        return try await requestResult(
+            method: MCPEventsExtension.pollMethod,
+            params: params,
+            as: EventsPollResult.self
+        )
+    }
+
+    /// Polls one subscription repeatedly, yielding every result (each carries
+    /// the `cursor` to persist).
+    ///
+    /// While a result has `hasMore` the next poll follows immediately; otherwise
+    /// the loop waits `max(nextPollMs ?? 1000, minimumIntervalMs)` so a
+    /// misbehaving server cannot induce a tight loop. The stream ends when its
+    /// consumer stops iterating or the task is cancelled, and finishes with the
+    /// error of a failed poll.
+    ///
+    /// - Parameters:
+    ///   - cursor: The persisted cursor to resume from; `nil` starts from now.
+    ///   - minimumIntervalMs: Floor between polls that are not draining a backlog.
+    ///   - sleep: Waits the given milliseconds; injectable for tests.
+    public nonisolated func pollEventsLoop(
+        name: String,
+        arguments: JSONValue = .object([:]),
+        cursor: String? = nil,
+        maxAgeMs: Int? = nil,
+        maxEvents: Int? = nil,
+        minimumIntervalMs: Int = 1000,
+        sleep: @escaping @Sendable (_ milliseconds: Int) async throws -> Void = { milliseconds in
+            try await Task.sleep(nanoseconds: UInt64(milliseconds) * 1_000_000)
+        }
+    ) -> AsyncThrowingStream<EventsPollResult, Error> {
+        AsyncThrowingStream { continuation in
+            let task = Task {
+                var cursor = cursor
+                do {
+                    while !Task.isCancelled {
+                        let result = try await pollEvents(
+                            name: name,
+                            arguments: arguments,
+                            cursor: cursor,
+                            maxAgeMs: maxAgeMs,
+                            maxEvents: maxEvents
+                        )
+                        cursor = result.cursor
+                        continuation.yield(result)
+                        if result.hasMore != true {
+                            try await sleep(max(result.nextPollMs ?? 1000, minimumIntervalMs))
+                        }
+                    }
+                    continuation.finish()
+                } catch is CancellationError {
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: Task.isCancelled ? nil : error)
+                }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
     }
 
     /// Creates or refreshes a webhook subscription (`events/subscribe`).
