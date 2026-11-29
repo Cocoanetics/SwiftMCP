@@ -26,6 +26,7 @@
 #include <signal.h>
 #include <spawn.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
@@ -33,7 +34,10 @@
 #include <time.h>
 #include <unistd.h>
 #if defined(__APPLE__)
+#include <crt_externs.h>
 #include <mach-o/dyld.h>
+#else
+extern char **environ;
 #endif
 
 void swiftmcp_ignore_sigpipe(void);
@@ -61,6 +65,40 @@ enum { setupFailed = 100, spawnFailed, waitFailed, channelFailed, competitorFail
 static char **runnerArguments;
 static char **runnerEnvironment;
 static size_t environmentCount;
+
+#if !defined(__APPLE__)
+/* Linux libcs do not share a constructor-argument ABI: musl calls void(void).
+   Read the kernel's NUL-delimited argv instead, preserving empty arguments.
+   /proc is already required to locate this executable for posix_spawn. */
+static char **read_runner_arguments(void) {
+    FILE *stream = fopen("/proc/self/cmdline", "r");
+    if (stream == NULL) { return NULL; }
+    char **arguments = NULL;
+    size_t count = 0;
+    char *argument = NULL;
+    size_t capacity = 0;
+    ssize_t length;
+    while ((length = getdelim(&argument, &capacity, '\0', stream)) > 0) {
+        if (argument[length - 1] != '\0') { break; }
+        char **expanded = realloc(arguments, (count + 2) * sizeof(char *));
+        if (expanded == NULL) { break; }
+        arguments = expanded;
+        arguments[count++] = argument;
+        arguments[count] = NULL;
+        argument = NULL;
+        capacity = 0;
+    }
+    int complete = feof(stream) && !ferror(stream) && length < 0 && count > 0;
+    free(argument);
+    fclose(stream);
+    if (!complete) {
+        for (size_t index = 0; index < count; index++) { free(arguments[index]); }
+        free(arguments);
+        return NULL;
+    }
+    return arguments;
+}
+#endif
 
 /* All handshakes and waits have a deadline, including a failed child startup.
    No SIGPIPE is sent: a peer going away must be an error, not a process death. */
@@ -267,10 +305,19 @@ static int competing_restore(int isolated) {
    storage, whose first access can allocate on Darwin. No test or runtime code
    is called between fork and exec (posix_spawn owns that transition). */
 __attribute__((constructor))
-static void sigpipe_test_child(int argc, char **argv, char **envp) {
-    (void)argc;
-    runnerArguments = argv;
+static void sigpipe_test_child(void) {
+#if defined(__APPLE__)
+    runnerArguments = *_NSGetArgv();
+    char **envp = *_NSGetEnviron();
+#else
+    runnerArguments = read_runner_arguments();
+    char **envp = environ;
+#endif
     const char *mode = getenv("SWIFTMCP_SIGPIPE_TEST_CHILD");
+    if (runnerArguments == NULL || envp == NULL) {
+        if (mode != NULL) { _exit(setupFailed); }
+        return;
+    }
     /* Snapshot before suites can mutate the environment. Never set/unset a
        process-wide marker in the parent; each spawn receives its own vector. */
     size_t count = 0;
