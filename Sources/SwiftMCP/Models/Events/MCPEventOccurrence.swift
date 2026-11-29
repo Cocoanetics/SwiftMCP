@@ -15,7 +15,10 @@ public struct MCPEventOccurrence: Codable, Sendable, Equatable {
     public let name: String
     /// ISO 8601 time the event occurred.
     public let timestamp: String
-    /// Object payload; decoded legacy input retains its original shape until output.
+    /// Raw received payload. Current servers send objects: scalars use `value`,
+    /// arrays use `items`, Void uses `{}`, and object payloads pass through.
+    /// Decoded legacy input retains its original shape until re-encoding.
+    /// With the `Client` trait, use `payload(as:)` to recover the declared Swift type.
     public let data: JSONValue
     /// Subscription position after this event (push and webhook only; poll carries
     /// it on the result). `nil` when the event type does not support replay.

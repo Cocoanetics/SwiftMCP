@@ -4,6 +4,9 @@ extension MCPEventOccurrence {
     ///
     /// The raw ``data`` remains unchanged. If both decoding attempts fail, the
     /// original decoding error is thrown.
+    /// Scalars sent under `value` and arrays sent under `items` recover their
+    /// declared Swift types. Objects, including one-property `value` or `items`
+    /// objects, decode directly. Legacy unwrapped data is also accepted.
     public func payload<T: Decodable>(as type: T.Type) throws -> T {
         try MCPClientResultDecoder.decode(type, from: data)
     }

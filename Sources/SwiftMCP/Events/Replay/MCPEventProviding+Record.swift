@@ -104,10 +104,12 @@ extension MCPEventProviding {
     ///
     /// Webhook delivery needs the `Server` trait; without it the occurrence is
     /// only recorded.
+    /// Top-level `nil` optionals and JSON `null` are rejected before recording.
     ///
     /// - Parameters:
     ///   - eventId: Stable id used for deduplication; generated when omitted.
-    ///   - attributes: Values subscriber filters are matched against; the payload when omitted.
+    ///   - attributes: Values subscriber filters match; defaults to the object wire payload
+    ///     (`value` for scalars, `items` for arrays, `{}` for Void). Explicit values replace that default.
     /// - Returns: The recorded occurrence, carrying its cursor.
     @discardableResult
     public func emit<Payload: Encodable>(
