@@ -130,10 +130,16 @@ func batch(items: [String]? = nil) -> [String] { [] }
 ```
 
 `arguments: .object(["value": .string("ready")])` matches an emission of
-`"ready"`; `items` compares the complete array. Numeric filters compare by
-JSON numeric value. Explicit `attributes` replace the default entirely,
-including when their values conflict with the payload. Declare filter
-parameters with the names and types you want subscribers to use.
+`"ready"`; `items` compares the complete array. Numeric filters convert integer,
+unsigned integer and floating-point values to `Double` before comparing them,
+including numbers nested in arrays or objects. This can lose precision for
+large integers: `9007199254740992` (2^53) and `9007199254740993` compare equal.
+Use string-valued filter parameters and attributes for identifiers that need
+exact matching beyond this range.
+
+Explicit `attributes` replace the default entirely, including when their
+values conflict with the payload. Declare filter parameters with the names
+and types you want subscribers to use.
 
 ## Client: polling
 
