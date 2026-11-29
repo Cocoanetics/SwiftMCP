@@ -132,7 +132,7 @@ struct MCPEventDeliveryTests {
         let occurrence = try JSONDecoder().decode(MCPEventOccurrence.self, from: request.body)
         #expect(occurrence.eventId == "evt_1")
         #expect(occurrence.name == "buildFinished")
-        #expect(occurrence.data == .string("ok"))
+        #expect(occurrence.data == .object(["value": .string("ok")]))
 
         _ = try await subscribe(server, unsubscribe: true)
         #expect(try await emitBuild(server).isEmpty)
@@ -160,6 +160,8 @@ struct MCPEventDeliveryTests {
         #expect(Set(requests.map(\.body)).count == 1, "the body is serialized once")
         for request in requests {
             try WebhookSigner(secret: secret).verify(headers: request.headers, body: request.body)
+            let occurrence = try JSONDecoder().decode(MCPEventOccurrence.self, from: request.body)
+            #expect(occurrence.data == .object(["value": .string("ok")]))
         }
     }
 

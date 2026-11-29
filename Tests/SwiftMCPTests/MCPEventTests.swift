@@ -112,4 +112,152 @@ struct MCPEventTests {
         #expect(await server.buildServerCapabilities().extensions?[MCPEventsExtension.identifier] != nil)
         #expect(await server.mcpEventMetadata.map(\.name) == ["alert"])
     }
+
+    @Test("Every payload schema is an object, with required closed wrappers and empty Void schemas")
+    func payloadSchemasAreObjects() throws {
+        let types: [Sendable.Type?] = [
+            String.self, Int.self, Bool.self, [String].self, BuildOutcome.self, Void.self, nil
+        ]
+        for type in types {
+            let descriptor = MCPEventMetadata(name: "event", parameters: [], returnType: type).descriptor
+            let schema = try #require(descriptor.payloadSchema)
+            let raw = try JSONValue(encoding: descriptor)
+            #expect(raw["payloadSchema"]?["type"] == .string("object"))
+            guard case .object(let object, _) = schema else {
+                Issue.record("expected an object schema")
+                continue
+            }
+            if type == nil || type == Void.self {
+                #expect(object.properties.isEmpty)
+                #expect(object.additionalProperties == false)
+            } else if type == BuildOutcome.self {
+                #expect(object.required.isEmpty, "retain declared object relaxation")
+            } else {
+                let key = type == [String].self ? "items" : "value"
+                #expect(object.required == [key])
+                #expect(object.additionalProperties == false)
+                #expect(throws: EventFilterValidationError.self) {
+                    try EventFilterValidator.validate(.object([:]), against: schema)
+                }
+            }
+        }
+    }
+
+    @Test("Alternative roots encode branch-wise anyOf, including overlapping and nested alternatives")
+    func alternativePayloadSchemasMatchNormalization() async throws {
+        let server = PayloadContractServer()
+        let descriptor = try #require(await server.mcpEventMetadata.first { $0.name == "alternative" }).descriptor
+        let raw = try JSONValue(encoding: descriptor)
+        let schema = try #require(raw["payloadSchema"])
+        #expect(schema["type"] == .string("object"))
+        #expect(schema["oneOf"] == nil)
+        let alternatives = try #require(schema["anyOf"]?.arrayValue)
+        #expect(alternatives.count == 3)
+        #expect(alternatives[0]["required"] == .array([.string("value")]))
+        #expect(alternatives[0]["additionalProperties"] == .bool(false))
+        #expect(alternatives[1]["properties"]?["value"]?["type"] == .string("string"))
+        #expect(alternatives[2]["type"] == .string("object"))
+        #expect(alternatives[2]["oneOf"] == nil)
+        let nested = try #require(alternatives[2]["anyOf"]?.arrayValue)
+        #expect(nested[0]["properties"]?["items"]?["type"] == .string("array"))
+        #expect(nested[0]["required"] == .array([.string("items")]))
+        #expect(nested[1]["properties"]?["value"]?["type"] == .string("number"))
+        #expect(try raw.decoded(EventDescriptor.self) == descriptor)
+
+        let values: [(JSONValue, JSONValue)] = [
+            (.string("same"), .object(["value": .string("same")])),
+            (.object(["value": .string("same")]), .object(["value": .string("same")])),
+            (.array([.string("a")]), .object(["items": .array([.string("a")])])),
+            (.integer(3), .object(["value": .integer(3)]))
+        ]
+        for (value, expected) in values {
+            let occurrence = try await server.makeEventOccurrence(
+                "alternative", AlternativeEventPayload(value: value), eventId: "id", now: Date()
+            )
+            #expect(occurrence.data == expected)
+            try EventFilterValidator.validate(
+                occurrence.data, against: descriptor.payloadSchema, additionalProperties: .openUnlessForbidden
+            )
+        }
+        #expect(throws: EventFilterValidationError.self) {
+            try EventFilterValidator.validate(
+                .object(["items": .array([]), "extra": .bool(true)]),
+                against: MCPEventMetadata(name: "array", parameters: [], returnType: [String].self)
+                    .descriptor.payloadSchema,
+                additionalProperties: .openUnlessForbidden
+            )
+        }
+    }
+
+    @Test("Null and custom Encodable schema mismatches are refused before recording; filters still omit null")
+    func nullablePayloadIsRejectedWithoutRecording() async throws {
+        let server = PayloadContractServer()
+        let origin = try await server.eventLog.head(name: "optional")
+        await #expect(throws: MCPEventEmitError.self) { try await server.emit("optional", String?.none) }
+        await #expect(throws: MCPEventEmitError.self) { try await server.emit("scalar", JSONValue.null) }
+        await #expect(throws: MCPEventEmitError.self) {
+            try await server.emit("object", JSONValue.object(["project": .null]))
+        }
+        await #expect(throws: MCPEventEmitError.self) { try await server.emit("mismatch", MismatchedEventPayload()) }
+        #expect(try await server.eventLog.head(name: "optional") == origin)
+
+        let event = try #require(await EventTestServer().mcpEventMetadata.first { $0.name == "buildFinished" })
+        try EventFilterValidator.validate(.object(["project": .null]), against: event.descriptor.inputSchema)
+    }
+
+    @Test("Constructors and encoders normalize idempotently, but decoding keeps legacy data raw")
+    func occurrenceNormalizationIsIdempotent() throws {
+        let values: [(JSONValue, JSONValue)] = [
+            (.string("s"), .object(["value": .string("s")])),
+            (.integer(1), .object(["value": .integer(1)])),
+            (.bool(true), .object(["value": .bool(true)])),
+            (.array([.string("s")]), .object(["items": .array([.string("s")])])),
+            (.object(["value": .string("s")]), .object(["value": .string("s")]))
+        ]
+        for (value, expected) in values {
+            let legacy = try legacyEventOccurrence(value)
+            #expect(legacy.data == value)
+            let occurrence = MCPEventOccurrence(
+                eventId: legacy.eventId, name: legacy.name, timestamp: legacy.timestamp,
+                data: value, cursor: legacy.cursor, meta: legacy.meta
+            )
+            #expect(occurrence.data == expected)
+            #expect(try JSONValue(encoding: legacy)["data"] == expected)
+            let once = try JSONValue(encoding: occurrence).decoded(MCPEventOccurrence.self)
+            let twice = try JSONValue(encoding: once).decoded(MCPEventOccurrence.self)
+            #expect(once == occurrence)
+            #expect(twice == occurrence)
+        }
+    }
+
+    @Test("Void emits use an empty object; fallback attributes use normalized data and explicit attributes survive")
+    func voidAndNormalizedAttributes() async throws {
+        let server = PayloadContractServer()
+        let origin = try await server.eventLog.head(name: "empty")
+        #if Server
+        let outcomes: [MCPEventDeliveryOutcome] = try await server.emit("empty")
+        #expect(outcomes.isEmpty)
+        #else
+        let occurrence: MCPEventOccurrence = try await server.emit("empty")
+        #expect(occurrence.data == .object([:]))
+        #expect(occurrence.cursor != nil)
+        #endif
+        try await server.emit("empty", ())
+        try await server.emit("scalar", "s")
+        try await server.emit("array", ["a"])
+        try await server.emit("object", BuildOutcome(project: "A", success: true))
+        try await server.emit("scalar", "explicit", attributes: .null)
+
+        let empty = try await server.eventLog.read(name: "empty", after: origin, maxAge: nil, limit: 10, now: Date())
+        #expect(empty.events.count == 2)
+        #expect(empty.events.allSatisfy { $0.occurrence.data == .object([:]) && $0.attributes == .object([:]) })
+        let scalar = try await server.eventLog.read(name: "scalar", after: origin, maxAge: nil, limit: 10, now: Date())
+        #expect(scalar.events.first?.attributes == .object(["value": .string("s")]))
+        #expect(scalar.events.last?.attributes == .null)
+        let array = try await server.eventLog.read(name: "array", after: origin, maxAge: nil, limit: 10, now: Date())
+        #expect(array.events.first?.attributes == .object(["items": .array([.string("a")])]))
+        let object = try await server.eventLog.read(name: "object", after: origin, maxAge: nil, limit: 10, now: Date())
+        #expect(object.events.first?.occurrence.data == .object(["project": .string("A"), "success": .bool(true)]))
+        #expect(object.events.first?.attributes == object.events.first?.occurrence.data)
+    }
 }

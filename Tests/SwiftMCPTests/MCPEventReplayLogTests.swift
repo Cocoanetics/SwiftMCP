@@ -21,6 +21,31 @@ struct MCPEventReplayLogTests {
         page.events.map(\.occurrence.eventId)
     }
 
+    @Test("Appending decoded legacy scalar and array occurrences normalizes data and preserves attributes")
+    func appendNormalizesOccurrence() async throws {
+        let values: [(JSONValue, JSONValue)] = [
+            (.string("legacy"), .object(["value": .string("legacy")])),
+            (.array([.integer(1)]), .object(["items": .array([.integer(1)])]))
+        ]
+        for (value, expected) in values {
+            let log = MCPRingBufferEventLog()
+            let origin = try await log.head(name: "scalar")
+            let legacy = try legacyEventOccurrence(value)
+            #expect(legacy.data == value)
+            let attributes: JSONValue = .object(["explicit": .bool(true)])
+            let cursor = try await log.append(legacy, attributes: attributes, at: start)
+            let page = try await log.read(name: "scalar", after: origin, maxAge: nil, limit: 10, now: start)
+            let record = try #require(page.events.first)
+            #expect(record.occurrence.data == expected)
+            #expect(record.occurrence.eventId == legacy.eventId)
+            #expect(record.occurrence.timestamp == legacy.timestamp)
+            #expect(record.occurrence.meta == legacy.meta)
+            #expect(record.occurrence.cursor == cursor)
+            #expect(record.attributes == attributes)
+            #expect(record.date == start)
+        }
+    }
+
     @Test("Reads return occurrences after the cursor in order, per event name")
     func ordering() async throws {
         let log = MCPRingBufferEventLog()

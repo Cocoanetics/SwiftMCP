@@ -111,6 +111,8 @@ struct MCPEventStreamOrderingTests {
         MCPEventStreamRunner(
             id: .integer(4),
             params: EventsStreamParams(name: "buildFinished", cursor: cursor),
+            payloadSchema: MCPEventMetadata(name: "buildFinished", parameters: [], returnType: String.self)
+                .descriptor.payloadSchema,
             principal: "p",
             log: server.eventLog,
             registry: server.eventStreamRegistry,
