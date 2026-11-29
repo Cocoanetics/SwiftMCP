@@ -2,14 +2,24 @@
 //  MCPEventsExtension.swift
 //  SwiftMCP
 //
-//  Wire constants for MCP Events (subscriber-driven, webhook delivery), a
-//  `2026-07-28` (modern era) feature. Phase 0 of #204: models only — nothing
-//  is advertised or handled yet.
+//  Wire constants for MCP Events, a `2026-07-28` (modern era) feature.
+//  Delivery is poll (`events/poll`), push (`events/stream`), webhook
+//  (`events/subscribe`), or any subset an event lists.
 //
 
 import Foundation
 
-/// Constants for the MCP Events feature.
+/// Constants for the MCP Events feature (`2026-07-28`).
+///
+/// An event is delivered by poll, push, webhook, or the subset named by
+/// `@MCPEvent(delivery:)`. Omitting that list allows every mode. Requesting a
+/// mode the event does not list fails with JSON-RPC `-32026` Unsupported
+/// (`data.feature` is `"deliveryMode"` and `data.value` is the mode).
+///
+/// Poll and push are client-initiated on the open connection, so a subscriber
+/// behind NAT can use them. The caller persists the cursor those calls return
+/// and sends it on the next poll or stream to resume. Webhook delivery POSTs a
+/// Standard Webhooks signed body to a public HTTPS URL.
 public enum MCPEventsExtension {
     /// Key under which a server advertises Events in its capabilities.
     public static let capabilityKey = "events"
@@ -29,10 +39,19 @@ public enum MCPEventsExtension {
     /// Method name of the webhook unsubscription request.
     public static let unsubscribeMethod = "events/unsubscribe"
 
-    /// Method name of the poll request.
+    /// Method name of the poll request (`events/poll`).
+    ///
+    /// One page of occurrences after `cursor`. The result's `cursor` is what
+    /// the client stores. `truncated` reports a gap; `maxAgeMs` is the replay
+    /// floor. See ``EventsPollParams`` and ``EventsPollResult``.
     public static let pollMethod = "events/poll"
 
-    /// Method name of the long-lived push stream request.
+    /// Method name of the long-lived push stream request (`events/stream`).
+    ///
+    /// The server confirms with `notifications/events/active` (granting
+    /// `heartbeatMs`), then sends occurrences and heartbeats. The client
+    /// treats three silent heartbeat intervals as a dead stream and re-opens
+    /// from the last cursor. See ``EventsStreamParams``.
     public static let streamMethod = "events/stream"
 
     /// Methods whose `params.name` is the event name, mirrored into `Mcp-Name`

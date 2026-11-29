@@ -5,6 +5,11 @@
 //  Params and results for `events/list`, `events/subscribe`,
 //  `events/unsubscribe`, `events/poll` and `events/stream`.
 //
+//  Poll and push take a cursor from the previous result (`null` starts from
+//  now) and report `truncated` when delivery starts later than that cursor.
+//  `maxAgeMs` is a replay floor in milliseconds. A mode the event does not
+//  list is rejected with JSON-RPC `-32026` Unsupported.
+//
 
 import Foundation
 
@@ -163,6 +168,11 @@ public struct EventsUnsubscribeResult: Codable, Sendable, Equatable {
 }
 
 /// Params of `events/poll`: one subscription per request.
+///
+/// Persist ``EventsPollResult/cursor`` and pass it back here. `nil` (encoded
+/// as `null`) starts from now. `maxAgeMs` drops occurrences older than that
+/// many milliseconds and the result's `truncated` flag reports the gap. A
+/// mode the event's `delivery` list omits fails with `-32026` Unsupported.
 public struct EventsPollParams: Codable, Sendable, Equatable {
     /// Event type name, as listed by `events/list`.
     public let name: String
@@ -270,6 +280,12 @@ public struct EventsPollResult: Codable, Sendable, Equatable {
 }
 
 /// Params of `events/stream`: one long-lived push subscription per request.
+///
+/// `cursor` is the position stored from a previous stream or poll; `nil`
+/// (encoded as `null`) starts from now. `maxAgeMs` is the replay floor. The
+/// server answers with `notifications/events/active` carrying the heartbeat
+/// interval it granted (`heartbeatMs` here is only a suggestion). A mode the
+/// event's `delivery` list omits fails with `-32026` Unsupported.
 public struct EventsStreamParams: Codable, Sendable, Equatable {
     public let name: String
     public let arguments: JSONValue
