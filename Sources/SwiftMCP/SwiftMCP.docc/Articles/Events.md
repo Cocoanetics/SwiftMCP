@@ -21,6 +21,40 @@ so they work from behind NAT.
 
 One event may list any non-empty subset. Omit `delivery` to offer all three.
 
+## Payload wire format and compatibility
+
+Events always send object `data`, and `events/list` advertises the matching
+object `payloadSchema` for every event:
+
+| Declared Swift payload | Wire `data` | Typed access |
+|---|---|---|
+| `String`, `Int`, or another scalar | `{"value": ...}` | `occurrence.payload(as: String.self)` |
+| `[String]` or an array of objects | `{"items": [...]}` | `occurrence.payload(as: [String].self)` |
+| `Void` (no return value) | `{}` | `occurrence.payload(as: Void.self)` returns `()` |
+| Object | The original object | `occurrence.payload(as: MyPayload.self)` |
+
+Objects with just a `value` or `items` property also pass through unchanged.
+Typed access tries decoding the full object first, then its sole member if
+necessary. `occurrence.data` always exposes the received JSON; accessing a
+typed payload does not modify it. Incoming data from older servers retains
+its raw scalar or array shape and can still be decoded with `payload(as:)`.
+
+Nullable limitation: emitting a top-level `nil` optional or JSON `null` is
+rejected before recording or delivery. Optional payload fields containing
+`null` are also rejected when their advertised schema does not allow null.
+Use a Void event for no payload, or omit optional object fields. Null filter
+arguments still mean no constraint.
+
+### Next-release compatibility note
+
+Events now always send object data. Compared with 1.15.0, scalar event
+payloads are wrapped as `{"value": ...}` and arrays as `{"items": [...]}`;
+no-payload events use `{}`. Object payloads are unchanged. `events/list`
+advertises the matching schema. Use `occurrence.payload(as:)` for the declared
+Swift payload type. Top-level nullable payloads are unsupported; `nil` and
+JSON `null` are rejected. This wire change applies to poll, push and webhook
+delivery.
+
 ## Declare an event
 
 Annotate a function with ``MCPEvent``. Its parameters become the subscriber
@@ -51,6 +85,10 @@ actor BuildServer {
     /// A deployment finished. Webhook subscribers only.
     @MCPEvent(name: "deploy.finished", delivery: ["webhook"])
     func deployFinished() -> String { "" }
+
+    /// A payload-free signal.
+    @MCPEvent
+    func refreshed() {}
 }
 ```
 
@@ -66,6 +104,42 @@ event with no `delivery` list accepts every mode.
 appends the occurrence to ``MCPEventProviding/eventLog``, fans it out to live
 `events/stream` subscribers, and POSTs a Standard Webhooks–signed body to
 each matching webhook callback.
+
+```swift
+try await server.emit("deploy.finished", "production") // data: {"value":"production"}
+try await server.emit("refreshed")                     // data: {}
+try await server.emit("refreshed", ())                 // also data: {}
+```
+
+With the `Server` trait, `emit` returns `[MCPEventDeliveryOutcome]`, one per
+matching webhook subscription (empty if there are none). Without `Server`,
+it returns the recorded `MCPEventOccurrence`, including its cursor. Both
+variants record for poll and publish to live push streams. Typed
+`payload(as:)` consumption requires the `Client` trait.
+
+When `attributes` is omitted, filters match the normalized object `data`.
+Declare a `value` filter parameter for scalar payloads and an `items` filter
+parameter for arrays, for example:
+
+```swift
+@MCPEvent
+func status(value: String? = nil) -> String { "" }
+
+@MCPEvent
+func batch(items: [String]? = nil) -> [String] { [] }
+```
+
+`arguments: .object(["value": .string("ready")])` matches an emission of
+`"ready"`; `items` compares the complete array. Numeric filters convert integer,
+unsigned integer and floating-point values to `Double` before comparing them,
+including numbers nested in arrays or objects. This can lose precision for
+large integers: `9007199254740992` (2^53) and `9007199254740993` compare equal.
+Use string-valued filter parameters and attributes for identifiers that need
+exact matching beyond this range.
+
+Explicit `attributes` replace the default entirely, including when their
+values conflict with the payload. Declare filter parameters with the names
+and types you want subscribers to use.
 
 ## Client: polling
 
@@ -98,6 +172,11 @@ let page = try await proxy.pollEvents(name: "ci.failed", cursor: cursor)
 cursor = page.cursor
 if page.truncated == true {
     // Occurrences after the stored cursor were no longer available.
+}
+for occurrence in page.events {
+    let raw: JSONValue = occurrence.data // original object on the wire
+    let payload = try occurrence.payload(as: CIFailedPayload.self)
+    print(raw, payload.pipeline)
 }
 ```
 
@@ -143,6 +222,9 @@ for try await element in stream {
         if truncated { /* the stored cursor had fallen out of the log */ }
     case .event(let occurrence):
         storedCursor = occurrence.cursor ?? storedCursor
+        let raw = occurrence.data
+        let payload = try occurrence.payload(as: CIFailedPayload.self)
+        print(raw, payload.pipeline)
     case .heartbeat(let cursor):
         storedCursor = cursor ?? storedCursor
     case .error:
@@ -152,6 +234,25 @@ for try await element in stream {
     }
 }
 ```
+
+## Webhook consumption
+
+Verify the signature against the exact received body bytes before decoding.
+The webhook body is the same occurrence object used by poll and push;
+webhooks carry the cursor on the occurrence and the subscription id in the
+`x-mcp-subscription-id` header. Push carries the subscription id in `_meta`;
+poll carries its cursor on the page rather than each occurrence.
+
+```swift
+// In a receiver built with the Server and Client traits:
+try WebhookSigner(secret: secret).verify(headers: headers, body: body)
+let occurrence = try JSONDecoder().decode(MCPEventOccurrence.self, from: body)
+let raw = occurrence.data // e.g. {"value":"production"}
+let deployment = try occurrence.payload(as: String.self) // "production"
+```
+
+Keep the captured bytes for signature verification; re-encoding JSON may
+change them. Retries reuse the same serialized body and `webhook-id`.
 
 ## Server replay log
 

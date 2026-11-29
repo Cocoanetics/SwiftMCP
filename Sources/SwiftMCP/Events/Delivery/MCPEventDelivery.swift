@@ -289,11 +289,13 @@ extension MCPEventProviding {
     /// signed, to each active subscription whose filter matches. The call returns
     /// when every delivery has finished, retries included (up to `maxAttempts`
     /// with backoff), so wrap it in a `Task` where that wait is unwanted.
+    /// Top-level `nil` optionals and JSON `null` are rejected before recording.
     ///
     /// - Parameters:
     ///   - eventId: Stable id used for deduplication; generated when omitted.
     ///     Pass the upstream's own id so repeated surfacing of one event collapses.
-    ///   - attributes: Values subscriber filters are matched against; the payload when omitted.
+    ///   - attributes: Values subscriber filters match; defaults to the object wire payload
+    ///     (`value` for scalars, `items` for arrays, `{}` for Void). Explicit values replace that default.
     /// - Returns: One outcome per matched subscription.
     @discardableResult
     public func emit<Payload: Encodable>(

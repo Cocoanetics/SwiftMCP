@@ -145,26 +145,15 @@ enum RoundTripLink: String, CaseIterable, Sendable {
     case http
 }
 
-private struct RoundTripSession {
+struct RoundTripSession {
     let server: EventsRoundTripServer
     let proxy: MCPServerProxy
     let http: HTTPSSETransport?
 
     static func open(_ link: RoundTripLink, capacity: Int = 32) async throws -> Self {
         let server = EventsRoundTripServer(capacity: capacity)
-        switch link {
-        case .stdio:
-            let proxy = MCPServerProxy(config: .stdioHandles(server: server))
-            try await connect(proxy)
-            return Self(server: server, proxy: proxy, http: nil)
-        case .http:
-            let transport = HTTPSSETransport(server: server, host: "127.0.0.1", port: 0)
-            try await transport.start()
-            let url = try #require(URL(string: "http://127.0.0.1:\(transport.port)/mcp"))
-            let proxy = MCPServerProxy(config: .sse(config: MCPServerSseConfig(url: url)))
-            try await connect(proxy)
-            return Self(server: server, proxy: proxy, http: transport)
-        }
+        let (proxy, http) = try await connection(link, server: server)
+        return Self(server: server, proxy: proxy, http: http)
     }
 
     func close() async {
@@ -172,14 +161,14 @@ private struct RoundTripSession {
         try? await http?.stop()
     }
 
-    private static func connect(_ proxy: MCPServerProxy) async throws {
+    static func connect(_ proxy: MCPServerProxy) async throws {
         await proxy.setEraPreference(.modern)
         await proxy.setMeta(["accessToken": .string("alice")])
         try await proxy.connect()
     }
 }
 
-private func holdingReconnect() -> MCPEventStreamReconnect {
+func holdingReconnect() -> MCPEventStreamReconnect {
     MCPEventStreamReconnect(
         initialDelayMs: 0, maximumDelayMs: 0,
         sleep: { _ in },
@@ -188,7 +177,7 @@ private func holdingReconnect() -> MCPEventStreamReconnect {
     )
 }
 
-private final class LiveStream: @unchecked Sendable {
+final class LiveStream: @unchecked Sendable {
     private var iterator: AsyncStream<EventStreamElement>.AsyncIterator
     private let consumer: Task<Void, Error>
 
@@ -218,7 +207,7 @@ private final class LiveStream: @unchecked Sendable {
         _ = try? await consumer.value
     }
 }
-private func expectActive(_ element: EventStreamElement, truncated: Bool) {
+func expectActive(_ element: EventStreamElement, truncated: Bool) {
     guard case .active(_, let gap, _) = element else {
         Issue.record("expected active, got \(element)")
         return

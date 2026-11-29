@@ -27,7 +27,10 @@ against a local receiver; ChatGPT Work itself is not exercised in CI.
    `events` object) for revision `2026-07-28`.
 3. **Confirm listing.** ChatGPT (or a client) calls `events/list`. Expect
    `ci.failed` with `delivery: ["webhook"]`, a filter `inputSchema`
-   (`pipeline`, `branch` on the demo), and a `payloadSchema`.
+   (`pipeline`, `branch` on the demo), and an object `payloadSchema`.
+   Object payloads are unchanged; scalars use `{"value": ...}`, arrays use
+   `{"items": [...]}`, and Void uses `{}`. For scalar or array events, declared
+   `value` or `items` filter parameters match these keys by default.
 4. **Open a Work chat** on ChatGPT web, or Work + Cloud in the desktop app.
    Ask ChatGPT to monitor `ci.failed` (optionally filtered) and say what it
    should do when a failure arrives.
@@ -52,7 +55,8 @@ against a local receiver; ChatGPT Work itself is not exercised in CI.
 
 - ChatGPT supports webhook delivery only — not poll/push streaming, and not the
   draft `gap` / `terminated` control notifications.
-- Keep payloads ≤ 256 KiB. Prefer a summary plus a tool to fetch details for
+- Keep the complete serialized occurrence ≤ 256 KiB, including payload wrappers,
+  cursor and metadata. Prefer a summary plus a tool to fetch details for
   large records.
 - Signing uses Standard Webhooks headers (`webhook-id`, `webhook-timestamp`,
   `webhook-signature`) plus `X-MCP-Subscription-Id`.
