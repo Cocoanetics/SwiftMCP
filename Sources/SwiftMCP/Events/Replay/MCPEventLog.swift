@@ -55,6 +55,13 @@ public struct MCPEventLogPage: Sendable, Equatable {
 /// The default, ``MCPRingBufferEventLog``, keeps a bounded window in memory and
 /// loses it on restart. A server with durable storage returns its own log from
 /// ``MCPEventProviding/eventLog`` to serve cursors that survive restarts.
+///
+/// Custom logs must preserve occurrence identity, timestamps, metadata, explicit
+/// filter attributes and ordering, and assign the position after each record as
+/// its cursor. Store normalized object payloads on append. Decoding older storage
+/// may retain scalar/array data: poll and push normalize it and validate it against
+/// the resolved event payload schema before sending. Incompatible records fail the
+/// poll or stream through its existing error handling; they are not silently dropped.
 public protocol MCPEventLog: Sendable {
     /// Records `occurrence` and returns the cursor of the position after it.
     func append(_ occurrence: MCPEventOccurrence, attributes: JSONValue, at date: Date) async throws -> String

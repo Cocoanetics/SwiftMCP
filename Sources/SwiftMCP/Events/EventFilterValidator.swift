@@ -51,8 +51,10 @@ public enum EventFilterValidator {
             }
             for (name, member) in dictionary {
                 if let propertySchema = object.properties[name] {
-                    // An explicit null stands for an omitted optional property.
-                    if member == .null && !object.required.contains(name) { continue }
+                    // Filters treat null as omitted. Payloads must match the
+                    // property's type even when the property is optional.
+                    if member == .null && !object.required.contains(name),
+                       case .closedUnlessAllowed = additionalProperties { continue }
                     try check(
                         member, propertySchema, path: "\(path).\(name)",
                         additionalProperties: additionalProperties

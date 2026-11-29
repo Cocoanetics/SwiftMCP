@@ -270,6 +270,17 @@ enum MCPEventDeliveryEngine {
 }
 
 extension MCPEventProviding {
+    /// Publishes a Void event with an empty object payload.
+    @discardableResult
+    public func emit(
+        _ name: String,
+        _ payload: Void = (),
+        eventId: String? = nil,
+        attributes: JSONValue? = nil
+    ) async throws -> [MCPEventDeliveryOutcome] {
+        try await emit(name, JSONValue.object([:]), eventId: eventId, attributes: attributes)
+    }
+
     /// Publishes an event: records it in ``eventLog`` for `events/poll`, then
     /// delivers it to every matching webhook subscription.
     ///

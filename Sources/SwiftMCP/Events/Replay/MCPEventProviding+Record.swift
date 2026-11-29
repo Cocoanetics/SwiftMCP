@@ -39,9 +39,9 @@ extension MCPEventProviding {
         encoder.dateEncodingStrategy = .iso8601
         let data: JSONValue
         do {
-            data = try JSONDecoder().decode(JSONValue.self, from: encoder.encode(payload))
-            try EventFilterValidator.validate(
-                data, against: metadata.descriptor.payloadSchema, additionalProperties: .openUnlessForbidden
+            let encoded = try JSONDecoder().decode(JSONValue.self, from: encoder.encode(payload))
+            data = try MCPEventPayload.normalizeAndValidate(
+                encoded, against: metadata.descriptor.payloadSchema
             )
         } catch {
             throw MCPEventEmitError.invalidPayload("\(error)")
@@ -89,6 +89,17 @@ extension MCPEventProviding {
 
 #if !Server
 extension MCPEventProviding {
+    /// Records a Void event with an empty object payload.
+    @discardableResult
+    public func emit(
+        _ name: String,
+        _ payload: Void = (),
+        eventId: String? = nil,
+        attributes: JSONValue? = nil
+    ) async throws -> MCPEventOccurrence {
+        try await emit(name, JSONValue.object([:]), eventId: eventId, attributes: attributes)
+    }
+
     /// Records an occurrence in ``eventLog`` for `events/poll`.
     ///
     /// Webhook delivery needs the `Server` trait; without it the occurrence is

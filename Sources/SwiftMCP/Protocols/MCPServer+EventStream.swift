@@ -66,10 +66,12 @@ extension MCPServer {
         guard let params = try? request.params?.decoded(EventsStreamParams.self) else {
             return .rejected(eventsError(request.id, -32602, "Invalid params"))
         }
-        if case .failure(let error) = await resolveEvent(
+        let event: MCPEventMetadata
+        switch await resolveEvent(
             params.name, arguments: params.arguments, mode: "push", provider: provider
         ) {
-            return .rejected(JSONRPCMessage.errorResponse(id: request.id, error: error))
+        case .failure(let error): return .rejected(JSONRPCMessage.errorResponse(id: request.id, error: error))
+        case .success(let resolved): event = resolved
         }
         if let maxAgeMs = params.maxAgeMs, maxAgeMs < 0 {
             return .rejected(eventsError(request.id, -32602, "maxAgeMs must not be negative"))
@@ -84,6 +86,7 @@ extension MCPServer {
         let runner = MCPEventStreamRunner(
             id: request.id,
             params: params,
+            payloadSchema: event.descriptor.payloadSchema,
             principal: await eventStreamPrincipal(),
             log: provider.eventLog,
             registry: provider.eventStreamRegistry,
@@ -163,6 +166,7 @@ enum MCPEventStreamOutcome: Sendable, Equatable {
 struct MCPEventStreamRunner: Sendable {
     let id: JSONRPCID
     let params: EventsStreamParams
+    let payloadSchema: JSONSchema?
     let principal: String
     let log: any MCPEventLog
     let registry: MCPEventStreamRegistry
@@ -352,7 +356,8 @@ struct MCPEventStreamRunner: Sendable {
             MCPEventsExtension.Notification.event,
             EventsEventNotificationParams(
                 eventId: occurrence.eventId, name: occurrence.name, timestamp: occurrence.timestamp,
-                data: occurrence.data, cursor: occurrence.cursor, meta: tagged
+                data: try MCPEventPayload.normalizeAndValidate(occurrence.data, against: payloadSchema),
+                cursor: occurrence.cursor, meta: tagged
             )
         )
     }

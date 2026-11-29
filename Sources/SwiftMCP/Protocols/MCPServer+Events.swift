@@ -106,10 +106,12 @@ extension MCPServer {
         guard let params = try? request.params?.decoded(EventsPollParams.self) else {
             return eventsError(request.id, -32602, "Invalid params")
         }
-        if case .failure(let error) = await resolveEvent(
+        let event: MCPEventMetadata
+        switch await resolveEvent(
             params.name, arguments: params.arguments, mode: "poll", provider: provider
         ) {
-            return JSONRPCMessage.errorResponse(id: request.id, error: error)
+        case .failure(let error): return JSONRPCMessage.errorResponse(id: request.id, error: error)
+        case .success(let resolved): event = resolved
         }
         if let maxEvents = params.maxEvents, maxEvents <= 0 {
             return eventsError(request.id, -32602, "maxEvents must be positive")
@@ -119,7 +121,7 @@ extension MCPServer {
         }
 
         do {
-            let result = try await readPoll(params, provider: provider, now: now)
+            let result = try await readPoll(params, provider: provider, schema: event.descriptor.payloadSchema, now: now)
             return JSONRPCMessage.response(id: request.id, result: .object(try JSONDictionary(encoding: result)))
         } catch {
             return eventsError(request.id, -32603, "Internal error: \(error.localizedDescription)")
@@ -131,18 +133,21 @@ extension MCPServer {
     fileprivate func readPoll(
         _ params: EventsPollParams,
         provider: any MCPEventProviding,
+        schema: JSONSchema?,
         now: Date
     ) async throws -> EventsPollResult {
         let serverMax = max(1, provider.eventPollMaxEvents)
         let limit = min(params.maxEvents ?? serverMax, serverMax)
         let maxAge = params.maxAgeMs.map { TimeInterval($0) / 1000 }
         let log = provider.eventLog
-        func matching(_ page: MCPEventLogPage) -> [MCPEventOccurrence] {
-            page.events.filter { type(of: provider).filter(params.arguments, matches: $0.attributes) }.map {
+        func matching(_ page: MCPEventLogPage) throws -> [MCPEventOccurrence] {
+            try page.events.filter { type(of: provider).filter(params.arguments, matches: $0.attributes) }.map {
                 // Poll carries the position on the result, not on each occurrence.
                 MCPEventOccurrence(
                     eventId: $0.occurrence.eventId, name: $0.occurrence.name,
-                    timestamp: $0.occurrence.timestamp, data: $0.occurrence.data, meta: $0.occurrence.meta
+                    timestamp: $0.occurrence.timestamp,
+                    data: try MCPEventPayload.normalizeAndValidate($0.occurrence.data, against: schema),
+                    meta: $0.occurrence.meta
                 )
             }
         }
@@ -151,13 +156,13 @@ extension MCPServer {
             name: params.name, after: params.cursor, maxAge: maxAge, limit: limit, now: now
         )
         let truncated = page.truncated
-        var events = matching(page)
+        var events = try matching(page)
         // Occurrences the filter drops do not count against the cap.
         while page.hasMore, events.count < limit {
             page = try await log.read(
                 name: params.name, after: page.nextCursor, maxAge: maxAge, limit: limit - events.count, now: now
             )
-            events += matching(page)
+            events += try matching(page)
         }
         return EventsPollResult(
             events: events,

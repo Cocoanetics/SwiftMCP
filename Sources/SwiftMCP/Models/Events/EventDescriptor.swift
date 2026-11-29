@@ -35,4 +35,19 @@ public struct EventDescriptor: Codable, Sendable, Equatable {
         self.payloadSchema = payloadSchema
         self.delivery = delivery
     }
+
+    private enum CodingKeys: String, CodingKey {
+        case name, description, inputSchema, payloadSchema, delivery
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(name, forKey: .name)
+        try container.encodeIfPresent(description, forKey: .description)
+        try container.encodeIfPresent(inputSchema, forKey: .inputSchema)
+        if let payloadSchema {
+            try container.encode(MCPEventPayload.encodedSchema(payloadSchema), forKey: .payloadSchema)
+        }
+        try container.encodeIfPresent(delivery, forKey: .delivery)
+    }
 }
