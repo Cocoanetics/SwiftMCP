@@ -71,7 +71,7 @@ public struct MCPEventMetadata: Sendable {
             name: name,
             description: description,
             inputSchema: inputSchema,
-            payloadSchema: MCPEventPayload.schema(for: payloadSchema),
+            normalizedPayloadSchema: MCPEventPayload.schema(for: payloadSchema),
             delivery: delivery
         )
     }
