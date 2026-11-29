@@ -121,7 +121,9 @@ extension MCPServer {
         }
 
         do {
-            let result = try await readPoll(params, provider: provider, schema: event.descriptor.payloadSchema, now: now)
+            let result = try await readPoll(
+                params, provider: provider, schema: event.descriptor.payloadSchema, now: now
+            )
             return JSONRPCMessage.response(id: request.id, result: .object(try JSONDictionary(encoding: result)))
         } catch {
             return eventsError(request.id, -32603, "Internal error: \(error.localizedDescription)")

@@ -53,8 +53,7 @@ public enum EventFilterValidator {
                 if let propertySchema = object.properties[name] {
                     // Filters treat null as omitted. Payloads must match the
                     // property's type even when the property is optional.
-                    if member == .null && !object.required.contains(name),
-                       case .closedUnlessAllowed = additionalProperties { continue }
+                    if member == .null && !object.required.contains(name) && omitNull(additionalProperties) { continue }
                     try check(
                         member, propertySchema, path: "\(path).\(name)",
                         additionalProperties: additionalProperties
@@ -96,6 +95,11 @@ public enum EventFilterValidator {
             }
             guard matches else { throw fail(path, "does not match any allowed shape") }
         }
+    }
+
+    private static func omitNull(_ mode: EventSchemaAdditionalProperties) -> Bool {
+        if case .closedUnlessAllowed = mode { return true }
+        return false
     }
 
     private static func allowsAdditionalProperties(
