@@ -91,7 +91,7 @@ struct MCPEventStreamServerTests {
         }
         let occurrence = try #require(event.params).decoded(MCPEventOccurrence.self)
         #expect(occurrence.eventId == "e1")
-        #expect(occurrence.data == .string("one"))
+        #expect(occurrence.data == .object(["value": .string("one")]))
         #expect(occurrence.cursor != nil)
         #expect(occurrence.meta?[MCPMetaKey.subscriptionId] == .integer(5))
         _ = live
@@ -246,6 +246,58 @@ struct MCPEventStreamServerTests {
     }
 }
 
+extension MCPEventStreamServerTests {
+    @Test("Custom replay normalizes legacy data and fails through stream error handling for incompatible payloads")
+    func customReplayPayloadsCannotEscapeUnwrapped() async throws {
+        for (name, value): (String, JSONValue) in [
+            ("scalar", .string("legacy")), ("array", .array([.string("legacy")])),
+            ("scalar", .integer(1)), ("scalar", .null), ("scalar", .object(["value": .null]))
+        ] {
+            let legacy = try legacyEventOccurrence(value, name: name)
+            let server = PayloadContractServer(log: PayloadReplayLog(occurrence: legacy))
+            let recorder = StreamSendRecorder()
+            let metadata = try #require(await server.mcpEventMetadata.first { $0.name == name })
+            let runner = MCPEventStreamRunner(
+                id: .integer(42), params: EventsStreamParams(name: name, cursor: "start"),
+                payloadSchema: metadata.descriptor.payloadSchema,
+                principal: "p", log: server.eventLog, registry: server.eventStreamRegistry,
+                configuration: MCPEventStreamConfiguration(), send: { await recorder.record($0) }
+            )
+            let task = Task { await runner.run() }
+            await recorder.waitForCount(2)
+            if name == "array" || value == .string("legacy") {
+                let messages = await recorder.messages
+                let message = try #require(messages.first { $0.method == MCPEventsExtension.Notification.event })
+                let occurrence = try #require(message.params).decoded(MCPEventOccurrence.self)
+                #expect(occurrence.data == .object([name == "array" ? "items" : "value": value]))
+                #expect(occurrence.eventId == legacy.eventId)
+                #expect(occurrence.timestamp == legacy.timestamp)
+                #expect(occurrence.cursor == legacy.cursor)
+                #expect(occurrence.meta?["source"] == .string("legacy"))
+                #expect(occurrence.meta?[MCPMetaKey.subscriptionId] == .integer(42))
+                task.cancel()
+                #expect(await task.value == .cancelled)
+            } else {
+                let firstMessages = await recorder.messages
+                guard firstMessages[1].method == MCPEventsExtension.Notification.error else {
+                    task.cancel()
+                    _ = await task.value
+                    Issue.record("incompatible custom-log payload escaped as \(firstMessages[1])")
+                    continue
+                }
+                #expect(await task.value == .failed)
+                let messages = await recorder.messages
+                #expect(messages.compactMap(\.method) == [
+                    MCPEventsExtension.Notification.active, MCPEventsExtension.Notification.error,
+                    MCPEventsExtension.Notification.terminated
+                ])
+                #expect(messages[1].params?["error"]?["code"] == .integer(-32603))
+                #expect(messages.last?.isResponse == true)
+            }
+        }
+    }
+}
+
 @Suite("MCPEvent: events/stream buffer overflow")
 struct MCPEventStreamOverflowTests {
     @Test("A full buffer ends the registry entry with overflow without blocking publish")
@@ -277,6 +329,8 @@ struct MCPEventStreamOverflowTests {
         let runner = MCPEventStreamRunner(
             id: .integer(4),
             params: EventsStreamParams(name: "buildFinished"),
+            payloadSchema: MCPEventMetadata(name: "buildFinished", parameters: [], returnType: String.self)
+                .descriptor.payloadSchema,
             principal: "p",
             log: server.eventLog,
             registry: server.eventStreamRegistry,

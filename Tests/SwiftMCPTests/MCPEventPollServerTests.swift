@@ -83,7 +83,7 @@ struct MCPEventPollServerTests {
 
         let result = try await pollResult(server, EventsPollParams(name: "buildFinished", cursor: cursor))
         #expect(result.events.map(\.eventId) == ["e1", "e2"])
-        #expect(result.events.map(\.data) == [.string("one"), .string("two")])
+        #expect(result.events.map(\.data) == [.object(["value": .string("one")]), .object(["value": .string("two")])])
         #expect(result.events.allSatisfy { $0.cursor == nil }, "poll carries the position on the result")
         #expect(result.truncated == false)
         #expect(result.hasMore == false)
@@ -92,6 +92,39 @@ struct MCPEventPollServerTests {
 
         let empty = try await pollResult(server, EventsPollParams(name: "buildFinished", cursor: next))
         #expect(empty.events.isEmpty)
+    }
+
+    @Test("Custom logs cannot send unwrapped legacy payloads or records incompatible with the event schema")
+    func customLogPayloadsCannotEscapeUnwrapped() async throws {
+        for (name, value): (String, JSONValue) in [
+            ("scalar", .string("legacy")), ("array", .array([.string("legacy")]))
+        ] {
+            let legacy = try legacyEventOccurrence(value, name: name)
+            let server = PayloadContractServer(log: PayloadReplayLog(occurrence: legacy))
+            let response = try await send(server, method: "events/poll", params: try JSONDictionary(
+                encoding: EventsPollParams(name: name, cursor: "start")
+            ))
+            guard case .response(let data) = response, let result = data.result else {
+                Issue.record("expected legacy replay, got \(response)")
+                continue
+            }
+            let page = try result.decoded(EventsPollResult.self)
+            let occurrence = try #require(page.events.first)
+            #expect(occurrence.data == .object([name == "array" ? "items" : "value": value]))
+            #expect(occurrence.eventId == legacy.eventId)
+            #expect(occurrence.timestamp == legacy.timestamp)
+            #expect(occurrence.meta == legacy.meta)
+            #expect(occurrence.cursor == nil)
+            #expect(page.cursor == "end")
+        }
+        for value: JSONValue in [.integer(1), .null, .object(["value": .null]), .array([.integer(1)])] {
+            let log = PayloadReplayLog(occurrence: try legacyEventOccurrence(value))
+            let response = try await send(
+                PayloadContractServer(log: log), method: "events/poll",
+                params: try JSONDictionary(encoding: EventsPollParams(name: "scalar", cursor: "start"))
+            )
+            #expect(error(response)?.code == -32603)
+        }
     }
 
     @Test("Poll caps at the server maximum and paginates with hasMore")

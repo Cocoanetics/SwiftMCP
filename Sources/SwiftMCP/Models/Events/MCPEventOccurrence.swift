@@ -15,6 +15,7 @@ public struct MCPEventOccurrence: Codable, Sendable, Equatable {
     public let name: String
     /// ISO 8601 time the event occurred.
     public let timestamp: String
+    /// Object payload; decoded legacy input retains its original shape until output.
     public let data: JSONValue
     /// Subscription position after this event (push and webhook only; poll carries
     /// it on the result). `nil` when the event type does not support replay.
@@ -34,7 +35,7 @@ public struct MCPEventOccurrence: Codable, Sendable, Equatable {
         self.eventId = eventId
         self.name = name
         self.timestamp = timestamp
-        self.data = data
+        self.data = MCPEventPayload.normalize(data)
         self.cursor = cursor
         self.meta = meta
     }
@@ -42,5 +43,16 @@ public struct MCPEventOccurrence: Codable, Sendable, Equatable {
     private enum CodingKeys: String, CodingKey {
         case eventId, name, timestamp, data, cursor
         case meta = "_meta"
+    }
+
+    // Keep synthesized decoding: foreign/legacy input must retain its raw data.
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(eventId, forKey: .eventId)
+        try container.encode(name, forKey: .name)
+        try container.encode(timestamp, forKey: .timestamp)
+        try container.encode(MCPEventPayload.normalizeAndValidate(data, against: nil), forKey: .data)
+        try container.encodeIfPresent(cursor, forKey: .cursor)
+        try container.encodeIfPresent(meta, forKey: .meta)
     }
 }

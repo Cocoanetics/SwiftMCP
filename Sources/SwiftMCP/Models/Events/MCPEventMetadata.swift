@@ -55,8 +55,8 @@ public struct MCPEventMetadata: Sendable {
             additionalProperties: properties.isEmpty ? false : nil
         ))
 
-        // Any payload type is valid (scalars and arrays included), so use the
-        // general return schema rather than the restricted tool output schema.
+        // Start with the general return schema; event wrapping is independent
+        // of the tool-specific output/content policy.
         var payloadSchema: JSONSchema?
         if let returnType, returnType != Void.self {
             payloadSchema = MCPToolMetadata(
@@ -64,14 +64,14 @@ public struct MCPEventMetadata: Sendable {
                 parameters: [],
                 returnType: returnType,
                 returnTypeDescription: functionMetadata.returnTypeDescription
-            ).returnSchemaInfo.schema.withoutRequired
+            ).returnSchemaInfo.schema
         }
 
         return EventDescriptor(
             name: name,
             description: description,
             inputSchema: inputSchema,
-            payloadSchema: payloadSchema,
+            normalizedPayloadSchema: MCPEventPayload.schema(for: payloadSchema),
             delivery: delivery
         )
     }

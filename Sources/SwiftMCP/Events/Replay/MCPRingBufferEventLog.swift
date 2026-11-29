@@ -51,13 +51,14 @@ public actor MCPRingBufferEventLog: MCPEventLog {
     }
 
     public func append(_ occurrence: MCPEventOccurrence, attributes: JSONValue, at date: Date) async throws -> String {
+        let data = try MCPEventPayload.normalizeAndValidate(occurrence.data, against: nil)
         sequence += 1
         let cursor = cursor(at: sequence)
         let stored = MCPEventOccurrence(
             eventId: occurrence.eventId,
             name: occurrence.name,
             timestamp: occurrence.timestamp,
-            data: occurrence.data,
+            data: data,
             cursor: cursor,
             meta: occurrence.meta
         )

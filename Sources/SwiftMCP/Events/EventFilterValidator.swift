@@ -51,8 +51,9 @@ public enum EventFilterValidator {
             }
             for (name, member) in dictionary {
                 if let propertySchema = object.properties[name] {
-                    // An explicit null stands for an omitted optional property.
-                    if member == .null && !object.required.contains(name) { continue }
+                    // Filters treat null as omitted. Payloads must match the
+                    // property's type even when the property is optional.
+                    if member == .null && !object.required.contains(name) && omitNull(additionalProperties) { continue }
                     try check(
                         member, propertySchema, path: "\(path).\(name)",
                         additionalProperties: additionalProperties
@@ -94,6 +95,11 @@ public enum EventFilterValidator {
             }
             guard matches else { throw fail(path, "does not match any allowed shape") }
         }
+    }
+
+    private static func omitNull(_ mode: EventSchemaAdditionalProperties) -> Bool {
+        if case .closedUnlessAllowed = mode { return true }
+        return false
     }
 
     private static func allowsAdditionalProperties(
