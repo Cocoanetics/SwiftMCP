@@ -15,6 +15,11 @@ import SwiftCross
 /// registered ones, and only invalidates the session once none of them can
 /// still create a task. A retired session never comes back, so a request that
 /// captured it can never migrate onto the session of a later connection.
+///
+/// Off Apple platforms the underlying `URLSession` is shared by every
+/// connection with an equivalent configuration and is never invalidated or
+/// released (see ``SharedFoundationSessions``). Retiring then fails and cancels
+/// this connection's own work only; the shared session stays usable.
 internal final class MCPProxyHTTPSession: @unchecked Sendable {
     let session: URLSession
 
@@ -30,7 +35,11 @@ internal final class MCPProxyHTTPSession: @unchecked Sendable {
     private var startGate: (@Sendable () async -> Void)?
 
     init(configuration: URLSessionConfiguration) {
+        #if canImport(FoundationNetworking)
+        session = SharedFoundationSessions.session(for: configuration)
+        #else
         session = URLSession(configuration: configuration)
+        #endif
     }
 
     /// Whether ``retire()`` has been called.
@@ -96,6 +105,17 @@ internal final class MCPProxyHTTPSession: @unchecked Sendable {
         for cancel in operations {
             cancel()
         }
+        #if canImport(FoundationNetworking)
+        // The shared session is never invalidated, so there is no race with a
+        // start that is still creating its task. Cancelling each start's Swift
+        // task cancels its Foundation task (data(for:) and SwiftCross's
+        // bytes(for:) both observe cancellation); other connections' tasks on
+        // the shared session are left alone.
+        for cancel in pending {
+            cancel()
+        }
+        _ = invalidateNow
+        #else
         if invalidateNow {
             session.invalidateAndCancel()
             return
@@ -111,6 +131,7 @@ internal final class MCPProxyHTTPSession: @unchecked Sendable {
                 task.cancel()
             }
         }
+        #endif
     }
 
     internal func start<Value>(
@@ -190,11 +211,72 @@ internal final class MCPProxyHTTPSession: @unchecked Sendable {
         }
         lock.unlock()
 
+        #if !canImport(FoundationNetworking)
         if invalidate {
             session.invalidateAndCancel()
         }
+        #endif
     }
 }
+
+#if canImport(FoundationNetworking)
+/// Process-wide `URLSession`s for swift-corelibs-foundation, one per distinct
+/// configuration (in practice a single one).
+///
+/// Releasing a `URLSession` there aborts the process when the session still
+/// holds a pooled TLS connection: with libcurl 8.11 or newer,
+/// `_MultiHandle.deinit` runs `curl_multi_cleanup`, whose TLS shutdown
+/// re-enters the handle that is being deinitialized ("_MultiHandle deallocated
+/// with non-zero retain count", swiftlang/swift-corelibs-foundation#5203).
+/// Invalidating first does not help, since invalidation never closes pooled
+/// connections. So connections share sessions that live for the process
+/// instead of creating one per connection and releasing it on disconnect.
+/// Memory is bounded by the number of distinct configurations, not by how
+/// often a proxy connects.
+enum SharedFoundationSessions {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var sessions: [(configuration: URLSessionConfiguration, session: URLSession)] = []
+
+    static func session(for configuration: URLSessionConfiguration) -> URLSession {
+        lock.withLock {
+            if let existing = sessions.first(where: { equivalent($0.configuration, configuration) }) {
+                return existing.session
+            }
+            let copy = configuration.copy() as! URLSessionConfiguration
+            let session = URLSession(configuration: copy)
+            sessions.append((copy, session))
+            return session
+        }
+    }
+
+    private static func equivalent(_ a: URLSessionConfiguration, _ b: URLSessionConfiguration) -> Bool {
+        a.identifier == b.identifier
+            && a.requestCachePolicy == b.requestCachePolicy
+            && a.timeoutIntervalForRequest.bitPattern == b.timeoutIntervalForRequest.bitPattern
+            && a.timeoutIntervalForResource.bitPattern == b.timeoutIntervalForResource.bitPattern
+            && a.networkServiceType == b.networkServiceType
+            && a.allowsCellularAccess == b.allowsCellularAccess
+            && a.isDiscretionary == b.isDiscretionary
+            && a.httpShouldSetCookies == b.httpShouldSetCookies
+            && a.httpCookieAcceptPolicy == b.httpCookieAcceptPolicy
+            && a.httpMaximumConnectionsPerHost == b.httpMaximumConnectionsPerHost
+            && a.httpCookieStorage === b.httpCookieStorage
+            && a.urlCredentialStorage === b.urlCredentialStorage
+            && a.urlCache === b.urlCache
+            && (a.protocolClasses ?? []).map(ObjectIdentifier.init) == (b.protocolClasses ?? []).map(ObjectIdentifier.init)
+            && sameDictionary(a.httpAdditionalHeaders, b.httpAdditionalHeaders)
+            && sameDictionary(a.connectionProxyDictionary, b.connectionProxyDictionary)
+    }
+
+    private static func sameDictionary(_ a: [AnyHashable: Any]?, _ b: [AnyHashable: Any]?) -> Bool {
+        switch (a, b) {
+        case (nil, nil): return true
+        case let (a?, b?): return NSDictionary(dictionary: a).isEqual(to: b)
+        default: return false
+        }
+    }
+}
+#endif
 
 /// The caller's side of one start: resolved by whichever comes first — the
 /// Foundation call finishing, the caller being cancelled, or ``MCPProxyHTTPSession/retire()``.
