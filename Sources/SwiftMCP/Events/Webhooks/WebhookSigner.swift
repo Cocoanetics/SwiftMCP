@@ -10,7 +10,7 @@
 //
 
 import Foundation
-import Crypto
+@preconcurrency import Crypto
 
 /// Why a webhook signature check failed.
 public enum WebhookVerificationError: Error, Equatable, Sendable {
