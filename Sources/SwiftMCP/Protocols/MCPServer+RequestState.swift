@@ -12,7 +12,7 @@
 //
 
 import Foundation
-import Crypto
+@preconcurrency import Crypto
 
 /// Signs and verifies the opaque MRTR `requestState` blob.
 ///
