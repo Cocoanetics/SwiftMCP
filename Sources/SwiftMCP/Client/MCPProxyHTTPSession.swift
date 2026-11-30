@@ -234,44 +234,55 @@ internal final class MCPProxyHTTPSession: @unchecked Sendable {
 /// Memory is bounded by the number of distinct configurations, not by how
 /// often a proxy connects.
 enum SharedFoundationSessions {
+    private struct Entry {
+        let configuration: URLSessionConfiguration
+        let session: URLSession
+    }
+
     private static let lock = NSLock()
-    nonisolated(unsafe) private static var sessions: [(configuration: URLSessionConfiguration, session: URLSession)] = []
+    nonisolated(unsafe) private static var entries: [Entry] = []
 
     static func session(for configuration: URLSessionConfiguration) -> URLSession {
         lock.withLock {
-            if let existing = sessions.first(where: { equivalent($0.configuration, configuration) }) {
+            if let existing = entries.first(where: { equivalent($0.configuration, configuration) }) {
                 return existing.session
             }
-            let copy = configuration.copy() as! URLSessionConfiguration
-            let session = URLSession(configuration: copy)
-            sessions.append((copy, session))
+            // `copy()` returns `Any`; keep the caller's own object if the cast
+            // ever failed rather than trapping.
+            let snapshot = configuration.copy() as? URLSessionConfiguration ?? configuration
+            let session = URLSession(configuration: snapshot)
+            entries.append(Entry(configuration: snapshot, session: session))
             return session
         }
     }
 
-    private static func equivalent(_ a: URLSessionConfiguration, _ b: URLSessionConfiguration) -> Bool {
-        a.identifier == b.identifier
-            && a.requestCachePolicy == b.requestCachePolicy
-            && a.timeoutIntervalForRequest.bitPattern == b.timeoutIntervalForRequest.bitPattern
-            && a.timeoutIntervalForResource.bitPattern == b.timeoutIntervalForResource.bitPattern
-            && a.networkServiceType == b.networkServiceType
-            && a.allowsCellularAccess == b.allowsCellularAccess
-            && a.isDiscretionary == b.isDiscretionary
-            && a.httpShouldSetCookies == b.httpShouldSetCookies
-            && a.httpCookieAcceptPolicy == b.httpCookieAcceptPolicy
-            && a.httpMaximumConnectionsPerHost == b.httpMaximumConnectionsPerHost
-            && a.httpCookieStorage === b.httpCookieStorage
-            && a.urlCredentialStorage === b.urlCredentialStorage
-            && a.urlCache === b.urlCache
-            && (a.protocolClasses ?? []).map(ObjectIdentifier.init) == (b.protocolClasses ?? []).map(ObjectIdentifier.init)
-            && sameDictionary(a.httpAdditionalHeaders, b.httpAdditionalHeaders)
-            && sameDictionary(a.connectionProxyDictionary, b.connectionProxyDictionary)
+    private static func equivalent(_ lhs: URLSessionConfiguration, _ rhs: URLSessionConfiguration) -> Bool {
+        lhs.identifier == rhs.identifier
+            && lhs.requestCachePolicy == rhs.requestCachePolicy
+            && lhs.timeoutIntervalForRequest.bitPattern == rhs.timeoutIntervalForRequest.bitPattern
+            && lhs.timeoutIntervalForResource.bitPattern == rhs.timeoutIntervalForResource.bitPattern
+            && lhs.networkServiceType == rhs.networkServiceType
+            && lhs.allowsCellularAccess == rhs.allowsCellularAccess
+            && lhs.isDiscretionary == rhs.isDiscretionary
+            && lhs.httpShouldSetCookies == rhs.httpShouldSetCookies
+            && lhs.httpCookieAcceptPolicy == rhs.httpCookieAcceptPolicy
+            && lhs.httpMaximumConnectionsPerHost == rhs.httpMaximumConnectionsPerHost
+            && lhs.httpCookieStorage === rhs.httpCookieStorage
+            && lhs.urlCredentialStorage === rhs.urlCredentialStorage
+            && lhs.urlCache === rhs.urlCache
+            && sameClasses(lhs.protocolClasses, rhs.protocolClasses)
+            && sameDictionary(lhs.httpAdditionalHeaders, rhs.httpAdditionalHeaders)
+            && sameDictionary(lhs.connectionProxyDictionary, rhs.connectionProxyDictionary)
     }
 
-    private static func sameDictionary(_ a: [AnyHashable: Any]?, _ b: [AnyHashable: Any]?) -> Bool {
-        switch (a, b) {
+    private static func sameClasses(_ lhs: [AnyClass]?, _ rhs: [AnyClass]?) -> Bool {
+        (lhs ?? []).map(ObjectIdentifier.init) == (rhs ?? []).map(ObjectIdentifier.init)
+    }
+
+    private static func sameDictionary(_ lhs: [AnyHashable: Any]?, _ rhs: [AnyHashable: Any]?) -> Bool {
+        switch (lhs, rhs) {
         case (nil, nil): return true
-        case let (a?, b?): return NSDictionary(dictionary: a).isEqual(to: b)
+        case let (lhs?, rhs?): return NSDictionary(dictionary: lhs).isEqual(to: rhs)
         default: return false
         }
     }
