@@ -94,6 +94,12 @@ extension MCPServerProxy {
         modernProtocolVersion = MCPProtocolVersion.modern
     }
 
+    /// Injects an HTTP session while retaining the real legacy handshake.
+    func useLegacyHTTPForTesting(_ session: MCPProxyHTTPSession) {
+        httpSession = session
+        eraPreference = .legacy
+    }
+
     func useLineTransportForTesting(_ transport: any JSONRPCMessageTransport) {
         lineTransport = transport
     }
