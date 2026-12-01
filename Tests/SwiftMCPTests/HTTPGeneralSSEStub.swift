@@ -21,6 +21,8 @@ final class HTTPGeneralSSEStub: @unchecked Sendable {
     private var generalStream: HTTPGeneralSSEStubProtocol?
     private var heldGeneralStream: HTTPGeneralSSEStubProtocol?
     private var broadcastAttempts = 0
+    private var sessionInvalidated = false
+    private var nextSubscriptionBroadcast: URL?
 
     init(outcome: GETOutcome = .stream, delay: TimeInterval = 1, holdGET: Bool = false) {
         self.outcome = outcome
@@ -38,6 +40,20 @@ final class HTTPGeneralSSEStub: @unchecked Sendable {
     var getAnswered: Bool { requestOrder.contains("GET answered") }
     var getStarted: Bool { requestOrder.contains("GET") }
     var broadcastCount: Int { lock.withLock { broadcastAttempts } }
+
+    /// Simulates a server restart, including losing the old session's stream.
+    /// The next successful subscription emits exactly one update immediately.
+    func invalidateSessionAndBroadcastOnNextSubscription(uri: URL) {
+        let stream = lock.withLock {
+            sessionInvalidated = true
+            nextSubscriptionBroadcast = uri
+            let stream = generalStream
+            generalStream = nil
+            order.removeAll()
+            return stream
+        }
+        stream?.finish()
+    }
 
     func unregister() {
         HTTPGeneralSSEStubProtocol.unregister(host: url.host!)
@@ -74,6 +90,11 @@ final class HTTPGeneralSSEStub: @unchecked Sendable {
 
     fileprivate func respond(to stream: HTTPGeneralSSEStubProtocol) throws {
         if stream.request.httpMethod == "GET" {
+            if lock.withLock({ sessionInvalidated }) {
+                stream.respond(status: 404, contentType: "text/plain")
+                stream.finish()
+                return
+            }
             lock.withLock {
                 order.append("GET")
                 if holdGET { heldGeneralStream = stream }
@@ -116,6 +137,13 @@ final class HTTPGeneralSSEStub: @unchecked Sendable {
             return
         }
         lock.withLock { order.append(request.method) }
+        if request.method == "initialize" {
+            lock.withLock { sessionInvalidated = false }
+        } else if lock.withLock({ sessionInvalidated }) {
+            stream.respond(status: 404, contentType: "text/plain")
+            stream.finish()
+            return
+        }
         let result: JSONDictionary
         switch request.method {
         case "initialize":
@@ -132,10 +160,17 @@ final class HTTPGeneralSSEStub: @unchecked Sendable {
         default:
             result = [:]
         }
+        let subscriptionBroadcast = lock.withLock {
+            guard request.method == "resources/subscribe" else { return nil as URL? }
+            let uri = nextSubscriptionBroadcast
+            nextSubscriptionBroadcast = nil
+            return uri
+        }
         let response = JSONRPCMessage.response(id: request.id, result: .object(result))
         stream.respond(status: 200, contentType: "application/json")
         stream.send(try JSONRPCMessage.makeEncoder().encode(response))
         stream.finish()
+        if let subscriptionBroadcast { try broadcastResourceUpdated(uri: subscriptionBroadcast) }
     }
 
     private static func body(of request: URLRequest) -> Data? {
