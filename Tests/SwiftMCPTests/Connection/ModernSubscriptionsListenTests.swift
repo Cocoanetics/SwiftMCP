@@ -2,6 +2,7 @@
 import Testing
 import Foundation
 import HTTPTypes
+import Logging
 @testable import SwiftMCP
 
 /// Modern `subscriptions/listen`: acknowledgement first, tagged opt-in notifications,
@@ -262,6 +263,130 @@ struct ModernSubscriptionsListenTests {
             for await chunk in stream { text += String(bytes: chunk, encoding: .utf8) ?? "" }
             #expect(text.contains("\"error\"") == expectError, "\(method): \(text)")
         }
+    }
+}
+
+extension ModernSubscriptionsListenTests {
+    @Test("Concurrent HTTP subscriptions follow the successor's acknowledgement", .loopbackShared)
+    func concurrentResourceSubscriptions() async throws {
+        let engine = DelayedListenAcknowledgementEngine()
+        let adapter = NIOHTTPServerAdapter(engine: engine, logger: Logger(label: "test.modern-listen"))
+        let port = try await adapter.start()
+        let url = try #require(URL(string: "http://127.0.0.1:\(port)/mcp"))
+        let proxy = MCPServerProxy(config: .sse(config: MCPServerSseConfig(url: url)))
+        defer {
+            LoopbackTeardown.run {
+                await engine.firstListen.release()
+                await proxy.disconnect()
+                try? await adapter.shutdown()
+            }
+        }
+        let recorder = ListenResourceRecorder()
+        await proxy.setResourceNotificationHandler(recorder)
+        await proxy.setEraPreference(.modern)
+        try await proxy.connect()
+
+        let firstURI = try #require(URL(string: "push://first"))
+        let secondURI = try #require(URL(string: "push://second"))
+        async let first: Void = proxy.subscribeResource(uri: firstURI)
+        let firstHeld = await HTTPTransportTestHelpers.waitForCondition { engine.listenCount == 1 }
+        try #require(firstHeld, "The first listen reached the server with its acknowledgement held")
+        async let second: Void = proxy.subscribeResource(uri: secondURI)
+
+        // The first acknowledgement stays held: both calls must complete from
+        // the successor filter, which includes both desired resource URIs.
+        _ = try await (first, second)
+        #expect(await proxy.subscribedResourceURIs == Set([firstURI, secondURI]))
+        #expect(engine.listenCount == 2)
+
+        await engine.transport.broadcastResourceUpdated(uri: firstURI)
+        await engine.transport.broadcastResourceUpdated(uri: secondURI)
+        let delivered = await HTTPTransportTestHelpers.waitForCondition {
+            recorder.uris == Set([firstURI, secondURI])
+        }
+        #expect(delivered, "Both subscriptions keep receiving resource updates after supersession")
+    }
+
+    @Test("A listen superseded before startup follows its successor", .loopbackShared)
+    func listenSupersededBeforeStartup() async throws {
+        let engine = DelayedListenAcknowledgementEngine(holdFirstListen: false)
+        let adapter = NIOHTTPServerAdapter(engine: engine, logger: Logger(label: "test.modern-listen"))
+        let port = try await adapter.start()
+        let url = try #require(URL(string: "http://127.0.0.1:\(port)/mcp"))
+        let proxy = MCPServerProxy(config: .sse(config: MCPServerSseConfig(url: url)))
+        defer {
+            LoopbackTeardown.run {
+                await proxy.disconnect()
+                try? await adapter.shutdown()
+            }
+        }
+        await proxy.setEraPreference(.modern)
+        try await proxy.connect()
+
+        let firstURI = try #require(URL(string: "push://first"))
+        let secondURI = try #require(URL(string: "push://second"))
+        let (previous, honored) = try await proxy.supersedeListenBeforeStartup(
+            firstURI: firstURI, secondURI: secondURI
+        )
+        guard case .superseded = previous else {
+            Issue.record("The never-started generation must complete with supersession")
+            return
+        }
+        #expect(honored.resourceSubscriptions == Set([firstURI.absoluteString, secondURI.absoluteString]))
+        #expect(await proxy.subscribedResourceURIs == Set([firstURI, secondURI]))
+        #expect(engine.listenCount == 1, "Only the successor listen reached HTTP")
+    }
+
+    @Test("Disconnect still fails a pending HTTP subscription", .loopbackShared)
+    func disconnectFailsPendingResourceSubscription() async throws {
+        let engine = DelayedListenAcknowledgementEngine()
+        let adapter = NIOHTTPServerAdapter(engine: engine, logger: Logger(label: "test.modern-listen"))
+        let port = try await adapter.start()
+        let url = try #require(URL(string: "http://127.0.0.1:\(port)/mcp"))
+        let proxy = MCPServerProxy(config: .sse(config: MCPServerSseConfig(url: url)))
+        defer {
+            LoopbackTeardown.run {
+                await engine.firstListen.release()
+                await proxy.disconnect()
+                try? await adapter.shutdown()
+            }
+        }
+        await proxy.setEraPreference(.modern)
+        try await proxy.connect()
+
+        let uri = try #require(URL(string: "push://pending"))
+        let subscription = Task { try await proxy.subscribeResource(uri: uri) }
+        let firstHeld = await HTTPTransportTestHelpers.waitForCondition { engine.listenCount == 1 }
+        try #require(firstHeld, "The pending listen reached the server before disconnect")
+
+        await proxy.disconnect()
+        await #expect(throws: MCPServerProxyError.self) {
+            try await subscription.value
+        }
+        #expect(await proxy.subscribedResourceURIs.isEmpty)
+    }
+}
+
+private extension MCPServerProxy {
+    /// Performs both filter changes in one actor turn, so the first listen
+    /// task cannot begin before the successor supersedes it.
+    func supersedeListenBeforeStartup(
+        firstURI: URL, secondURI: URL
+    ) async throws -> (ListenAcknowledgement, SubscriptionFilter) {
+        let timeout = Task {
+            try? await Task.sleep(nanoseconds: 10_000_000_000)
+            guard !Task.isCancelled else { return }
+            cancelListenSubscription()
+        }
+        defer { timeout.cancel() }
+        let previous: ListenAcknowledgement = try await withCheckedThrowingContinuation { continuation in
+            subscribedResourceURIs.insert(firstURI)
+            refreshListenSubscription()
+            listenAcknowledgementWaiters[listenGeneration, default: []].append(continuation)
+            subscribedResourceURIs.insert(secondURI)
+            refreshListenSubscription()
+        }
+        return (previous, try await awaitListenAcknowledgement())
     }
 }
 #endif
