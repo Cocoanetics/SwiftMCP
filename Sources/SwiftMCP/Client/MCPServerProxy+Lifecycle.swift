@@ -3,6 +3,8 @@ import SwiftCross
 
 extension MCPServerProxy {
     /// Connects to the MCP server and establishes an SSE, TCP, or stdio connection.
+    /// Legacy streamable HTTP awaits the general notification GET response; unsupported
+    /// GETs and initial transport errors allow connecting while the stream retries.
     /// - Parameters:
     ///   - clientName: The client name sent during the MCP handshake.
     ///   - clientVersion: The client version sent during the MCP handshake.
@@ -232,6 +234,8 @@ extension MCPServerProxy {
     /// Retire the active stream task: cancel it and advance the generation so a
     /// late `handleStreamTermination` from the now-stale task is ignored.
     internal func retireStream() {
+        completeGeneralSSEReadiness(.failure(CancellationError()), generation: streamGeneration)
+        generalSSEResult = nil
         streamTask?.cancel()
         streamTask = nil
         streamGeneration += 1
@@ -262,6 +266,7 @@ extension MCPServerProxy {
 
         let terminalError = streamFailure ?? failure
         failPendingResponseTasks(with: terminalError)
+        completeGeneralSSEReadiness(.failure(terminalError), generation: generation)
 
         if let endpointContinuation {
             self.endpointContinuation = nil

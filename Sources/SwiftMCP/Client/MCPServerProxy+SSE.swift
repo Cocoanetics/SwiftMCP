@@ -139,7 +139,9 @@ extension MCPServerProxy {
             try await establishConnection(clientName: clientName, clientVersion: clientVersion)
             // Modern connections are sessionless: no standalone GET stream.
             if negotiatedEra != .modern {
+                let generation = streamGeneration
                 startStreamableGeneralSSE(sseConfig: sseConfig)
+                try await waitForGeneralSSE(generation: generation)
             }
             return
         }
@@ -200,7 +202,7 @@ extension MCPServerProxy {
             var lastEventID: String?
             var retryMilliseconds = 1000
 
-            while !self.isDisconnecting {
+            while !self.isDisconnecting && generation == self.streamGeneration && !Task.isCancelled {
                 do {
                     var request = URLRequest(url: sseConfig.url)
                     request.httpMethod = "GET"
@@ -211,6 +213,9 @@ extension MCPServerProxy {
                     )
 
                     let (asyncBytes, response) = try await session.bytes(for: request)
+                    guard generation == self.streamGeneration, !self.isDisconnecting, !Task.isCancelled else {
+                        return
+                    }
                     let serverReturned404 = self.handleSSEResponse(
                         response,
                         sseConfig: sseConfig,
@@ -243,6 +248,10 @@ extension MCPServerProxy {
                             return
                         }
                     } else {
+                        // The server attaches the general stream before sending
+                        // these headers. Unsupported GETs also finish the wait;
+                        // keep their existing retry behavior for compatibility.
+                        self.completeGeneralSSEReadiness(.success(()), generation: generation)
                         (lastEventID, retryMilliseconds) = try await self.consumeGeneralSSEStream(
                             asyncBytes,
                             lastEventID: lastEventID,
@@ -250,12 +259,16 @@ extension MCPServerProxy {
                         )
                     }
                 } catch is CancellationError {
+                    self.handleStreamTermination(CancellationError(), generation: generation)
                     return
                 } catch {
                     if self.isDisconnecting {
                         return
                     }
                     self.logger.error("[MCP DEBUG] Streamable general SSE stream error: \(error)")
+                    // A failed first attempt must not make an otherwise usable
+                    // POST connection unavailable; the GET keeps retrying.
+                    self.completeGeneralSSEReadiness(.success(()), generation: generation)
                 }
 
                 if self.isDisconnecting {
