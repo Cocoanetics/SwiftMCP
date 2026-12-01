@@ -275,6 +275,9 @@ public final actor MCPServerProxy {
     /// server end keeps running and can be torn down on `disconnect`.
     internal var inProcessLoopback: InProcessServerLoopback?
     internal var endpointContinuation: CheckedContinuation<URL, Error>?
+    /// The first general GET attempt's outcome, retained if it beats the waiter.
+    internal var generalSSEResult: Result<Void, Error>?
+    internal var generalSSEContinuation: CheckedContinuation<Void, Error>?
 
     public init(config: MCPServerConfig, cacheToolsList: Bool = false) {
         self.config = config
