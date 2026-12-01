@@ -15,14 +15,17 @@ final class HTTPGeneralSSEStub: @unchecked Sendable {
     let session: MCPProxyHTTPSession
     private let outcome: GETOutcome
     private let delay: TimeInterval
+    private let holdGET: Bool
     private let lock = NSLock()
     private var order: [String] = []
     private var generalStream: HTTPGeneralSSEStubProtocol?
+    private var heldGeneralStream: HTTPGeneralSSEStubProtocol?
     private var broadcastAttempts = 0
 
-    init(outcome: GETOutcome = .stream, delay: TimeInterval = 1) {
+    init(outcome: GETOutcome = .stream, delay: TimeInterval = 1, holdGET: Bool = false) {
         self.outcome = outcome
         self.delay = delay
+        self.holdGET = holdGET
         let host = "general-sse-\(UUID().uuidString.lowercased()).invalid"
         url = URL(string: "http://\(host)/mcp")!
         let configuration = URLSessionConfiguration.ephemeral
@@ -38,7 +41,21 @@ final class HTTPGeneralSSEStub: @unchecked Sendable {
 
     func unregister() {
         HTTPGeneralSSEStubProtocol.unregister(host: url.host!)
-        lock.withLock { generalStream = nil }
+        lock.withLock {
+            generalStream = nil
+            heldGeneralStream = nil
+        }
+    }
+
+    /// Allows a cancellation test to keep headers pending until it has observed
+    /// the result, independently of how quickly the test runner is scheduled.
+    func releaseGeneralGET() {
+        let stream = lock.withLock {
+            let stream = heldGeneralStream
+            heldGeneralStream = nil
+            return stream
+        }
+        if let stream { answerGeneralGET(on: stream) }
     }
 
     func broadcastResourceUpdated(uri: URL) throws {
@@ -57,26 +74,35 @@ final class HTTPGeneralSSEStub: @unchecked Sendable {
 
     fileprivate func respond(to stream: HTTPGeneralSSEStubProtocol) throws {
         if stream.request.httpMethod == "GET" {
-            lock.withLock { order.append("GET") }
-            DispatchQueue.global().asyncAfter(deadline: .now() + delay) { [self] in
-                guard !stream.stopped else { return }
-                lock.withLock { order.append("GET answered") }
-                switch outcome {
-                case .stream:
-                    lock.withLock { generalStream = stream }
-                    stream.respond(status: 200, contentType: "text/event-stream")
-                    stream.send(Data(": attached\n\n".utf8))
-                case .status(let status):
-                    stream.respond(status: status, contentType: "text/plain")
-                    stream.finish()
-                case .transportError:
-                    stream.fail(URLError(.cannotConnectToHost))
+            lock.withLock {
+                order.append("GET")
+                if holdGET { heldGeneralStream = stream }
+            }
+            if !holdGET {
+                DispatchQueue.global().asyncAfter(deadline: .now() + delay) { [self] in
+                    answerGeneralGET(on: stream)
                 }
             }
             return
         }
 
         try respondToPOST(on: stream)
+    }
+
+    private func answerGeneralGET(on stream: HTTPGeneralSSEStubProtocol) {
+        guard !stream.stopped else { return }
+        lock.withLock { order.append("GET answered") }
+        switch outcome {
+        case .stream:
+            lock.withLock { generalStream = stream }
+            stream.respond(status: 200, contentType: "text/event-stream")
+            stream.send(Data(": attached\n\n".utf8))
+        case .status(let status):
+            stream.respond(status: status, contentType: "text/plain")
+            stream.finish()
+        case .transportError:
+            stream.fail(URLError(.cannotConnectToHost))
+        }
     }
 
     private func respondToPOST(on stream: HTTPGeneralSSEStubProtocol) throws {

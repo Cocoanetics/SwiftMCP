@@ -99,10 +99,71 @@ extension MCPServerProxyStreamableHTTPTests {
             try await connection.value
         }
     }
+
+    @Test("Cancelling legacy connect completes before pending general GET headers arrive")
+    func taskCancellationCancelsPendingGeneralGETReadiness() async throws {
+        let stub = HTTPGeneralSSEStub(holdGET: true)
+        let proxy = MCPServerProxy(config: .sse(config: MCPServerSseConfig(url: stub.url)))
+        await proxy.useLegacyHTTPForTesting(stub.session)
+        defer {
+            LoopbackTeardown.run {
+                await proxy.disconnect()
+                stub.unregister()
+            }
+        }
+
+        let completed = HTTPTransportBox(false)
+        let connection = Task {
+            defer { completed.value = true }
+            try await proxy.connect()
+        }
+        defer { connection.cancel() }
+        let started = await HTTPTransportTestHelpers.waitForCondition { stub.getStarted }
+        try #require(started)
+        connection.cancel()
+
+        let completedBeforeHeaders = await HTTPTransportTestHelpers.waitForCondition(
+            timeoutNanoseconds: 3_000_000_000
+        ) { completed.value }
+        #expect(completedBeforeHeaders)
+        #expect(!stub.getAnswered)
+        // Release even on failure so a broken implementation cannot keep the
+        // test suspended until its ten-second readiness timeout.
+        stub.releaseGeneralGET()
+        await #expect(throws: CancellationError.self) {
+            try await connection.value
+        }
+    }
 }
 #endif
 
 extension MCPServerProxyStreamableHTTPTests {
+    @Test("An already-cancelled readiness wait throws with or without a cached result", arguments: [false, true])
+    func alreadyCancelledGeneralReadinessWait(cachedReady: Bool) async throws {
+        let proxy = MCPServerProxy(config: .sse(config: MCPServerSseConfig(url: URL(string: "http://localhost/mcp")!)))
+        defer { LoopbackTeardown.run { await proxy.disconnect() } }
+        let generation = await proxy.streamGeneration
+        if cachedReady {
+            await proxy.completeGeneralSSEReadiness(.success(()), generation: generation)
+        }
+
+        let completed = HTTPTransportBox(false)
+        let waiter = Task {
+            defer { completed.value = true }
+            withUnsafeCurrentTask { $0?.cancel() }
+            try await proxy.waitForGeneralSSE(generation: generation)
+        }
+        defer { waiter.cancel() }
+        let completedWithoutHeaders = await HTTPTransportTestHelpers.waitForCondition(
+            timeoutNanoseconds: 3_000_000_000
+        ) { completed.value }
+        #expect(completedWithoutHeaders)
+        await proxy.completeGeneralSSEReadiness(.success(()), generation: generation)
+        await #expect(throws: CancellationError.self) {
+            try await waiter.value
+        }
+    }
+
     @Test("A retired general stream cannot complete readiness for a new connection")
     func retiredGeneralStreamCannotCompleteCurrentReadiness() async throws {
         let proxy = MCPServerProxy(config: .sse(config: MCPServerSseConfig(url: URL(string: "http://localhost/mcp")!)))
