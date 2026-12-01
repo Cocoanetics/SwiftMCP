@@ -4,14 +4,31 @@ on:
     paths:
       - '.github/workflows/swiftlint.yml'
       - '.swiftlint.yml'
+      - '.swiftlint-version'
       - '**/*.swift'
   push:
     branches: [main]
 
 jobs:
   lint:
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: brew install swiftlint
+      - name: Install SwiftLint
+        run: |
+          version="$(cat .swiftlint-version)"
+          curl -fsSL -o "$RUNNER_TEMP/swiftlint.zip" \
+            "https://github.com/realm/SwiftLint/releases/download/${version}/swiftlint_linux_amd64.zip"
+          mkdir -p "$RUNNER_TEMP/swiftlint"
+          unzip -oq "$RUNNER_TEMP/swiftlint.zip" swiftlint-static -d "$RUNNER_TEMP/swiftlint"
+          mv "$RUNNER_TEMP/swiftlint/swiftlint-static" "$RUNNER_TEMP/swiftlint/swiftlint"
+          chmod +x "$RUNNER_TEMP/swiftlint/swiftlint"
+          echo "$RUNNER_TEMP/swiftlint" >> "$GITHUB_PATH"
+          # Without SourceKit the static binary assumes Swift 5; use the package's minimum.
+          echo "SWIFTLINT_SWIFT_VERSION=$(sed -n 's/^\/\/ swift-tools-version: //p' Package.swift)" >> "$GITHUB_ENV"
+          echo "::warning::Static Linux SwiftLint skips the SourceKit-dependent statement_position rule."
+      - name: Verify SwiftLint version
+        run: |
+          swiftlint version
+          test "$(swiftlint version)" = "$(cat .swiftlint-version)"
       - run: swiftlint lint --strict
