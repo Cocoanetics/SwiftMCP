@@ -52,6 +52,7 @@ extension MCPServerProxy {
             switch try await probeModernEra() {
             case .modern:
                 refreshListenSubscription()
+                logConnectionSummary()
                 return
             case .legacy(let reuseConnection):
                 if !reuseConnection, let reconnect {
@@ -89,6 +90,14 @@ extension MCPServerProxy {
     private func initializeLegacy(clientName: String, clientVersion: String) async throws {
         try await initialize(clientName: clientName, clientVersion: clientVersion)
         negotiatedEra = .legacy
+    }
+
+    internal func logConnectionSummary() {
+        let nameDescription = serverName ?? "unknown"
+        let versionDescription = serverVersion ?? "unknown"
+        logger.info(
+            "Connected to MCP server: \(nameDescription) version \(versionDescription)"
+        )
     }
 
     private func probeModernEra() async throws -> EraProbeOutcome {

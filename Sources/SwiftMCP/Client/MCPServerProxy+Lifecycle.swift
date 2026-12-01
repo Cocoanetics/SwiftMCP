@@ -313,17 +313,12 @@ extension MCPServerProxy {
         if service == nil {
             service = serverName
         }
-        let nameDescription = serverName ?? "unknown"
-        let versionDescription = serverVersion ?? "unknown"
-        logger.info(
-            "Connected to MCP server: \(nameDescription) version \(versionDescription)"
-        )
-
         // Send the required notifications/initialized to complete the MCP handshake.
         // Servers may ignore subsequent requests until this notification is received.
         try await sendNotification(JSONRPCMessage.notification(method: "notifications/initialized"))
 
         await replaySubscriptions()
+        logConnectionSummary()
     }
 
     /// Sends a JSON-RPC notification (fire-and-forget, no response expected).
