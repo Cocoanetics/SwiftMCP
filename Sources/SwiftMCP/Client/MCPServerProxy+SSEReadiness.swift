@@ -2,6 +2,13 @@
 import SwiftCross
 
 extension MCPServerProxy {
+    /// Legacy streamable HTTP replays subscriptions only after its general GET
+    /// is ready. Other transports already have their notification stream open.
+    internal var defersSubscriptionReplayUntilGeneralSSE: Bool {
+        guard case .sse(let sseConfig) = config else { return false }
+        return isStreamableMCPURL(sseConfig.url)
+    }
+
     /// Waits for the first general GET attempt, bounded like the classic SSE
     /// endpoint wait. Its result is cached so a fast response cannot be missed.
     internal func waitForGeneralSSE(generation: Int) async throws {
@@ -10,6 +17,9 @@ extension MCPServerProxy {
         if let generalSSEResult {
             return try generalSSEResult.get()
         }
+        // A second waiter must not orphan the first one's continuation or
+        // register a cancellation handler that could cancel the first wait.
+        guard generalSSEContinuation == nil else { throw CancellationError() }
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
                 generalSSEContinuation = continuation

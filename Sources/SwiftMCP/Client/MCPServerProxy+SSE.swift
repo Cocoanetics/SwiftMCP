@@ -136,12 +136,15 @@ extension MCPServerProxy {
         let isStreamableMCP = isStreamableMCPURL(sseConfig.url)
         if isStreamableMCP {
             endpointURL = sseConfig.url
+            let generation = streamGeneration
             try await establishConnection(clientName: clientName, clientVersion: clientVersion)
             // Modern connections are sessionless: no standalone GET stream.
             if negotiatedEra != .modern {
-                let generation = streamGeneration
+                guard generation == streamGeneration, !isDisconnecting else { throw CancellationError() }
                 startStreamableGeneralSSE(sseConfig: sseConfig)
                 try await waitForGeneralSSE(generation: generation)
+                guard generation == streamGeneration, !isDisconnecting else { throw CancellationError() }
+                await replaySubscriptions()
             }
             return
         }

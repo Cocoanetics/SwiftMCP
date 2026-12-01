@@ -2,8 +2,8 @@
 import SwiftCross
 
 extension MCPServerProxy {
-    /// Connects to the MCP server and establishes an SSE, TCP, or stdio connection.
-    /// Legacy streamable HTTP awaits the general notification GET response; unsupported
+    /// Connects to the MCP server over SSE, TCP, or stdio. Legacy streamable HTTP
+    /// waits up to 10 seconds for the general notification GET response; unsupported
     /// GETs and initial transport errors allow connecting while the stream retries.
     /// - Parameters:
     ///   - clientName: The client name sent during the MCP handshake.
@@ -322,7 +322,7 @@ extension MCPServerProxy {
         // Servers may ignore subsequent requests until this notification is received.
         try await sendNotification(JSONRPCMessage.notification(method: "notifications/initialized"))
 
-        await replaySubscriptions()
+        if !defersSubscriptionReplayUntilGeneralSSE { await replaySubscriptions() }
         logConnectionSummary()
     }
 
