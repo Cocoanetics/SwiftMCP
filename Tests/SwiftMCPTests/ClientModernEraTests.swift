@@ -5,6 +5,39 @@ import Foundation
 
 @Suite("Modern client era negotiation & request path")
 struct ClientModernEraTests {
+    init() {
+        TestLoggingBootstrap.install()
+    }
+
+    @Test("Successful modern and legacy handshakes log one info summary", arguments: [true, false])
+    func connectionSummary(modern: Bool) async throws {
+        let fake = FakeLineServer { message in
+            guard case .request(let request) = message else { return nil }
+            if request.method == "server/discover" {
+                return modern
+                    ? FakeLineServer.ok(request, FakeLineServer.discoverResult([
+                        MCPProtocolVersion.modern, MCPProtocolVersion.latest
+                    ]))
+                    : FakeLineServer.fail(request, -32601)
+            }
+            return FakeLineServer.ok(request, FakeLineServer.initializeResult)
+        }
+        let logs = TestLogCapture()
+        let proxy = await TestLoggingBootstrap.$proxyLogCapture.withValue(logs) {
+            await makeModernProxy(fake, preference: .auto)
+        }
+        try await proxy.establishConnection(clientName: "tester", clientVersion: "1")
+        #expect(await proxy.negotiatedEra == (modern ? .modern : .legacy))
+        await proxy.disconnect()
+
+        let summaries = logs.connectionSummaries
+        #expect(summaries.count == 1)
+        #expect(summaries.first?.level == .info)
+        let name = modern ? "Fake" : "LegacyFake"
+        #expect(summaries.first?.message == "Connected to MCP server: \(name) version 1.0")
+        #expect(fake.requests("initialize").count == (modern ? 0 : 1))
+    }
+
     @Test("Modern mode selects the era from discover and never sends initialize")
     func modernSkipsInitialize() async throws {
         let fake = makeModernServer()
@@ -68,9 +101,13 @@ struct ClientModernEraTests {
                 ? FakeLineServer.ok(request, FakeLineServer.initializeResult)
                 : FakeLineServer.ok(request, FakeLineServer.discoverResult(["2025-11-25"]))
         }
-        let proxy = await makeModernProxy(fake, preference: .auto)
+        let logs = TestLogCapture()
+        let proxy = await TestLoggingBootstrap.$proxyLogCapture.withValue(logs) {
+            await makeModernProxy(fake, preference: .auto)
+        }
         try await proxy.establishConnection(clientName: "t", clientVersion: "1")
         #expect(await proxy.negotiatedEra == .legacy)
+        #expect(logs.connectionSummaries.map(\.message) == ["Connected to MCP server: LegacyFake version 1.0"])
         await proxy.disconnect()
     }
 
@@ -93,7 +130,10 @@ struct ClientModernEraTests {
             guard case .request(let request) = message else { return nil }
             return FakeLineServer.fail(request, -32601)
         }
-        let proxy = await makeModernProxy(fake, preference: .modern)
+        let logs = TestLogCapture()
+        let proxy = await TestLoggingBootstrap.$proxyLogCapture.withValue(logs) {
+            await makeModernProxy(fake, preference: .modern)
+        }
         do {
             try await proxy.establishConnection(clientName: "t", clientVersion: "1")
             Issue.record("expected unsupportedProtocolVersion")
@@ -101,19 +141,24 @@ struct ClientModernEraTests {
             // expected
         }
         #expect(fake.requests("initialize").isEmpty)
+        #expect(logs.connectionSummaries.isEmpty)
         await proxy.disconnect()
     }
 
     @Test("Modern mode reports the server's list when no modern revision overlaps")
     func modernNoOverlap() async throws {
         let fake = makeModernServer(versions: ["2099-01-01", "2025-11-25"])
-        let proxy = await makeModernProxy(fake, preference: .modern)
+        let logs = TestLogCapture()
+        let proxy = await TestLoggingBootstrap.$proxyLogCapture.withValue(logs) {
+            await makeModernProxy(fake, preference: .modern)
+        }
         do {
             try await proxy.establishConnection(clientName: "t", clientVersion: "1")
             Issue.record("expected unsupportedProtocolVersion")
         } catch MCPServerProxyError.unsupportedProtocolVersion(let supported) {
             #expect(supported == ["2099-01-01", "2025-11-25"])
         }
+        #expect(logs.connectionSummaries.isEmpty)
         await proxy.disconnect()
     }
 
@@ -146,13 +191,17 @@ struct ClientModernEraTests {
     @Test("ping on a modern-only server probes server/discover instead")
     func modernOnlyPingUsesDiscover() async throws {
         let fake = makeModernServer(versions: [MCPProtocolVersion.modern])
-        let proxy = await makeModernProxy(fake, preference: .auto)
+        let logs = TestLogCapture()
+        let proxy = await TestLoggingBootstrap.$proxyLogCapture.withValue(logs) {
+            await makeModernProxy(fake, preference: .auto)
+        }
         try await proxy.establishConnection(clientName: "t", clientVersion: "1")
         #expect(await proxy.negotiatedEra == .modern)
 
         try await proxy.ping()
         #expect(fake.requests("ping").isEmpty)
         #expect(fake.requests("server/discover").count == 2)
+        #expect(logs.connectionSummaries.count == 1)
         await proxy.disconnect()
     }
 
@@ -217,10 +266,14 @@ extension ClientModernEraTests {
             guard case .request(let request) = message else { return nil }
             return FakeLineServer.ok(request, FakeLineServer.initializeResult)
         }
-        let proxy = await makeModernProxy(fake, preference: .legacy)
+        let logs = TestLogCapture()
+        let proxy = await TestLoggingBootstrap.$proxyLogCapture.withValue(logs) {
+            await makeModernProxy(fake, preference: .legacy)
+        }
         try await proxy.establishConnection(clientName: "t", clientVersion: "1")
         #expect(fake.requests("server/discover").isEmpty)
         #expect(await proxy.negotiatedEra == .legacy)
+        #expect(logs.connectionSummaries.map(\.message) == ["Connected to MCP server: LegacyFake version 1.0"])
         await proxy.disconnect()
     }
 
