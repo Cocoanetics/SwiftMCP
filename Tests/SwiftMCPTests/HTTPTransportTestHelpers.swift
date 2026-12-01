@@ -50,12 +50,14 @@ enum HTTPTransportTestHelpers {
 
     static func startTransport(
         server: some MCPServer = Calculator(),
-        retentionInterval: TimeInterval? = nil
+        retentionInterval: TimeInterval? = nil,
+        sessionRetentionInterval: TimeInterval? = nil
     ) async throws -> (HTTPSSETransport, URL) {
         let transport = HTTPSSETransport(server: server, host: "127.0.0.1", port: 0)
         if let retentionInterval {
             transport.streamRetentionInterval = retentionInterval
         }
+        transport.sessionRetentionInterval = sessionRetentionInterval
         try await transport.start()
         let baseURL = URL(string: "http://127.0.0.1:\(transport.port)")!
         return (transport, baseURL)

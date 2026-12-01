@@ -58,9 +58,13 @@ public final class HTTPSSETransport: Transport, MCPTransport, Service, MCPHTTPEn
     private var adapter: NIOHTTPServerAdapter?
 
     public var streamRetentionInterval: TimeInterval = 5 * 60
+    /// Optional idle-session lifetime override, configured before `start()`.
+    /// `nil` preserves the stream-retention lifetime used by default.
+    internal var sessionRetentionInterval: TimeInterval?
     internal lazy var sessionManager = SessionManager(
         transport: self,
-        retentionInterval: streamRetentionInterval
+        retentionInterval: streamRetentionInterval,
+        sessionRetentionInterval: sessionRetentionInterval
     )
     internal var keepAliveTimer: DispatchSourceTimer?
 
@@ -175,7 +179,7 @@ public final class HTTPSSETransport: Transport, MCPTransport, Service, MCPHTTPEn
         // connection can race the non-atomic `lazy` check-then-store. Done here
         // rather than in `init` because both are built from configuration set
         // between `init` and `start()` (`serveOpenAPI`, custom routes,
-        // `streamRetentionInterval`).
+        // `streamRetentionInterval`, `sessionRetentionInterval`).
         _ = router
         _ = sessionManager
 

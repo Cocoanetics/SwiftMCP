@@ -41,33 +41,33 @@ struct HTTPTransportOpenAPITests {
         #expect((response as! HTTPURLResponse).statusCode == 404)
     }
 
-    @Test("Resumable request streams expire after the retention interval")
-    func expiredRequestStreamResume() async throws {
+    @Test("Resumable request streams expire after the retention interval", arguments: [UInt64(0), 2_000_000_000])
+    func expiredRequestStreamResume(postDelayNanoseconds: UInt64) async throws {
         #if canImport(FoundationNetworking)
         return
         #else
         let (transport, baseURL) = try await HTTPTransportTestHelpers.startTransport(
             server: ResumableServer(),
-            retentionInterval: 1.0
+            retentionInterval: 1.0,
+            sessionRetentionInterval: 60.0
         )
         defer { Task { try? await transport.stop() } }
 
         let url = baseURL.appendingPathComponent("mcp")
-        // One warm URLSession for the whole test: the retention interval doubles
-        // as the idle-session TTL, so the gap between `initialize` completing and
-        // the tool POST arriving must stay well under it. A cold ephemeral
-        // URLSession can burn more than that just spinning up on a loaded CI
-        // runner; reusing the keep-alive connection keeps the gap at
-        // request-turnaround scale.
         let sharedSession = URLSession(configuration: .ephemeral)
         let (sessionID, _) = try await HTTPTransportTestHelpers.initializeSession(
             url: url, urlSession: sharedSession
         )
 
+        // Model a slow runner: the session must survive an idle gap longer than
+        // stream retention before the tool POST arrives.
+        try await Task.sleep(nanoseconds: postDelayNanoseconds)
+
         let capture = HTTPTransportTestHelpers.openStreamingRequest(
             try Self.slowPingRequest(url: url, sessionID: sessionID),
             urlSession: sharedSession
         )
+        defer { capture.task.cancel() }
 
         // Wait for the response head separately from the first event so each
         // phase gets its own budget and a failure names the phase that stalled.
@@ -95,8 +95,11 @@ struct HTTPTransportOpenAPITests {
         let resumeRequest = HTTPTransportTestHelpers.generalSSERequest(
             url: url, sessionID: sessionID, lastEventID: lastEventID
         )
-        let (_, response) = try await sharedSession.data(for: resumeRequest)
+        let (data, response) = try await sharedSession.data(for: resumeRequest)
         #expect((response as! HTTPURLResponse).statusCode == 404)
+        #expect(String(data: data, encoding: .utf8) == "Unknown or expired resumable stream.")
+        let id = try #require(UUID(uuidString: sessionID))
+        #expect(await transport.sessionManager.hasSession(id: id))
         #endif
     }
 

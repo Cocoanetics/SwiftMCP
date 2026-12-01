@@ -138,7 +138,7 @@ extension SessionManager {
         let streamIDs = sessionStreams[sessionID] ?? []
         if streamIDs.isEmpty {
             let lastActivity = await session.lastActivityAt
-            await session.setExpiresAt(lastActivity.addingTimeInterval(retentionInterval))
+            await session.setExpiresAt(lastActivity.addingTimeInterval(sessionRetentionInterval))
             return
         }
 
@@ -149,7 +149,7 @@ extension SessionManager {
         }
 
         let latestStreamExpiry = streamIDs.compactMap { hub.info(streamID: $0)?.expiresAt }.max()
-        let sessionExpiry = (await session.lastActivityAt).addingTimeInterval(retentionInterval)
+        let sessionExpiry = (await session.lastActivityAt).addingTimeInterval(sessionRetentionInterval)
         await session.setExpiresAt(max(sessionExpiry, latestStreamExpiry ?? sessionExpiry))
     }
 
