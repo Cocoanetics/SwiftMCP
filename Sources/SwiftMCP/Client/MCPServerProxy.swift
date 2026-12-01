@@ -186,6 +186,8 @@ public final actor MCPServerProxy {
     /// generation that invalidates superseded ones (`MCPServerProxy+Listen.swift`).
     internal var listenTask: Task<Void, Never>?
     internal var listenGeneration: Int = 0
+    /// Waiters must not follow a successor across an explicit cancellation.
+    internal var listenCancellationGeneration: Int = 0
     /// The generation each in-flight listen request belongs to, by request id.
     internal var listenRequestGenerations: [JSONRPCID: Int] = [:]
     /// Line transports re-number requests in their peer, so their listen
@@ -193,12 +195,12 @@ public final actor MCPServerProxy {
     internal var lineListenAcknowledgementQueue: [Int] = []
     /// Callers waiting for a generation's `notifications/subscriptions/acknowledged`.
     internal var listenAcknowledgementWaiters: [
-        Int: [CheckedContinuation<SubscriptionFilter, Error>]
+        Int: [CheckedContinuation<ListenAcknowledgement, Error>]
     ] = [:]
     /// An acknowledgement that arrived before its caller began waiting. Kept
     /// per generation so the caller still observes the honored filter or error.
     internal var listenAcknowledgementResults: [
-        Int: Result<SubscriptionFilter, MCPServerProxyError>
+        Int: Result<ListenAcknowledgement, MCPServerProxyError>
     ] = [:]
 
     /// The in-flight `events/stream` attempts, by the string form of their

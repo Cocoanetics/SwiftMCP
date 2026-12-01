@@ -6,6 +6,11 @@ import Foundation
 /// registered list-changed handlers and ``subscribedResourceURIs``; any change
 /// re-opens it with the new filter.
 extension MCPServerProxy {
+    internal enum ListenAcknowledgement: Sendable {
+        case acknowledged(SubscriptionFilter)
+        case superseded
+    }
+
     /// The most a broken HTTP listen stream waits before re-opening.
     private static let maxListenRetryDelay: UInt64 = 30_000_000_000
 
@@ -46,6 +51,11 @@ extension MCPServerProxy {
         guard negotiatedEra == .modern, !isDisconnecting else {
             return
         }
+        // Wake waiters even if the old task never began. Its cancellation is
+        // only a filter change; callers must wait for the successor instead.
+        completeListenAcknowledgement(generation: listenGeneration, result: .success(.superseded))
+        listenGeneration += 1
+        let generation = listenGeneration
         let filter: JSONValue
         if let current = listenFilter() {
             filter = current
@@ -53,12 +63,15 @@ extension MCPServerProxy {
             // HTTP tears down its old subscription by cancelling the SSE stream.
             // A line transport has no stream to close, so supersede its stored
             // filter with an acknowledged, one-shot empty listen.
-            guard hadListen else { return }
-            if case .sse = config { return }
             filter = .object([:])
+            if case .sse = config {
+                if let empty = SubscriptionFilter(filter) {
+                    completeListenAcknowledgement(generation: generation, result: .success(.acknowledged(empty)))
+                }
+                return
+            }
+            guard hadListen else { return }
         }
-        listenGeneration += 1
-        let generation = listenGeneration
         listenTask = Task { [weak self] in
             await self?.runListen(filter: filter, generation: generation)
         }
@@ -68,6 +81,7 @@ extension MCPServerProxy {
         listenTask?.cancel()
         listenTask = nil
         listenGeneration += 1
+        listenCancellationGeneration = listenGeneration
         failListenAcknowledgements(
             upTo: listenGeneration,
             with: .communicationError("subscriptions/listen was cancelled")
@@ -78,10 +92,31 @@ extension MCPServerProxy {
     /// filter is in effect), the attempt ended, or a timeout passed — so a
     /// modern `subscribeResource` returns only once updates can arrive.
     internal func awaitListenAcknowledgement() async throws -> SubscriptionFilter {
-        let generation = listenGeneration
+        let initialGeneration = listenGeneration
+        while true {
+            try Task.checkCancellation()
+            guard initialGeneration > listenCancellationGeneration else {
+                throw MCPServerProxyError.communicationError("subscriptions/listen was cancelled")
+            }
+            let generation = listenGeneration
+            let acknowledgement = try await listenAcknowledgement(for: generation)
+            try Task.checkCancellation()
+            guard initialGeneration > listenCancellationGeneration else {
+                throw MCPServerProxyError.communicationError("subscriptions/listen was cancelled")
+            }
+            // A filter can be superseded after its acknowledgement resumed us
+            // but before this actor task runs again.
+            if case .acknowledged(let filter) = acknowledgement, generation == listenGeneration {
+                return filter
+            }
+        }
+    }
+
+    private func listenAcknowledgement(for generation: Int) async throws -> ListenAcknowledgement {
         if let result = listenAcknowledgementResults[generation] {
             return try result.get()
         }
+        guard generation == listenGeneration else { return .superseded }
         guard listenTask != nil else {
             throw MCPServerProxyError.communicationError("subscriptions/listen was not started")
         }
@@ -116,18 +151,15 @@ extension MCPServerProxy {
             )
             return
         }
-        completeListenAcknowledgement(generation: generation, result: .success(honored))
+        completeListenAcknowledgement(generation: generation, result: .success(.acknowledged(honored)))
     }
 
     private func completeListenAcknowledgement(
         generation: Int,
-        result: Result<SubscriptionFilter, MCPServerProxyError>
+        result: Result<ListenAcknowledgement, MCPServerProxyError>
     ) {
-        guard listenAcknowledgementResults[generation] == nil else { return }
-        if generation >= (listenAcknowledgementResults.keys.max() ?? generation) {
-            listenAcknowledgementResults = listenAcknowledgementResults.filter { $0.key >= generation }
-        }
-        listenAcknowledgementResults[generation] = result
+        guard generation == listenGeneration, listenAcknowledgementResults[generation] == nil else { return }
+        listenAcknowledgementResults = [generation: result]
         if let waiters = listenAcknowledgementWaiters.removeValue(forKey: generation), !waiters.isEmpty {
             for continuation in waiters {
                 switch result {
