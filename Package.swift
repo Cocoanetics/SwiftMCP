@@ -101,7 +101,7 @@ let package = Package(
 		// NIO-free (only swift-log + swift-async-algorithms), so it is linked
 		// only under the `Server` trait to keep the core dependency-light.
 		.package(url: "https://github.com/swift-server/swift-service-lifecycle.git", from: "2.6.0"),
-		.package(url: "https://github.com/Cocoanetics/SwiftCross.git", from: "1.2.0"),
+		.package(url: "https://github.com/Cocoanetics/SwiftCross.git", from: "1.2.1"),
 		// Foundation-only JSON family (value type + JSON Schema model + JSON-RPC
 		// 2.0 envelope types) plus the JSON-RPC *runtime* — a transport-agnostic
 		// `JSONRPCPeer` correlator, the `JSONRPCWire` framing/SSE codecs, and the

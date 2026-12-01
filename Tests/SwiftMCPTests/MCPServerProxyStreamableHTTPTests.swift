@@ -49,6 +49,8 @@ struct MCPServerProxyStreamableHTTPTests {
                 == MCPServerProxy.streamTimeout
         )
 
+        let connectedHTTPSession = try #require(await proxy.httpSession)
+
         try await proxy.ping()
         let sessionAfterPing = try #require(await proxy.urlSession)
         #expect(sessionAfterPing === connectedSession)
@@ -62,7 +64,16 @@ struct MCPServerProxyStreamableHTTPTests {
 
         try await proxy.connect()
         let reconnectedSession = try #require(await proxy.urlSession)
+        // A reconnect always gets a fresh connection wrapper, so nothing started
+        // on the old connection can migrate onto it.
+        #expect(try #require(await proxy.httpSession) !== connectedHTTPSession)
+        #if canImport(FoundationNetworking)
+        // Off Apple the Foundation session itself is shared and never released:
+        // releasing one with a pooled TLS connection aborts (corelibs #5203).
+        #expect(reconnectedSession === connectedSession)
+        #else
         #expect(reconnectedSession !== connectedSession)
+        #endif
         try await proxy.ping()
     }
 
