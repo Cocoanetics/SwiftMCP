@@ -59,6 +59,11 @@ actor SessionManager {
     internal var primaryGeneralStreamIDs: [UUID: UUID] = [:]
     /// Modern `subscriptions/listen` streams, by stream id.
     internal var listenSubscriptions: [UUID: ListenSubscription] = [:]
+    /// Request streams that carry an `events/stream` push subscription. The
+    /// client holds each one open until the subscription ends, so they count as
+    /// connections. Noted before the SSE response is returned: the adapter binds
+    /// the connection, and chooses the log level, only after the route returns.
+    internal var eventPushStreamIDs: Set<UUID> = []
 
     init(
         transport: (any Transport)? = nil,

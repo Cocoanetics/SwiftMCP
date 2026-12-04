@@ -11,8 +11,9 @@ extension SessionManager {
     }
 
     /// Returns the number of bound connections a client holds open to receive
-    /// server messages: GET streams and `subscriptions/listen` streams. The
-    /// per-request streams that carry one POST's reply are not counted.
+    /// server messages: GET streams, `subscriptions/listen` streams, and
+    /// `events/stream` push streams. The per-request streams that carry one
+    /// POST's reply are not counted.
     var connectionCount: Int {
         get async {
             await cleanupExpiredState()
@@ -20,11 +21,21 @@ extension SessionManager {
         }
     }
 
-    /// Whether the stream is a connection a client holds open — a GET stream or a
-    /// `subscriptions/listen` stream — rather than the per-request stream that
-    /// carries one POST's reply and closes with it.
+    /// Whether the stream is a connection a client holds open — a GET stream, a
+    /// `subscriptions/listen` stream, or an `events/stream` push stream — rather
+    /// than the per-request stream that carries one POST's reply and closes with it.
     func isConnectionStream(_ streamID: UUID) -> Bool {
-        streamMeta[streamID]?.kind.isGeneral == true || listenSubscriptions[streamID] != nil
+        streamMeta[streamID]?.kind.isGeneral == true
+            || listenSubscriptions[streamID] != nil
+            || eventPushStreamIDs.contains(streamID)
+    }
+
+    /// Record that `streamID` carries an `events/stream` push subscription the
+    /// client holds open. A request stream the handler then rejects closes at
+    /// once, so it only counts while that short response is still bound.
+    func noteEventPushStream(_ streamID: UUID) {
+        guard streamMeta[streamID]?.kind == .request else { return }
+        eventPushStreamIDs.insert(streamID)
     }
 
     /// Create a new SSE stream for the given session and return the AsyncStream to write to the response
@@ -248,6 +259,7 @@ extension SessionManager {
             return
         }
         listenSubscriptions.removeValue(forKey: streamID)
+        eventPushStreamIDs.remove(streamID)
 
         // The hub finishes the continuation and force-closes a live sink.
         hub.remove(streamID: streamID)

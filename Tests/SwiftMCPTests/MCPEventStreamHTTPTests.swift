@@ -36,6 +36,7 @@ struct MCPEventStreamHTTPTests {
 
     private struct OpenStream {
         let transport: HTTPSSETransport
+        let adapter: InMemoryHTTPServerAdapter
         let exchange: InMemoryHTTPServerAdapter.Exchange
         let stream: AsyncStream<Data>
     }
@@ -54,7 +55,53 @@ struct MCPEventStreamHTTPTests {
             Issue.record("expected an SSE body")
             throw CancellationError()
         }
-        return OpenStream(transport: transport, exchange: exchange, stream: stream)
+        return OpenStream(transport: transport, adapter: adapter, exchange: exchange, stream: stream)
+    }
+
+    @Test("HTTP: an open events/stream counts as a connection; a finished tools/call does not")
+    func httpEventStreamCountsAsConnection() async throws {
+        let server = StreamTestServer()
+        let opened = try await openHTTPStream(server)
+        let manager = opened.transport.sessionManager
+
+        // Bound before the handler accepts: the route noted the push stream
+        // before the adapter registered the connection.
+        #expect(await manager.connectionCount == 1)
+        #expect(await manager.channelCount == 1)
+        let streamID = try #require(await manager.activeStreamIDs().first)
+        #expect(await manager.isConnectionStream(streamID))
+
+        var iterator = opened.stream.makeAsyncIterator()
+        let active = await sseMessages(&iterator, count: 1)
+        #expect(active.first?.method == MCPEventsExtension.Notification.active)
+        #expect(await manager.connectionCount == 1)
+
+        let call = await opened.adapter.send(
+            method: .post, path: "/mcp",
+            headerFields: [
+                .accept: "application/json, text/event-stream", .contentType: "application/json",
+                .mcpProtocolVersion: "2026-07-28", .mcpMethod: "tools/call", .mcpName: "echo"
+            ],
+            body: try HTTPTransportTestHelpers.encode(JSONRPCMessage.request(
+                id: 4, method: "tools/call",
+                params: .object([
+                    "_meta": EventStreamTestWire.meta,
+                    "name": .string("echo"),
+                    "arguments": .object(["text": .string("hi")])
+                ])
+            ))
+        )
+        #expect(call.status == .ok)
+        guard case .sse(let callStream) = call.body else {
+            Issue.record("expected the tools/call reply on an SSE stream")
+            return
+        }
+        for await _ in callStream {}
+        #expect(await EventStreamTestWire.eventually { await manager.connectionCount == 1 })
+        #expect(await manager.channelCount == 1)
+
+        opened.exchange.connection?.terminate()
+        #expect(await EventStreamTestWire.eventually { await manager.connectionCount == 0 })
     }
 
     @Test("HTTP: active first, a live event, a heartbeat, then terminated and the empty result on close")
