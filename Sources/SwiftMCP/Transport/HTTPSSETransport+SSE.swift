@@ -4,6 +4,24 @@ import Foundation
 extension HTTPSSETransport {
     // MARK: - Handling SSE Connections
 
+    /// Session registry. The info-log callbacks copy `logger` so they do not
+    /// retain this transport, and they run inside the session actor — before
+    /// the bind or the removal returns.
+    func makeSessionManager() -> SessionManager {
+        let connectionLogger = logger
+        return SessionManager(
+            transport: self,
+            retentionInterval: streamRetentionInterval,
+            sessionRetentionInterval: sessionRetentionInterval,
+            onConnectionRegistered: { open in
+                connectionLogger.info("New SSE connection registered (open: \(open))")
+            },
+            onConnectionRemoved: { open in
+                connectionLogger.info("SSE connection removed (open: \(open))")
+            }
+        )
+    }
+
     /// A stream for `session`'s client — `nil` once the session is gone, its client
     /// disconnected: see ``SessionManager/createStream(for:kind:resumable:)``.
     func createSSEStream(

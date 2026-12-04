@@ -31,8 +31,9 @@ extension SessionManager {
     }
 
     /// Record that `streamID` carries an `events/stream` push subscription the
-    /// client holds open. A request stream the handler then rejects closes at
-    /// once, so it only counts while that short response is still bound.
+    /// client holds open. Noted before the response is returned, so the bind
+    /// logs it as a connection. A rejection still logs the matching removal when
+    /// that short response finishes, even if the TCP connection stays up.
     func noteEventPushStream(_ streamID: UUID) {
         guard streamMeta[streamID]?.kind == .request else { return }
         eventPushStreamIDs.insert(streamID)
@@ -140,7 +141,13 @@ extension SessionManager {
     }
 
     /// Register a live connection for a specific stream.
-    func register(connection: any SSEConnection, sessionID: UUID, streamID: UUID) async -> UUID? {
+    ///
+    /// `connection` is true when this bind was logged at info. Captured before
+    /// the activity touch, which suspends: a stream can finish during that await,
+    /// and the caller still has to know not to log a request-stream registration.
+    func register(
+        connection: any SSEConnection, sessionID: UUID, streamID: UUID
+    ) async -> (token: UUID, connection: Bool)? {
         await cleanupExpiredState()
         guard let meta = streamMeta[streamID], meta.sessionID == sessionID else {
             return nil
@@ -160,6 +167,8 @@ extension SessionManager {
         guard hub.isActive(streamID: streamID) else {
             logger.warning("Rejecting SSE registration for stream \(streamID): connection not live")
             hub.markDisconnected(streamID: streamID, connectionToken: connectionToken)
+            // A reconnect may have replaced an announced sink with this dead one.
+            retireAnnouncedConnection(streamID, remember: false)
             if meta.kind.isGeneral {
                 selectPrimaryGeneralStream(for: meta.sessionID, keepRetainedCurrent: true)
             }
@@ -171,11 +180,15 @@ extension SessionManager {
             primaryGeneralStreamIDs[sessionID] = streamID
         }
 
+        // Before the next suspension, so a stream that finishes immediately
+        // cannot log its removal before this registration.
+        let announced = announceConnection(streamID)
+
         if let session = sessions[sessionID] {
             await session.touchActivity()
         }
 
-        return connectionToken
+        return (connectionToken, announced)
     }
 
     /// Mark a stream's current connection as closed while retaining its buffer for resume.
@@ -190,10 +203,14 @@ extension SessionManager {
         }
 
         // A listen stream is not resumable: its client leaving ends the subscription.
+        // Removal is logged from `removeStream`, which drops the sink's bookkeeping.
         if listenSubscriptions[streamID] != nil {
             await endListenStream(streamID: streamID)
             return
         }
+
+        // The socket close is this call, so the id does not have to be remembered.
+        retireAnnouncedConnection(streamID, remember: false)
 
         // An `events/stream` push stream writing here ends with its client.
         if meta.kind == .request, let session = sessions[meta.sessionID] {
@@ -215,6 +232,9 @@ extension SessionManager {
         }
 
         hub.finish(streamID: streamID)
+        // The response has ended. The TCP connection often stays up (`keep-alive`),
+        // so this is the removal the info log has to record — not a later socket close.
+        retireAnnouncedConnection(streamID, remember: true)
 
         if meta.kind.isGeneral {
             selectPrimaryGeneralStream(for: meta.sessionID, keepRetainedCurrent: true)
@@ -262,7 +282,10 @@ extension SessionManager {
         eventPushStreamIDs.remove(streamID)
 
         // The hub finishes the continuation and force-closes a live sink.
+        // Remember the id: `sink.close()` reports the socket close afterwards,
+        // and that callback must not log a second removal.
         hub.remove(streamID: streamID)
+        retireAnnouncedConnection(streamID, remember: true)
 
         if var streamIDs = sessionStreams[meta.sessionID] {
             streamIDs.remove(streamID)

@@ -61,11 +61,7 @@ public final class HTTPSSETransport: Transport, MCPTransport, Service, MCPHTTPEn
     /// Optional idle-session lifetime override, configured before `start()`.
     /// `nil` preserves the stream-retention lifetime used by default.
     internal var sessionRetentionInterval: TimeInterval?
-    internal lazy var sessionManager = SessionManager(
-        transport: self,
-        retentionInterval: streamRetentionInterval,
-        sessionRetentionInterval: sessionRetentionInterval
-    )
+    internal lazy var sessionManager: SessionManager = makeSessionManager()
     internal var keepAliveTimer: DispatchSourceTimer?
 
     /// The HTTP router that dispatches incoming requests to route handlers.
@@ -311,36 +307,34 @@ public final class HTTPSSETransport: Transport, MCPTransport, Service, MCPHTTPEn
         _ connection: any SSEConnection,
         for registration: SSERegistration
     ) async -> SSEConnectionToken? {
-        guard let token = await sessionManager.register(
+        guard let bound = await sessionManager.register(
             connection: connection,
             sessionID: registration.sessionID,
             streamID: registration.streamID
         ) else {
             return nil
         }
-        // Every modern request opens a stream for its reply; only a stream the
-        // client holds open is a new connection worth an info line.
-        if await sessionManager.isConnectionStream(registration.streamID) {
-            let count = await sessionManager.connectionCount
-            logger.info("New SSE connection registered (open: \(count))")
-        } else {
+        // A held-open stream logs its own info line from `register`, before that
+        // call returns. Every other bind is one POST's reply.
+        if !bound.connection {
             logger.debug("Request SSE stream registered")
         }
-        return SSEConnectionToken(streamID: registration.streamID, connectionToken: token)
+        return SSEConnectionToken(streamID: registration.streamID, connectionToken: bound.token)
     }
 
     /// Mark an SSE stream disconnected when the adapter reports its socket closed.
     public func connectionDisconnected(_ token: SSEConnectionToken) async {
-        // Read before marking: a listen stream's bookkeeping goes with it.
-        let isConnection = await sessionManager.isConnectionStream(token.streamID)
+        // A connection's info removal is logged where the stream stops counting:
+        // here, when the socket closes first, or from finish/remove when the
+        // SSE response ends and this socket stays up. A removal already logged
+        // must not be repeated as a request-stream debug line.
+        let suppressDebug = await sessionManager.suppressesRequestRemovalLog(token.streamID)
         await sessionManager.markStreamDisconnected(
             streamID: token.streamID,
             connectionToken: token.connectionToken
         )
-        if isConnection {
-            let count = await sessionManager.connectionCount
-            logger.info("SSE connection removed (open: \(count))")
-        } else {
+        await sessionManager.forgetRetiredConnection(token.streamID)
+        if !suppressDebug {
             logger.debug("Request SSE stream removed")
         }
     }

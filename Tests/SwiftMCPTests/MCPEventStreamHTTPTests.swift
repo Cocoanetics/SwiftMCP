@@ -104,6 +104,33 @@ struct MCPEventStreamHTTPTests {
         #expect(await EventStreamTestWire.eventually { await manager.connectionCount == 0 })
     }
 
+    @Test("HTTP: ending events/stream records the removal while the socket stays up")
+    func httpEventStreamEndRetiresTheConnectionWhileSocketStaysUp() async throws {
+        let server = StreamTestServer()
+        let opened = try await openHTTPStream(server)
+        let manager = opened.transport.sessionManager
+        var iterator = opened.stream.makeAsyncIterator()
+        _ = await sseMessages(&iterator, count: 1)
+        let streamID = try #require(await manager.activeStreamIDs().first)
+        #expect(await manager.announcedConnectionIDs.contains(streamID))
+
+        // Server close finishes the POST stream. The response asked for
+        // keep-alive, so the socket is still up when the connection stops counting.
+        await server.closeEventStreams()
+        while await iterator.next() != nil {}
+
+        #expect(await EventStreamTestWire.eventually { await manager.connectionCount == 0 })
+        #expect(opened.exchange.connection?.isConnected == true)
+        #expect(await manager.retiredConnectionIDs.contains(streamID))
+        #expect(await !manager.announcedConnectionIDs.contains(streamID))
+
+        opened.exchange.connection?.terminate()
+        #expect(await EventStreamTestWire.eventually {
+            await !manager.retiredConnectionIDs.contains(streamID)
+        })
+        #expect(await manager.connectionCount == 0)
+    }
+
     @Test("HTTP: active first, a live event, a heartbeat, then terminated and the empty result on close")
     func httpStreamLifecycle() async throws {
         let server = StreamTestServer()
