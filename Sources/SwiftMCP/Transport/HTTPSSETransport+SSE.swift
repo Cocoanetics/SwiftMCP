@@ -4,6 +4,24 @@ import Foundation
 extension HTTPSSETransport {
     // MARK: - Handling SSE Connections
 
+    /// Session registry. The info-log callbacks copy `logger` so they do not
+    /// retain this transport, and they run inside the session actor — before
+    /// the bind or the removal returns.
+    func makeSessionManager() -> SessionManager {
+        let connectionLogger = logger
+        return SessionManager(
+            transport: self,
+            retentionInterval: streamRetentionInterval,
+            sessionRetentionInterval: sessionRetentionInterval,
+            onConnectionRegistered: { open in
+                connectionLogger.info("New SSE connection registered (open: \(open))")
+            },
+            onConnectionRemoved: { open in
+                connectionLogger.info("SSE connection removed (open: \(open))")
+            }
+        )
+    }
+
     /// A stream for `session`'s client — `nil` once the session is gone, its client
     /// disconnected: see ``SessionManager/createStream(for:kind:resumable:)``.
     func createSSEStream(
@@ -12,6 +30,27 @@ extension HTTPSSETransport {
         resumable: Bool = true
     ) async -> (AsyncStream<Data>, StreamRouteResponseInfo)? {
         await sessionManager.createStream(for: session, kind: kind, resumable: resumable)
+    }
+
+    /// The per-request SSE stream for one POST. An `events/stream` request is
+    /// noted as a connection the client holds open before this returns: the
+    /// adapter binds that connection, and logs it, only after the route returns.
+    /// `handleEventsStream` runs the push subscription on this same stream and
+    /// does not add it to `listenSubscriptions`.
+    func openRequestStream(
+        for session: Session,
+        messages: [JSONRPCMessage],
+        resumable: Bool
+    ) async -> (AsyncStream<Data>, StreamRouteResponseInfo)? {
+        guard let (stream, info) = await createSSEStream(
+            for: session, kind: .request, resumable: resumable
+        ) else {
+            return nil
+        }
+        if messages.contains(where: { $0.method == MCPEventsExtension.streamMethod }) {
+            await sessionManager.noteEventPushStream(info.streamID)
+        }
+        return (stream, info)
     }
 
     func resumeSSEStream(

@@ -59,16 +59,88 @@ actor SessionManager {
     internal var primaryGeneralStreamIDs: [UUID: UUID] = [:]
     /// Modern `subscriptions/listen` streams, by stream id.
     internal var listenSubscriptions: [UUID: ListenSubscription] = [:]
+    /// Request streams that carry an `events/stream` push subscription. The
+    /// client holds each one open until the subscription ends, so they count as
+    /// connections. Noted before the SSE response is returned: the adapter binds
+    /// the connection, and chooses the log level, only after the route returns.
+    internal var eventPushStreamIDs: Set<UUID> = []
+
+    /// Bound streams whose registration was logged at info. Cleared when the
+    /// matching removal is logged, which may be while the TCP connection stays
+    /// up (`Connection: keep-alive`).
+    internal var announcedConnectionIDs: Set<UUID> = []
+    /// Removals already logged, whose socket has not closed yet. The later
+    /// close must not log them again as request streams. Capped: one keep-alive
+    /// socket can outlive many ended streams.
+    internal var retiredConnectionIDs: Set<UUID> = []
+    private let retiredConnectionLimit = 1024
+
+    /// Info log for a connection bind. Runs synchronously inside the actor, so
+    /// it cannot land after the matching removal.
+    private let onConnectionRegistered: (@Sendable (Int) -> Void)?
+    /// Info log for a connection ending. Same ordering constraint as the bind.
+    private let onConnectionRemoved: (@Sendable (Int) -> Void)?
 
     init(
         transport: (any Transport)? = nil,
         retentionInterval: TimeInterval = 5 * 60,
-        sessionRetentionInterval: TimeInterval? = nil
+        sessionRetentionInterval: TimeInterval? = nil,
+        onConnectionRegistered: (@Sendable (Int) -> Void)? = nil,
+        onConnectionRemoved: (@Sendable (Int) -> Void)? = nil
     ) {
         self.transport = transport
         self.retentionInterval = retentionInterval
         self.sessionRetentionInterval = sessionRetentionInterval ?? retentionInterval
+        self.onConnectionRegistered = onConnectionRegistered
+        self.onConnectionRemoved = onConnectionRemoved
         self.hub = SSEStreamHub(bufferCapacity: 256, retentionInterval: retentionInterval)
+    }
+
+    /// Bound connections a client holds open. Does not sweep expiry: callers are
+    /// already inside a mutation, and a sweep would re-enter stream removal.
+    func openConnectionCount() -> Int {
+        hub.attachedStreamIDs().filter { isConnectionStream($0) }.count
+    }
+
+    /// The bind succeeded for a stream `isConnectionStream` already classifies
+    /// as a connection. Logs the registration before this returns.
+    /// - Returns: Whether `streamID` is an announced connection after the call.
+    @discardableResult
+    func announceConnection(_ streamID: UUID) -> Bool {
+        guard isConnectionStream(streamID) else { return false }
+        guard announcedConnectionIDs.insert(streamID).inserted else { return true }
+        onConnectionRegistered?(openConnectionCount())
+        return true
+    }
+
+    /// The announced connection is no longer attached. Logs the removal once.
+    /// `remember` keeps the id so a later socket close does not log a request
+    /// removal; the socket-close path itself passes `false`.
+    func retireAnnouncedConnection(_ streamID: UUID, remember: Bool) {
+        guard announcedConnectionIDs.remove(streamID) != nil else { return }
+        if remember {
+            retiredConnectionIDs.insert(streamID)
+            if retiredConnectionIDs.count > retiredConnectionLimit, let extra = retiredConnectionIDs.first {
+                retiredConnectionIDs.remove(extra)
+            }
+        }
+        onConnectionRemoved?(openConnectionCount())
+    }
+
+    /// Whether `connectionDisconnected` should skip the request-stream debug
+    /// line: this stream is a connection, or its info removal was already logged.
+    func suppressesRequestRemovalLog(_ streamID: UUID) -> Bool {
+        if retiredConnectionIDs.remove(streamID) != nil {
+            return true
+        }
+        return announcedConnectionIDs.contains(streamID) || isConnectionStream(streamID)
+    }
+
+    /// Drops a removal recorded for `streamID`. The socket-close path calls this
+    /// after it has handled the close, so a keep-alive that ends many streams
+    /// does not retain their ids past the close that belongs to them.
+    func forgetRetiredConnection(_ streamID: UUID) {
+        retiredConnectionIDs.remove(streamID)
     }
 
     /// Get all session IDs.

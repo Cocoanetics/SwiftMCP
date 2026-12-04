@@ -261,12 +261,11 @@ extension HTTPSSETransport {
 		// Modern per-request streams are non-resumable: no replay buffer, no
 		// `id:` resume anchors on the wire (resume itself is GET-only, which
 		// modern already answers with 405).
-		guard let opened = await createSSEStream(
-			for: session, kind: .request, resumable: !context.isModern
+		guard let (stream, streamInfo) = await openRequestStream(
+			for: session, messages: messages, resumable: !context.isModern
 		) else {
 			return unknownSessionResponse()
 		}
-		let (stream, streamInfo) = opened
 		let streamContext = OutboundStreamContext(streamID: streamInfo.streamID, kind: .request)
 
 		Task {
