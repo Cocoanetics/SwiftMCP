@@ -10,6 +10,23 @@ extension SessionManager {
         }
     }
 
+    /// Returns the number of bound connections a client holds open to receive
+    /// server messages: GET streams and `subscriptions/listen` streams. The
+    /// per-request streams that carry one POST's reply are not counted.
+    var connectionCount: Int {
+        get async {
+            await cleanupExpiredState()
+            return hub.attachedStreamIDs().filter { isConnectionStream($0) }.count
+        }
+    }
+
+    /// Whether the stream is a connection a client holds open — a GET stream or a
+    /// `subscriptions/listen` stream — rather than the per-request stream that
+    /// carries one POST's reply and closes with it.
+    func isConnectionStream(_ streamID: UUID) -> Bool {
+        streamMeta[streamID]?.kind.isGeneral == true || listenSubscriptions[streamID] != nil
+    }
+
     /// Create a new SSE stream for the given session and return the AsyncStream to write to the response
     /// — `nil` once the session is no longer the one kept under its id: removed, its client disconnected.
     /// A stream opened for it then would stay open, with nothing to close it.

@@ -318,19 +318,31 @@ public final class HTTPSSETransport: Transport, MCPTransport, Service, MCPHTTPEn
         ) else {
             return nil
         }
-        let count = await sessionManager.channelCount
-        logger.info("New SSE channel registered (total: \(count))")
+        // Every modern request opens a stream for its reply; only a stream the
+        // client holds open is a new connection worth an info line.
+        if await sessionManager.isConnectionStream(registration.streamID) {
+            let count = await sessionManager.connectionCount
+            logger.info("New SSE connection registered (open: \(count))")
+        } else {
+            logger.debug("Request SSE stream registered")
+        }
         return SSEConnectionToken(streamID: registration.streamID, connectionToken: token)
     }
 
     /// Mark an SSE stream disconnected when the adapter reports its socket closed.
     public func connectionDisconnected(_ token: SSEConnectionToken) async {
+        // Read before marking: a listen stream's bookkeeping goes with it.
+        let isConnection = await sessionManager.isConnectionStream(token.streamID)
         await sessionManager.markStreamDisconnected(
             streamID: token.streamID,
             connectionToken: token.connectionToken
         )
-        let count = await sessionManager.channelCount
-        logger.info("SSE channel removed (remaining: \(count))")
+        if isConnection {
+            let count = await sessionManager.connectionCount
+            logger.info("SSE connection removed (open: \(count))")
+        } else {
+            logger.debug("Request SSE stream removed")
+        }
     }
 
     // MARK: - Request helpers (NIO-free, shared by every adapter)
