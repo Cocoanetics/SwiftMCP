@@ -190,9 +190,12 @@ public final actor MCPServerProxy {
     internal var listenCancellationGeneration: Int = 0
     /// The generation each in-flight listen request belongs to, by request id.
     internal var listenRequestGenerations: [JSONRPCID: Int] = [:]
-    /// Line transports re-number requests in their peer, so their listen
-    /// acknowledgements are matched in send order instead.
-    internal var lineListenAcknowledgementQueue: [Int] = []
+    /// Line transports re-number requests in their peer, and their servers apply
+    /// listens in arrival-task order. So at most one line listen is sent without
+    /// its acknowledgement: this generation, which the next acknowledgement is for.
+    internal var lineListenAwaitingAcknowledgement: Int?
+    /// Line listen tasks waiting for ``lineListenAwaitingAcknowledgement`` to clear.
+    internal var lineListenTurnWaiters: [CheckedContinuation<Void, Never>] = []
     /// Callers waiting for a generation's `notifications/subscriptions/acknowledged`.
     internal var listenAcknowledgementWaiters: [
         Int: [CheckedContinuation<ListenAcknowledgement, Error>]
