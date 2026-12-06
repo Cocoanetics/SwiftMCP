@@ -29,13 +29,11 @@ extension MCPServerMacro {
     ) -> ServerArguments {
         let arguments = node.arguments?.as(LabeledExprListSyntax.self)
         let nameArg = arguments?
-            .first(where: { $0.label?.text == "name" })?
-            .expression.description
-            .trimmingCharacters(in: .punctuationCharacters)
+            .first(where: { $0.label?.text == "name" })
+            .map { literalContents(of: $0.expression) }
         let versionArg = arguments?
-            .first(where: { $0.label?.text == "version" })?
-            .expression.description
-            .trimmingCharacters(in: .punctuationCharacters)
+            .first(where: { $0.label?.text == "version" })
+            .map { literalContents(of: $0.expression) }
 
         let parsed = parseLabeledArguments(arguments)
 
@@ -74,6 +72,16 @@ extension MCPServerMacro {
             generateClient: parsed.generateClient,
             toolNaming: parsed.toolNaming
         )
+    }
+
+    /// The source text between a string literal's quotes, escape sequences kept
+    /// verbatim, so it can be re-emitted inside a plain `"..."` literal. Any other
+    /// expression falls back to its source text with surrounding punctuation trimmed.
+    private static func literalContents(of expression: ExprSyntax) -> String {
+        if let stringLiteral = expression.as(StringLiteralExprSyntax.self) {
+            return stringLiteral.segments.description
+        }
+        return expression.description.trimmingCharacters(in: .punctuationCharacters)
     }
 
     private struct ParsedLabeledArguments {

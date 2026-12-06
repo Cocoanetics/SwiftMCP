@@ -42,6 +42,17 @@ extension StructExtensionServer {
     }
 }
 
+/// A server whose name and version begin or end in punctuation that belongs to
+/// the value, not to the string literal's quotes.
+@MCPServer(name: "(beta).", version: "9.9.9 (4242)")
+struct PunctuatedIdentityServer {
+    /// Returns its input unchanged.
+    @MCPTool
+    func echo(a: Int) -> Int {
+        a
+    }
+}
+
 @Suite("Struct @MCPServer")
 struct StructServerTests {
     @Test("A struct server carries its identity and tool metadata")
@@ -50,6 +61,13 @@ struct StructServerTests {
         #expect(server.serverName == "StructCalc")
         #expect(server.serverVersion == "2.0")
         #expect(server.mcpToolMetadata.contains { $0.name == "add" })
+    }
+
+    @Test("Leading and trailing punctuation in name and version is kept")
+    func keepsPunctuationInIdentity() {
+        let server = PunctuatedIdentityServer()
+        #expect(server.serverName == "(beta).")
+        #expect(server.serverVersion == "9.9.9 (4242)")
     }
 
     @Test("A struct server runs a tool")

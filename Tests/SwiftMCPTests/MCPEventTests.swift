@@ -11,6 +11,7 @@ actor EventTestServer {
     @MCPEvent(delivery: ["push", "webhook"])
     func buildFinished(project: String? = nil) -> BuildOutcome { BuildOutcome(project: "", success: true) }
 
+    /// Does nothing.
     @MCPTool
     func noop() {}
 

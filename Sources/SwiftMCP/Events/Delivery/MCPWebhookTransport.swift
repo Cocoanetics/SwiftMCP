@@ -149,13 +149,15 @@ extension WebhookURLPolicy {
                             var source = UnsafeRawPointer(address).assumingMemoryBound(to: sockaddr_in.self)
                                 .pointee.sin_addr
                             if inet_ntop(AF_INET, &source, &buffer, socklen_t(buffer.count)) != nil {
-                                text = String(cString: buffer)
+                                let bytes = buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }
+                                text = String(bytes: bytes, encoding: .utf8)
                             }
                         } else if entry.pointee.ai_family == AF_INET6 {
                             var source = UnsafeRawPointer(address).assumingMemoryBound(to: sockaddr_in6.self)
                                 .pointee.sin6_addr
                             if inet_ntop(AF_INET6, &source, &buffer, socklen_t(buffer.count)) != nil {
-                                text = String(cString: buffer)
+                                let bytes = buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }
+                                text = String(bytes: bytes, encoding: .utf8)
                             }
                         }
                     }
