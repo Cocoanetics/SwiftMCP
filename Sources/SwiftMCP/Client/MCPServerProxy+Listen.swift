@@ -14,9 +14,6 @@ extension MCPServerProxy {
     /// The most a broken HTTP listen stream waits before re-opening.
     private static let maxListenRetryDelay: UInt64 = 30_000_000_000
 
-    /// How long a caller waits for the server to acknowledge a new filter.
-    private static let listenAcknowledgementTimeout: UInt64 = 10_000_000_000
-
     /// The `notifications` filter of the listen request, or `nil` when there is
     /// nothing to listen for.
     internal func listenFilter() -> JSONValue? {
@@ -82,6 +79,9 @@ extension MCPServerProxy {
         listenTask = nil
         listenGeneration += 1
         listenCancellationGeneration = listenGeneration
+        if let awaiting = lineListenAwaitingAcknowledgement {
+            releaseLineListenTurn(heldBy: awaiting)
+        }
         failListenAcknowledgements(
             upTo: listenGeneration,
             with: .communicationError("subscriptions/listen was cancelled")
@@ -120,8 +120,9 @@ extension MCPServerProxy {
         guard listenTask != nil else {
             throw MCPServerProxyError.communicationError("subscriptions/listen was not started")
         }
+        let timeout = listenAcknowledgementTimeout
         Task { [weak self] in
-            try? await Task.sleep(nanoseconds: Self.listenAcknowledgementTimeout)
+            try? await Task.sleep(nanoseconds: timeout)
             await self?.completeListenAcknowledgement(
                 generation: generation,
                 result: .failure(.communicationError("Timed out waiting for subscriptions/listen acknowledgement"))
@@ -139,8 +140,9 @@ extension MCPServerProxy {
         let generation: Int
         if let id, let byID = listenRequestGenerations[id] {
             generation = byID
-        } else if !lineListenAcknowledgementQueue.isEmpty {
-            generation = lineListenAcknowledgementQueue.removeFirst()
+        } else if let awaiting = lineListenAwaitingAcknowledgement {
+            generation = awaiting
+            releaseLineListenTurn(heldBy: awaiting)
         } else {
             return
         }
@@ -211,6 +213,13 @@ extension MCPServerProxy {
     }
 
     private func runListenAttempt(filter: JSONValue, generation: Int) async -> ListenAttemptResult {
+        if case .sse = config {} else {
+            // A line server may apply two listens in either order, and the one
+            // applied last wins. Send only after the previous one was answered;
+            // a generation superseded meanwhile is never sent.
+            await awaitLineListenTurn()
+            guard isCurrentListen(generation) else { return .stop }
+        }
         let requestID = nextRequestID()
         let request = JSONRPCMessage.request(
             id: requestID,
@@ -252,17 +261,45 @@ extension MCPServerProxy {
         if case .sse = config {
             listenRequestGenerations[requestID] = generation
         } else {
-            lineListenAcknowledgementQueue.append(generation)
+            lineListenAwaitingAcknowledgement = generation
+            // A server that never acknowledges must not hold back every later
+            // filter: after the timeout the next listen supersedes this one.
+            let timeout = listenAcknowledgementTimeout
+            Task { [weak self] in
+                try? await Task.sleep(nanoseconds: timeout)
+                await self?.releaseLineListenTurn(heldBy: generation)
+            }
         }
     }
 
     private func finishListenRequest(_ requestID: JSONRPCID, generation: Int) {
         listenRequestGenerations[requestID] = nil
-        lineListenAcknowledgementQueue.removeAll { $0 == generation }
+        releaseLineListenTurn(heldBy: generation)
         completeListenAcknowledgement(
             generation: generation,
             result: .failure(.communicationError("subscriptions/listen ended before acknowledgement"))
         )
+    }
+
+    /// Suspends while a line listen is still waiting for its acknowledgement.
+    private func awaitLineListenTurn() async {
+        while lineListenAwaitingAcknowledgement != nil {
+            await withCheckedContinuation { continuation in
+                lineListenTurnWaiters.append(continuation)
+            }
+        }
+    }
+
+    /// Lets the next line listen go out once `generation` was acknowledged,
+    /// answered, or cancelled.
+    private func releaseLineListenTurn(heldBy generation: Int) {
+        guard lineListenAwaitingAcknowledgement == generation else { return }
+        lineListenAwaitingAcknowledgement = nil
+        let waiters = lineListenTurnWaiters
+        lineListenTurnWaiters = []
+        for continuation in waiters {
+            continuation.resume()
+        }
     }
 }
 #endif
