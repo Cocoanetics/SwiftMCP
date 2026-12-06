@@ -14,9 +14,6 @@ extension MCPServerProxy {
     /// The most a broken HTTP listen stream waits before re-opening.
     private static let maxListenRetryDelay: UInt64 = 30_000_000_000
 
-    /// How long a caller waits for the server to acknowledge a new filter.
-    private static let listenAcknowledgementTimeout: UInt64 = 10_000_000_000
-
     /// The `notifications` filter of the listen request, or `nil` when there is
     /// nothing to listen for.
     internal func listenFilter() -> JSONValue? {
@@ -123,8 +120,9 @@ extension MCPServerProxy {
         guard listenTask != nil else {
             throw MCPServerProxyError.communicationError("subscriptions/listen was not started")
         }
+        let timeout = listenAcknowledgementTimeout
         Task { [weak self] in
-            try? await Task.sleep(nanoseconds: Self.listenAcknowledgementTimeout)
+            try? await Task.sleep(nanoseconds: timeout)
             await self?.completeListenAcknowledgement(
                 generation: generation,
                 result: .failure(.communicationError("Timed out waiting for subscriptions/listen acknowledgement"))
@@ -264,6 +262,13 @@ extension MCPServerProxy {
             listenRequestGenerations[requestID] = generation
         } else {
             lineListenAwaitingAcknowledgement = generation
+            // A server that never acknowledges must not hold back every later
+            // filter: after the timeout the next listen supersedes this one.
+            let timeout = listenAcknowledgementTimeout
+            Task { [weak self] in
+                try? await Task.sleep(nanoseconds: timeout)
+                await self?.releaseLineListenTurn(heldBy: generation)
+            }
         }
     }
 

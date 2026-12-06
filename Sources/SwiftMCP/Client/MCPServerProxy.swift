@@ -196,6 +196,9 @@ public final actor MCPServerProxy {
     internal var lineListenAwaitingAcknowledgement: Int?
     /// Line listen tasks waiting for ``lineListenAwaitingAcknowledgement`` to clear.
     internal var lineListenTurnWaiters: [CheckedContinuation<Void, Never>] = []
+    /// How long a caller waits for the server to acknowledge a new filter, and
+    /// how long an unacknowledged line listen holds back the next one.
+    internal var listenAcknowledgementTimeout: UInt64 = 10_000_000_000
     /// Callers waiting for a generation's `notifications/subscriptions/acknowledged`.
     internal var listenAcknowledgementWaiters: [
         Int: [CheckedContinuation<ListenAcknowledgement, Error>]

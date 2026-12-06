@@ -37,5 +37,42 @@ extension ModernSubscriptionsListenTests {
         }
         #expect(delivered, "The server keeps the newest filter, so the resource update arrives")
     }
+
+    @Test("A line listen the server never acknowledges does not hold back later filters")
+    func unacknowledgedLineListenReleasesTurn() async throws {
+        let fake = FakeLineServer { message in
+            guard case .request(let request) = message else { return nil }
+            switch request.method {
+            case "server/discover":
+                return FakeLineServer.ok(request, FakeLineServer.discoverResult(
+                    [MCPProtocolVersion.modern],
+                    capabilities: ["resources": .object(["subscribe": .bool(true)])]
+                ))
+            default:
+                return nil   // subscriptions/listen stays open, never acknowledged
+            }
+        }
+        let proxy = await makeModernProxy(fake, preference: .modern)
+        await proxy.setListenAcknowledgementTimeout(200_000_000)
+        try await proxy.establishConnection(clientName: "tester", clientVersion: "1")
+
+        let uri = try #require(URL(string: "fake://status"))
+        await #expect(throws: MCPServerProxyError.self) {
+            try await proxy.subscribeResource(uri: uri)
+        }
+        // The failed subscription is withdrawn with a successor listen, which
+        // must still reach the server although its predecessor was never answered.
+        let followed = await HTTPTransportTestHelpers.waitForCondition(timeoutNanoseconds: 3_000_000_000) {
+            fake.requests("subscriptions/listen").count >= 2
+        }
+        #expect(followed, "The successor listen was sent after the acknowledgement timeout")
+        await proxy.disconnect()
+    }
+}
+
+private extension MCPServerProxy {
+    func setListenAcknowledgementTimeout(_ nanoseconds: UInt64) {
+        listenAcknowledgementTimeout = nanoseconds
+    }
 }
 #endif
