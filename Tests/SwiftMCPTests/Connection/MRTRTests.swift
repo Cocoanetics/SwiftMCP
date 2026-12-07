@@ -46,6 +46,7 @@ struct MRTRTests {
             ]
         ))
         let content = retry["content"]?.arrayValue?.first?.dictionaryValue
+        #expect(retry["resultType"]?.stringValue == "complete")
         #expect(content?["text"]?.stringValue == "Hello Oliver")
     }
 
@@ -80,6 +81,7 @@ struct MRTRTests {
             ]
         ))
         let content = final["content"]?.arrayValue?.first?.dictionaryValue
+        #expect(final["resultType"]?.stringValue == "complete")
         #expect(content?["text"]?.stringValue == "one+two")
     }
 

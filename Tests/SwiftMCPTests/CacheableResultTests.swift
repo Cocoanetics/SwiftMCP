@@ -15,6 +15,10 @@ actor CacheTestServer: MCPCacheHintProviding {
     @MCPResource("cfg://app")
     func config() -> String { "cfg" }
 
+    /// Returns the greeting fixture.
+    @MCPPrompt
+    func greeting() -> String { "Hello" }
+
     func cacheHint(for method: MCPCacheableMethod) async -> MCPCacheHint {
         method == .toolsList ? MCPCacheHint(ttlMs: 60_000, cacheScope: .public) : .default
     }
@@ -188,5 +192,144 @@ struct CacheableResultEraMatrixTests {
             #expect(found.ttl != nil, "\(method)")
             #expect(found.scope != nil, "\(method)")
         }
+    }
+}
+
+/// Exercise the wire response boundary, including methods without cache hints.
+@Suite("Result type by revision")
+struct ResultTypeEraMatrixTests {
+    static let requests: [(method: String, params: JSONDictionary)] = [
+        ("tools/list", [:]),
+        ("resources/list", [:]),
+        ("resources/templates/list", [:]),
+        ("prompts/list", [:]),
+        ("tools/call", ["name": .string("alpha"), "arguments": .object([:])]),
+        ("resources/read", ["uri": .string("cfg://app")]),
+        ("prompts/get", ["name": .string("greeting")]),
+        ("completion/complete", [
+            "argument": .object(["name": .string("color"), "value": .string("r")]),
+            "ref": .object(["type": .string("ref/resource"), "uri": .string("color://message?color={color}")])
+        ])
+    ]
+
+    private func request(method: String, params: JSONDictionary, modern: Bool) throws -> JSONRPCMessage {
+        var params = params
+        if modern {
+            params["_meta"] = .object([
+                MCPMetaKey.protocolVersion: .string(MCPProtocolVersion.modern),
+                MCPMetaKey.clientInfo: .object(["name": .string("result-test"), "version": .string("1")]),
+                MCPMetaKey.clientCapabilities: .object([:])
+            ])
+        }
+        let wire: JSONValue = .object([
+            "jsonrpc": .string("2.0"), "id": .string(method),
+            "method": .string(method), "params": .object(params)
+        ])
+        return try JSONDecoder().decode(JSONRPCMessage.self, from: JSONEncoder().encode(wire))
+    }
+
+    @Test("Successful results carry complete only in the modern era",
+           arguments: ["2025-03-26", "2025-06-18", "2025-11-25", MCPProtocolVersion.modern])
+    func resultTypes(version: String) async throws {
+        let server = CacheTestServer()
+        let completionServer = CompletionServer()
+        let modern = version == MCPProtocolVersion.modern
+        let session = Session(id: UUID())
+        await session.setNegotiatedProtocolVersion(version)
+        for (method, params) in Self.requests {
+            let request = try request(method: method, params: params, modern: modern)
+            let response = await session.work { _ in
+                if method == "completion/complete" { return await completionServer.handleMessage(request) }
+                return await server.handleMessage(request)
+            }
+            let message = try #require(response, "\(method) did not answer")
+            let wire = try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(message))
+            #expect(wire["id"] == .string(method))
+            #expect(wire["error"] == nil, "\(wire)")
+            let result = try #require(wire["result"]?.dictionaryValue, "\(wire)")
+            #expect(result["resultType"] == (modern ? .string("complete") : nil), "\(method): \(wire)")
+            if method == "tools/list" {
+                #expect(result["ttlMs"] == (modern ? .integer(60_000) : nil))
+                #expect(result["cacheScope"] == (modern ? .string("public") : nil))
+            }
+            if method == "completion/complete" {
+                #expect(result["completion"]?["values"] == .array([.string("red"), .string("green"), .string("blue")]))
+            }
+        }
+    }
+
+    @Test("Metadata-free requests stay legacy and legacy sessions override modern metadata",
+           arguments: [nil, "2025-03-26", "2025-06-18", "2025-11-25"] as [String?])
+    func legacyPrecedence(version: String?) async throws {
+        let server = CacheTestServer()
+        let completionServer = CompletionServer()
+        let session = Session(id: UUID())
+        if let version { await session.setNegotiatedProtocolVersion(version) }
+        for (method, params) in Self.requests {
+            let request = try request(method: method, params: params, modern: version != nil)
+            let response = try #require(await session.work { _ in
+                if method == "completion/complete" { return await completionServer.handleMessage(request) }
+                return await server.handleMessage(request)
+            })
+            guard case .response(let data) = response else { throw TestError("Expected response") }
+            #expect(data.result?["resultType"] == nil, "\(method)")
+            if version != nil {
+                // Identical serialized legacy output, even when modern metadata is supplied.
+                let plainRequest = try self.request(method: method, params: params, modern: false)
+                let plain = try #require(await session.work { _ in
+                    if method == "completion/complete" { return await completionServer.handleMessage(plainRequest) }
+                    return await server.handleMessage(plainRequest)
+                })
+                let encoder = JSONEncoder()
+                encoder.outputFormatting = .sortedKeys
+                #expect(try encoder.encode(response) == encoder.encode(plain))
+            }
+        }
+    }
+
+    @Test("Modern metadata alone selects complete; JSON-RPC errors remain unchanged")
+    func statelessAndErrors() async throws {
+        let server = CacheTestServer()
+        let completionServer = CompletionServer()
+        for (method, params) in Self.requests {
+            let request = try request(method: method, params: params, modern: true)
+            let response: JSONRPCMessage?
+            if method == "completion/complete" {
+                response = await completionServer.handleMessage(request)
+            } else {
+                response = await server.handleMessage(request)
+            }
+            guard case .response(let data)? = response else { throw TestError("Expected response") }
+            #expect(data.result?["resultType"] == .string("complete"), "\(method)")
+        }
+
+        for (method, params, code) in [
+            ("unknown", JSONDictionary(), -32601),
+            ("prompts/get", JSONDictionary(), -32602)
+        ] {
+            let request = try self.request(method: method, params: params, modern: true)
+            let response = try #require(await server.handleMessage(request))
+            let expected = JSONRPCMessage.errorResponse(id: .string(method), error: .init(
+                code: code, message: method == "unknown" ? "Method not found" : "Missing prompt name"
+            ))
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = .sortedKeys
+            #expect(try encoder.encode(response) == encoder.encode(expected))
+        }
+    }
+
+    @Test("Modern cancelled requests and notifications still suppress responses")
+    func suppressedResponses() async throws {
+        let server = CacheTestServer()
+        let session = Session(id: UUID())
+        await session.setNegotiatedProtocolVersion(MCPProtocolVersion.modern)
+        await session.cancelInFlightRequest(id: .string("tools/call"))
+        let request = try request(
+            method: "tools/call", params: ["name": .string("alpha"), "arguments": .object([:])], modern: true
+        )
+        let response = await session.work { _ in await server.handleMessage(request) }
+        #expect(response == nil)
+        let notification = JSONRPCMessage.notification(method: "notifications/initialized")
+        #expect(await session.work { _ in await server.handleMessage(notification) } == nil)
     }
 }
