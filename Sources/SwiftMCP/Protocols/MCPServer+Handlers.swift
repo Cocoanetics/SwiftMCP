@@ -12,21 +12,10 @@ public extension MCPServer {
     /**
      Default implementation for handling JSON-RPC messages.
 
-     This implementation supports the following message types:
      - request: Handles various JSON-RPC requests
      - notification: Handles notifications (no response expected)
      - response: Handles responses from other parties
      - errorResponse: Handles error responses
-
-     For requests, it supports these methods:
-     - initialize: Server initialization
-     - notifications/initialized: Client initialization notification
-     - ping: Server health check
-     - tools/list: List available tools
-     - resources/list: List available resources
-     - resources/templates/list: List available resource templates
-     - resources/read: Read a specific resource
-     - tools/call: Execute a tool
 
      - Parameter message: The JSON-RPC message to handle
      - Returns: A response message if one should be sent, nil otherwise
@@ -37,7 +26,19 @@ public extension MCPServer {
             // First switch on message type
             switch message {
             case .request(let requestData):
-                return await processCancellableRequest(requestData)
+                let response = await processCancellableRequest(requestData)
+                // Every modern success identifies its result type. Require an
+                // explicit modern profile; preserve existing types (MRTR),
+                // errors and nil responses (cancelled or still streaming).
+                guard await context.modernProfile != nil,
+                      case .response(var data)? = response,
+                      case .object(var fields)? = data.result,
+                      fields["resultType"] == nil else {
+                    return response
+                }
+                fields["resultType"] = .string("complete")
+                data.result = .object(fields)
+                return .response(data)
 
             case .notification(let notificationData):
                 return await handleNotification(notificationData)
