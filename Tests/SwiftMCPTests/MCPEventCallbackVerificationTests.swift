@@ -63,8 +63,15 @@ struct MCPEventCallbackVerificationTests {
     }
 
     private func subscribe(
-        _ server: SubscribeTestServer, token: String = "alice", project: String = "A", ttlMs: Int? = nil
+        _ server: SubscribeTestServer, token: String = "alice", project: String = "A", ttlMs: Int? = nil,
+        now: Date? = nil
     ) async throws -> JSONRPCMessage {
+        let handle: @Sendable (JSONRPCMessage) async -> JSONRPCMessage? = { message in
+            if let now, case .request(let request) = message {
+                return await server.handleEventsSubscribe(request, now: now)
+            }
+            return await server.handleMessage(message)
+        }
         var params = try JSONDictionary(encoding: EventsSubscribeParams(
             name: "buildFinished",
             arguments: .object(["project": .string(project)]),
@@ -76,11 +83,11 @@ struct MCPEventCallbackVerificationTests {
             await session.setAccessToken(token)
             _ = try await initializeEventsSession(server, session: session)
             let message = JSONRPCMessage.request(id: 2, method: "events/subscribe", params: .object(params))
-            return try #require(await session.work { _ in await server.handleMessage(message) })
+            return try #require(await session.work { _ in await handle(message) })
         }
         params["_meta"] = .object([MCPMetaKey.protocolVersion: .string("2026-07-28"), "accessToken": .string(token)])
         let message = JSONRPCMessage.request(id: 1, method: "events/subscribe", params: .object(params))
-        return try #require(await RequestContext(message: message).work { _ in await server.handleMessage(message) })
+        return try #require(await RequestContext(message: message).work { _ in await handle(message) })
     }
 
     private func subscriptionId(_ response: JSONRPCMessage) throws -> String? {
@@ -224,7 +231,9 @@ struct MCPEventCallbackVerificationTests {
             createdAt: now, expiresAt: now.addingTimeInterval(0.1)
         ), now: now).subscription
 
-        let id = try #require(try subscriptionId(try await subscribe(server)))
+        // Fix the lookup time so initialization and scheduling cannot expire the
+        // seeded record before lookup. Verification still outlasts its lifetime.
+        let id = try #require(try subscriptionId(try await subscribe(server, now: now)))
         #expect(id == seeded.id)
         let challenged = transport.requests.value.map { $0.headers[MCPEventDeliveryEngine.subscriptionIdHeader] }
         #expect(challenged == [seeded.id])

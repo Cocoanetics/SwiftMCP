@@ -58,7 +58,7 @@ public actor MCPTaskRegistry {
     public func task(id taskId: String, for owner: MCPTaskPrincipal) async -> MCPTaskRecord? {
         await purgeExpired()
         guard let record = tasks[taskId] else { return nil }
-        let recordOwner = await record.owner
+        let recordOwner = record.owner
         guard recordOwner == owner else { return nil }
         if await record.isExpired {
             await discardExpired(record, id: taskId)
