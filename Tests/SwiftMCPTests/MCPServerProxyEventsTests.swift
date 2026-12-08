@@ -5,6 +5,8 @@ import Testing
 
 @MCPServer(name: "ProxyEventsTestServer", version: "1.0")
 actor ProxyEventsTestServer {
+    nonisolated var eventDeliveryConfiguration: MCPEventDeliveryConfiguration { .verifyingForTests }
+
     /// A continuous-integration run failed.
     ///
     /// - Parameter project: Only failures from this project.

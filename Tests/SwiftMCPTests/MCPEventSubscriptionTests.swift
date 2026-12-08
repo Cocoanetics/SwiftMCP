@@ -12,6 +12,7 @@ actor SubscribeTestServer {
     }
 
     nonisolated var eventSubscriptionStore: any MCPEventSubscriptionStore { store }
+    nonisolated var eventDeliveryConfiguration: MCPEventDeliveryConfiguration { .verifyingForTests }
 
     /// A build finished.
     ///

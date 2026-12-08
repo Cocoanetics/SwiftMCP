@@ -87,19 +87,23 @@ final class RefusingEndpoint: @unchecked Sendable {
 /// that reaches the wrong receiver fails the test instead of counting as a delivery.
 final class LocalWebhookReceiver: @unchecked Sendable {
     typealias Handler = @Sendable (Int, ReceivedWebhook) -> (status: Int, headers: [String: String])
+    typealias BodyHandler = @Sendable (ReceivedWebhook) -> Data
 
     private let lock = NSLock()
     private var received: [ReceivedWebhook] = []
     private var descriptor: Int32 = -1
     private let handler: Handler
+    private let responseBody: BodyHandler?
     let port: Int
     let path = "/hook/\(UUID().uuidString)"
 
     var target: LoopbackTarget { LoopbackTarget(port: port, path: path) }
     var requests: [ReceivedWebhook] { lock.lock(); defer { lock.unlock() }; return received }
 
-    init(handler: @escaping Handler) throws {
+    /// - Parameter responseBody: The body of each answer; empty when `nil`.
+    init(responseBody: BodyHandler? = nil, handler: @escaping Handler) throws {
         self.handler = handler
+        self.responseBody = responseBody
         let (socketFD, port) = try bindLoopbackSocket()
         guard listen(socketFD, 16) == 0 else { close(socketFD); throw POSIXError(.EADDRINUSE) }
         self.port = port
@@ -165,15 +169,20 @@ final class LocalWebhookReceiver: @unchecked Sendable {
         lock.unlock()
 
         let (status, extra) = handler(number, request)
-        respond(on: connection, status: status, headers: extra)
+        respond(on: connection, status: status, headers: extra, body: responseBody?(request) ?? Data())
     }
 
-    private func respond(on connection: Int32, status: Int, headers: [String: String]) {
-        var response = "HTTP/1.1 \(status) X\r\nContent-Length: 0\r\nConnection: close\r\n"
+    private func respond(on connection: Int32, status: Int, headers: [String: String], body: Data = Data()) {
+        var response = "HTTP/1.1 \(status) X\r\nContent-Length: \(body.count)\r\nConnection: close\r\n"
         for (name, value) in headers { response += "\(name): \(value)\r\n" }
         response += "\r\n"
-        let bytes = Array(response.utf8)
-        _ = write(connection, bytes, bytes.count)
+        let bytes = Array(response.utf8) + Array(body)
+        var offset = 0
+        while offset < bytes.count {
+            let count = bytes[offset...].withUnsafeBytes { write(connection, $0.baseAddress, $0.count) }
+            if count <= 0 { break }
+            offset += count
+        }
     }
 }
 #endif

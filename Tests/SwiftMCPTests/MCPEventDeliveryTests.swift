@@ -58,7 +58,7 @@ struct MCPEventDeliveryTests {
     ) -> MCPEventDeliveryConfiguration {
         MCPEventDeliveryConfiguration(
             resolver: resolver ?? publicResolver,
-            transport: LoopbackTransport(target: target),
+            transport: ChallengeEchoingTransport(base: LoopbackTransport(target: target)),
             maxAttempts: maxAttempts,
             initialBackoff: 1,
             maxConcurrentDeliveries: maxConcurrentDeliveries,
@@ -211,7 +211,14 @@ struct MCPEventDeliveryTests {
             store: MCPInMemoryEventSubscriptionStore(),
             configuration: configuration(target: receiver.target, resolver: { _ in ["10.0.0.5"] })
         )
-        _ = try await subscribe(server)
+        // Verification refuses it at subscribe time; a record that resolved
+        // publicly when stored is still re-vetted before every delivery.
+        #expect(try await subscribe(server) == nil)
+        _ = try await server.store.upsert(MCPEventSubscription(
+            principal: DeliveryTestServer.eventPrincipalDigest("token:alice"), name: "buildFinished",
+            arguments: .object(["project": .string("A")]), url: Self.url, secret: secret,
+            expiresAt: Date().addingTimeInterval(600)
+        ), now: Date())
 
         let outcome = try #require(try await emitBuild(server).first)
         #expect(outcome.status == .failed)

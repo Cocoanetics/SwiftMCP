@@ -158,14 +158,17 @@ extension MCPEventDeliveryTests {
         let releaseValidation = HTTPTransportBox(false)
         defer { releaseValidation.modify { $0 = true } }
         let validating = HTTPTransportBox(0)
+        let gating = HTTPTransportBox(false)
         let posted = HTTPTransportBox<[String]>([])
         let resolver: WebhookURLPolicy.Resolver = { _ in
+            // Subscribe-time verification resolves too; only deliveries are held.
+            guard gating.value else { return ["93.184.216.34"] }
             validating.modify { $0 += 1 }
             while !releaseValidation.value { try await Task.sleep(nanoseconds: 10_000_000) }
             return ["93.184.216.34"]
         }
         var config = configuration(target: .unused, resolver: resolver, maxConcurrentDeliveries: 2)
-        config.transport = RecordingWebhookTransport(posted: posted)
+        config.transport = ChallengeEchoingTransport(base: RecordingWebhookTransport(posted: posted))
         let store = MCPInMemoryEventSubscriptionStore()
         let server = DeliveryTestServer(store: store, configuration: config)
         let firstId = try #require(try await subscribe(server, token: "alice"))
@@ -175,6 +178,7 @@ extension MCPEventDeliveryTests {
         let queuedId = try #require(ordered.last?.id)
         #expect(Set(ordered.map(\.id)) == [firstId, secondId])
 
+        gating.value = true
         let task = Task { try await emitBuild(server) }
         // Both attempts have passed the initial activity check and are suspended in DNS validation.
         while validating.value < 2 { try await Task.sleep(nanoseconds: 10_000_000) }

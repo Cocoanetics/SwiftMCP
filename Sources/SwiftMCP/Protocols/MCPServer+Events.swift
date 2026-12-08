@@ -255,7 +255,25 @@ extension MCPServer {
     }
 
     /// Handles `events/subscribe`: creates or refreshes the caller's webhook
-    /// subscription. Delivery itself is not implemented yet.
+    /// subscription.
+    ///
+    /// Before anything is stored, the callback is verified: a signed
+    /// `{"type":"verification","challenge":…}` POST (fresh `webhook-id`,
+    /// `webhook-timestamp`, `webhook-signature` and `X-MCP-Subscription-Id`)
+    /// goes to the URL through the delivery URL policy and transport, once and
+    /// without following redirects, and must be answered 2xx with the challenge
+    /// echoed. The subscription is only stored after that succeeds, so an
+    /// unverified subscription never exists and never receives deliveries. A
+    /// refresh keeps the existing subscription's id in the challenge. Subscribes
+    /// for one key are serialized from lookup to store, so the challenged id is
+    /// the stored one, and the lifetime is granted from when verification
+    /// finished.
+    ///
+    /// A successful verification is cached per (principal, callback URL) for
+    /// ``MCPEventDeliveryConfiguration/verificationCacheTTL``, so refreshes skip
+    /// the challenge. A failure stores nothing and answers `-32015`
+    /// CallbackEndpointError with `data.reason` `challenge_failed`, `timeout` or
+    /// `unreachable`.
     internal func handleEventsSubscribe(
         _ request: JSONRPCMessage.JSONRPCRequestData,
         now: Date = Date()
@@ -295,7 +313,12 @@ extension MCPServer {
             cursor: params.cursor
         )
         do {
-            let stored = try await provider.eventSubscriptionStore.upsert(subscription, now: now)
+            let stored: MCPEventUpsertResult
+            switch try await storeVerifiedSubscription(subscription, provider: provider, now: now) {
+            case .failure(let failure):
+                return JSONRPCMessage.errorResponse(id: request.id, error: Self.callbackEndpointError(failure))
+            case .success(let result): stored = result
+            }
             let result = EventsSubscribeResult(
                 id: stored.subscription.id,
                 refreshBefore: ISO8601DateFormatter().string(from: stored.subscription.expiresAt ?? expiresAt),
