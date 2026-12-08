@@ -101,4 +101,31 @@ actor MCPCallbackVerificationCache {
         }
     }
 }
+
+/// One holder at a time per subscription key, so a subscribe's existing-record
+/// lookup, callback verification and store write are not interleaved with
+/// another subscribe for the same key. Waiters are served in arrival order.
+actor MCPSubscriptionKeyLock {
+    private var held: Set<MCPEventSubscriptionKey> = []
+    private var waiters: [MCPEventSubscriptionKey: [CheckedContinuation<Void, Never>]] = [:]
+
+    func lock(_ key: MCPEventSubscriptionKey) async {
+        guard held.contains(key) else {
+            held.insert(key)
+            return
+        }
+        await withCheckedContinuation { waiters[key, default: []].append($0) }
+    }
+
+    /// Hands the key to the next waiter, or releases it.
+    func unlock(_ key: MCPEventSubscriptionKey) {
+        guard var queue = waiters[key], !queue.isEmpty else {
+            held.remove(key)
+            return
+        }
+        let next = queue.removeFirst()
+        waiters[key] = queue.isEmpty ? nil : queue
+        next.resume()
+    }
+}
 #endif

@@ -13,15 +13,50 @@ extension MCPServer {
         )
     }
 
-    /// Proves the caller controls the callback of `subscription` before it is
-    /// stored, unless the (principal, URL) pair was verified recently. The
-    /// challenge carries the id the subscription will have: the existing
-    /// record's on a refresh, otherwise its own.
-    internal func verifyCallback(
-        of subscription: MCPEventSubscription,
+    /// Verifies the callback of `subscription` and stores it, holding the
+    /// subscription key's lock throughout, so overlapping subscribes for one key
+    /// cannot challenge with an id other than the one stored.
+    ///
+    /// The challenge carries the id the subscription will have: the existing
+    /// record's on a refresh, otherwise its own. Its lifetime is granted from
+    /// when verification finished, so a slow handshake cannot eat into it.
+    internal func storeVerifiedSubscription(
+        _ subscription: MCPEventSubscription,
         provider: any MCPEventProviding,
         now: Date
-    ) async throws -> MCPCallbackVerificationFailure? {
+    ) async throws -> Result<MCPEventUpsertResult, MCPCallbackVerificationFailure> {
+        let locks = provider.subscriptionKeyLocks
+        let key = subscription.key
+        await locks.lock(key)
+        do {
+            let store = provider.eventSubscriptionStore
+            let existing = try await store.subscriptions(principal: subscription.principal, now: now)
+                .first { $0.key == key }
+            let started = Date()
+            if let failure = await verifyCallback(
+                of: subscription, challengeId: existing?.id ?? subscription.id, provider: provider, now: now
+            ) {
+                await locks.unlock(key)
+                return .failure(failure)
+            }
+            let granted = now.addingTimeInterval(max(0, Date().timeIntervalSince(started)))
+            let result = try await store.upsert(subscription.granted(at: granted, from: now), now: granted)
+            await locks.unlock(key)
+            return .success(result)
+        } catch {
+            await locks.unlock(key)
+            throw error
+        }
+    }
+
+    /// Proves the caller controls the callback of `subscription`, unless the
+    /// (principal, URL) pair was verified recently.
+    private func verifyCallback(
+        of subscription: MCPEventSubscription,
+        challengeId: String,
+        provider: any MCPEventProviding,
+        now: Date
+    ) async -> MCPCallbackVerificationFailure? {
         let configuration = provider.eventDeliveryConfiguration
         let cache = provider.callbackVerificationCache
         let principal = subscription.principal
@@ -29,11 +64,8 @@ extension MCPServer {
         if await cache.isVerified(principal: principal, url: url, now: now, ttl: configuration.verificationCacheTTL) {
             return nil
         }
-        let existing = try await provider.eventSubscriptionStore.subscriptions(principal: principal, now: now)
-            .first { $0.key == subscription.key }
         if let failure = await MCPEventDeliveryEngine.verifyCallback(
-            url: url, secret: subscription.secret,
-            subscriptionId: existing?.id ?? subscription.id, configuration: configuration
+            url: url, secret: subscription.secret, subscriptionId: challengeId, configuration: configuration
         ) {
             return failure
         }
@@ -42,6 +74,26 @@ extension MCPServer {
             ttl: configuration.verificationCacheTTL, maxEntries: configuration.verificationCacheMaxEntries
         )
         return nil
+    }
+}
+
+private extension MCPEventSubscription {
+    /// This request moved from `requested` to `granted`: creation, refresh and
+    /// expiry shift by the same amount, so the requested lifetime is kept.
+    func granted(at granted: Date, from requested: Date) -> MCPEventSubscription {
+        let delay = granted.timeIntervalSince(requested)
+        return MCPEventSubscription(
+            id: id, principal: principal, name: name, arguments: arguments, url: url, secret: secret,
+            createdAt: createdAt.addingTimeInterval(delay),
+            refreshedAt: refreshedAt.addingTimeInterval(delay),
+            expiresAt: expiresAt?.addingTimeInterval(delay),
+            cursor: cursor,
+            isDeliveryActive: isDeliveryActive,
+            consecutiveDeliveryFailures: consecutiveDeliveryFailures,
+            lastDeliveryAt: lastDeliveryAt,
+            lastDeliveryError: lastDeliveryError,
+            failedSince: failedSince
+        )
     }
 }
 #endif

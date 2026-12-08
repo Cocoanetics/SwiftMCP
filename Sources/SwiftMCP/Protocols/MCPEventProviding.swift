@@ -74,6 +74,11 @@ extension MCPEventProviding {
     var callbackVerificationCache: MCPCallbackVerificationCache {
         MCPDefaultEventStoreRegistry.shared.verifications(for: self)
     }
+
+    /// Serializes `events/subscribe` per subscription key on this server.
+    var subscriptionKeyLocks: MCPSubscriptionKeyLock {
+        MCPDefaultEventStoreRegistry.shared.subscriptionKeyLocks(for: self)
+    }
     #endif
 
     /// Ends every live `events/stream` push stream: each gets

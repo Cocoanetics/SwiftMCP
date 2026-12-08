@@ -16,6 +16,8 @@ private struct ScriptedVerificationTransport: MCPWebhookTransport {
     typealias Reply = @Sendable (WebhookCallbackVerification.Challenge) throws -> MCPWebhookResponse
 
     let reply: Reply
+    /// How long each verification POST takes to answer.
+    var delay: TimeInterval = 0
     let requests = HTTPTransportBox<[VerificationRequest]>([])
 
     func post(
@@ -31,6 +33,7 @@ private struct ScriptedVerificationTransport: MCPWebhookTransport {
         requests.modify {
             $0.append(VerificationRequest(url: url, headers: headers, body: body, maxResponseBytes: maxResponseBytes))
         }
+        if delay > 0 { try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000)) }
         return try reply(try JSONDecoder().decode(WebhookCallbackVerification.Challenge.self, from: body))
     }
 }
@@ -58,12 +61,13 @@ struct MCPEventCallbackVerificationTests {
     }
 
     private func subscribe(
-        _ server: DeliveryTestServer, token: String = "alice", project: String = "A"
+        _ server: DeliveryTestServer, token: String = "alice", project: String = "A", ttlMs: Int? = nil
     ) async throws -> JSONRPCMessage {
         var params = try JSONDictionary(encoding: EventsSubscribeParams(
             name: "buildFinished",
             arguments: .object(["project": .string(project)]),
-            delivery: EventsWebhookDelivery(url: Self.url, secret: secret)
+            delivery: EventsWebhookDelivery(url: Self.url, secret: secret),
+            ttlMs: ttlMs
         ))
         params["_meta"] = .object([MCPMetaKey.protocolVersion: .string("2026-07-28"), "accessToken": .string(token)])
         let message = JSONRPCMessage.request(id: 1, method: "events/subscribe", params: .object(params))
@@ -197,6 +201,30 @@ struct MCPEventCallbackVerificationTests {
         _ = try #require(try subscriptionId(try await subscribe(server)))
         let ids = transport.requests.value.map { $0.headers[MCPEventDeliveryEngine.subscriptionIdHeader] }
         #expect(ids == [id, id])
+    }
+
+    @Test("A handshake slower than the requested TTL still grants the full lifetime")
+    func lifetimeStartsAfterVerification() async throws {
+        var transport = ScriptedVerificationTransport(reply: Self.jsonEcho)
+        transport.delay = 0.3
+        let server = makeServer(transport: transport)
+        let id = try #require(try subscriptionId(try await subscribe(server, ttlMs: 200)))
+        let stored = try #require(try await server.store.subscription(id: id, now: Date()))
+        #expect(stored.isDeliverable(at: Date()))
+    }
+
+    @Test("Overlapping first subscribes for one key challenge with the id that is stored")
+    func overlappingSubscribesShareId() async throws {
+        var transport = ScriptedVerificationTransport(reply: Self.jsonEcho)
+        transport.delay = 0.1
+        let server = makeServer(transport: transport, cacheTTL: 0)
+        async let first = subscribe(server)
+        async let second = subscribe(server)
+        let ids = [try subscriptionId(await first), try subscriptionId(await second)]
+        let id = try #require(ids[0])
+        #expect(ids[1] == id)
+        let challenged = transport.requests.value.map { $0.headers[MCPEventDeliveryEngine.subscriptionIdHeader] }
+        #expect(challenged == [id, id])
     }
 
     @Test("A failed verification is not cached")

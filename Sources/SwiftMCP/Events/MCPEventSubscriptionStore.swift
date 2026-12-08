@@ -25,6 +25,7 @@ final class MCPDefaultEventStoreRegistry: @unchecked Sendable {
         let streams = MCPEventStreamRegistry()
         #if Server
         let verifications = MCPCallbackVerificationCache()
+        let subscriptionKeyLocks = MCPSubscriptionKeyLock()
         #endif
     }
 
@@ -52,6 +53,10 @@ final class MCPDefaultEventStoreRegistry: @unchecked Sendable {
     #if Server
     func verifications(for server: Any) -> MCPCallbackVerificationCache {
         box(for: server).verifications
+    }
+
+    func subscriptionKeyLocks(for server: Any) -> MCPSubscriptionKeyLock {
+        box(for: server).subscriptionKeyLocks
     }
     #endif
 
