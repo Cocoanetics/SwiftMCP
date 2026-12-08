@@ -245,9 +245,16 @@ struct MCPEventCallbackVerificationTests {
         var transport = ScriptedVerificationTransport(reply: Self.jsonEcho)
         transport.delay = 0.3
         let server = makeServer(legacy: legacy, transport: transport)
-        let id = try #require(try subscriptionId(try await subscribe(server, ttlMs: 200)))
-        let stored = try #require(try await server.store.subscription(id: id, now: Date()))
-        #expect(stored.isDeliverable(at: Date()))
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let id = try #require(try subscriptionId(try await subscribe(server, ttlMs: 200, now: now)))
+        // Inspect the grant against the request's clock: scheduling after the
+        // response must not consume the short TTL before we can assert on it.
+        let afterVerification = now.addingTimeInterval(transport.delay)
+        let stored = try #require(try await server.store.subscription(id: id, now: afterVerification))
+        #expect(stored.isDeliverable(at: afterVerification))
+        #expect(stored.refreshedAt >= afterVerification)
+        let expiresAt = try #require(stored.expiresAt)
+        #expect(abs(expiresAt.timeIntervalSince(stored.refreshedAt) - 0.2) < 0.000001)
     }
 
     @Test("Overlapping first subscribes for one key challenge with the id that is stored", arguments: [false, true])
