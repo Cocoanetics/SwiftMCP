@@ -22,7 +22,27 @@ import Bionic
 
 /// Sends one signed webhook POST. Implementations must not follow redirects.
 public protocol MCPWebhookTransport: Sendable {
+    /// Sends a delivery POST. Only the response head is needed.
     func post(url: URL, headers: [String: String], body: Data, timeout: TimeInterval) async throws -> MCPWebhookResponse
+
+    /// Sends a callback verification POST and reads at most `maxResponseBytes`
+    /// of the response body into ``MCPWebhookResponse/body``, which must hold
+    /// the echoed challenge.
+    ///
+    /// The default implementation sends a head-only ``post(url:headers:body:timeout:)``
+    /// and returns no body, so verification through a transport that does not
+    /// implement this always fails with `challenge_failed`.
+    func post(
+        url: URL, headers: [String: String], body: Data, timeout: TimeInterval, maxResponseBytes: Int
+    ) async throws -> MCPWebhookResponse
+}
+
+extension MCPWebhookTransport {
+    public func post(
+        url: URL, headers: [String: String], body: Data, timeout: TimeInterval, maxResponseBytes: Int
+    ) async throws -> MCPWebhookResponse {
+        try await post(url: url, headers: headers, body: body, timeout: timeout)
+    }
 }
 
 /// Default transport: `URLSession` with redirects refused, so a 3xx surfaces as a
@@ -37,6 +57,20 @@ public struct URLSessionWebhookTransport: MCPWebhookTransport {
     public func post(
         url: URL, headers: [String: String], body: Data, timeout: TimeInterval
     ) async throws -> MCPWebhookResponse {
+        try await send(url: url, headers: headers, body: body, timeout: timeout, bodyLimit: nil)
+    }
+
+    public func post(
+        url: URL, headers: [String: String], body: Data, timeout: TimeInterval, maxResponseBytes: Int
+    ) async throws -> MCPWebhookResponse {
+        try await send(url: url, headers: headers, body: body, timeout: timeout, bodyLimit: max(0, maxResponseBytes))
+    }
+
+    /// Sends the POST; reads up to `bodyLimit` bytes of the response body, or
+    /// stops at the head when it is `nil`.
+    private func send(
+        url: URL, headers: [String: String], body: Data, timeout: TimeInterval, bodyLimit: Int?
+    ) async throws -> MCPWebhookResponse {
         // libcurl's sigpipe_restore writes back the disposition it saved.
         // Set SIG_IGN first. This does not block SIGPIPE on this thread.
         POSIXSignalShield.ignoreSIGPIPE()
@@ -49,12 +83,12 @@ public struct URLSessionWebhookTransport: MCPWebhookTransport {
         configuration.timeoutIntervalForRequest = timeout
         configuration.timeoutIntervalForResource = timeout
         configuration.httpShouldSetCookies = false
-        let collector = HeadOnlyCollector()
+        let collector = ResponseCollector(bodyLimit: bodyLimit)
         let session = URLSession(configuration: configuration, delegate: collector, delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }
 
         let task = session.dataTask(with: request)
-        let http: HTTPURLResponse = try await withTaskCancellationHandler {
+        let (http, responseBody): (HTTPURLResponse, Data?) = try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 collector.continuation = continuation
                 task.resume()
@@ -63,7 +97,7 @@ public struct URLSessionWebhookTransport: MCPWebhookTransport {
             task.cancel()
         }
         let retryAfter = Self.parseRetryAfter(http.value(forHTTPHeaderField: "Retry-After"))
-        return MCPWebhookResponse(statusCode: http.statusCode, retryAfter: retryAfter)
+        return MCPWebhookResponse(statusCode: http.statusCode, retryAfter: retryAfter, body: responseBody)
     }
 
     /// Parses `Retry-After` in its delay-seconds or HTTP-date form, as seconds from `now`.
@@ -78,15 +112,22 @@ public struct URLSessionWebhookTransport: MCPWebhookTransport {
     }
 }
 
-/// Resolves a request with its response head and cancels the transfer there, so a
-/// subscriber-controlled endpoint cannot make the server buffer its response body.
-/// Redirects are refused.
-private final class HeadOnlyCollector: NSObject, URLSessionDataDelegate, @unchecked Sendable {
-    var continuation: CheckedContinuation<HTTPURLResponse, Error>?
+/// Resolves a request with its response head and, without a body limit, cancels
+/// the transfer there, so a subscriber-controlled endpoint cannot make the server
+/// buffer its response body. With a limit it keeps at most that many body bytes
+/// and cancels once it has them. Redirects are refused.
+private final class ResponseCollector: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    var continuation: CheckedContinuation<(HTTPURLResponse, Data?), Error>?
+    private let bodyLimit: Int?
     private var response: HTTPURLResponse?
+    private var body = Data()
     private var finished = false
 
-    private func finish(_ result: Result<HTTPURLResponse, Error>) {
+    init(bodyLimit: Int?) {
+        self.bodyLimit = bodyLimit
+    }
+
+    private func finish(_ result: Result<(HTTPURLResponse, Data?), Error>) {
         guard !finished else { return }
         finished = true
         continuation?.resume(with: result)
@@ -99,15 +140,41 @@ private final class HeadOnlyCollector: NSObject, URLSessionDataDelegate, @unchec
         didReceive response: URLResponse,
         completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
     ) {
-        if let http = response as? HTTPURLResponse {
-            self.response = http
-            finish(.success(http))
+        guard let http = response as? HTTPURLResponse else {
+            completionHandler(.cancel)
+            return
         }
-        completionHandler(.cancel)
+        self.response = http
+        guard let bodyLimit, bodyLimit > 0 else {
+            finish(.success((http, bodyLimit == nil ? nil : Data())))
+            completionHandler(.cancel)
+            return
+        }
+        completionHandler(.allow)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        guard let response, let bodyLimit else { return }
+        body.append(data.prefix(bodyLimit - body.count))
+        if body.count >= bodyLimit {
+            finish(.success((response, body)))
+            dataTask.cancel()
+        }
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        if let response { finish(.success(response)) } else { finish(.failure(error ?? URLError(.badServerResponse))) }
+        guard let response else {
+            finish(.failure(error ?? URLError(.badServerResponse)))
+            return
+        }
+        if bodyLimit == nil {
+            finish(.success((response, nil)))
+        } else if let error {
+            // A body read cut short (for example by the timeout) is a failure, not an empty echo.
+            finish(.failure(error))
+        } else {
+            finish(.success((response, body)))
+        }
     }
 
     func urlSession(
