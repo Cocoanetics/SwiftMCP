@@ -6,13 +6,20 @@ import Testing
 @MCPServer(name: "SubscribeTestServer", version: "1.0")
 actor SubscribeTestServer {
     let store: any MCPEventSubscriptionStore
+    nonisolated let allowsLegacyEvents: Bool
+    nonisolated let eventDeliveryConfiguration: MCPEventDeliveryConfiguration
 
-    init(store: any MCPEventSubscriptionStore) {
+    init(
+        store: any MCPEventSubscriptionStore,
+        allowsLegacyEvents: Bool = false,
+        configuration: MCPEventDeliveryConfiguration = .verifyingForTests
+    ) {
         self.store = store
+        self.allowsLegacyEvents = allowsLegacyEvents
+        self.eventDeliveryConfiguration = configuration
     }
 
     nonisolated var eventSubscriptionStore: any MCPEventSubscriptionStore { store }
-    nonisolated var eventDeliveryConfiguration: MCPEventDeliveryConfiguration { .verifyingForTests }
 
     /// A build finished.
     ///

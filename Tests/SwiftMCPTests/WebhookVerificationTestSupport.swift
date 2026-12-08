@@ -38,4 +38,22 @@ extension MCPEventDeliveryConfiguration {
         MCPEventDeliveryConfiguration(resolver: { _ in ["93.184.216.34"] }, transport: ChallengeEchoingTransport())
     }
 }
+
+/// A real legacy handshake; subsequent requests need no per-request version metadata.
+func initializeEventsSession(
+    _ server: some MCPServer & Sendable,
+    session: Session,
+    version: String = "2025-11-25"
+) async throws -> JSONValue? {
+    await session.work { _ in
+        let response = await server.handleMessage(.request(id: 1, method: "initialize", params: .object([
+            "protocolVersion": .string(version),
+            "capabilities": .object([:]),
+            "clientInfo": .object(["name": .string("EventsTest"), "version": .string("1.0")])
+        ])))
+        _ = await server.handleMessage(.notification(method: "notifications/initialized"))
+        guard case .response(let data) = response else { return nil }
+        return data.result
+    }
+}
 #endif

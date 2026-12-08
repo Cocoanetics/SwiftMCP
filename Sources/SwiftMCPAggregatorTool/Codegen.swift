@@ -155,7 +155,6 @@ func emitResourceClientMethod(_ method: DiscoveredMethod, templates: [String]) -
     out.append(resourceMethodSignature(method))
     out.append(encodedArgumentsLines(parameters: method.parameters, indent: "        "))
 
-    let hasParams = !method.parameters.isEmpty
     let argumentsName = resourceArgumentsName(parameters: method.parameters, isAsync: method.isAsync, out: &out)
 
     out.append(resourceURIConstructionLines(method: method, templates: templates, argumentsName: argumentsName))

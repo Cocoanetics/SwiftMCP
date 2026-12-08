@@ -1,8 +1,9 @@
 # Events
 
 MCP Events let a server advertise application events and deliver each
-occurrence by poll, push, webhook, or any combination of the three. They are
-available on the modern protocol revision (`2026-07-28`) only. For how Events
+occurrence by poll, push, webhook, or any combination of the three. All modes
+are available on the modern protocol revision (`2026-07-28`). Servers can also
+opt initialized legacy sessions into webhook Events. For how Events
 relate to `subscriptions/listen` and existing JSON-RPC notifications, see
 <doc:Events-vs-Listen>.
 
@@ -10,6 +11,39 @@ Webhook delivery needs a publicly reachable HTTPS callback. A subscriber
 behind NAT cannot receive that POST. Poll (`events/poll`) and push
 (`events/stream`) are opened by the client on the connection it already has,
 so they work from behind NAT.
+
+## Legacy webhook compatibility
+
+To serve webhook Events to clients that use `initialize`, including
+`2025-11-25`, opt in on your server:
+
+```swift
+@MCPServer
+actor BuildServer {
+    nonisolated var allowsLegacyEvents: Bool { true }
+
+    @MCPEvent(delivery: ["webhook"])
+    func buildFinished() -> String { "" }
+}
+```
+
+``MCPServer/allowsLegacyEvents`` defaults to `false`. When enabled, supported
+legacy sessions can call `events/list`, `events/subscribe` (including refresh)
+and `events/unsubscribe` after initialization, without modern per-request
+version metadata. `events/poll` and `events/stream` remain modern-only, even
+when a legacy request supplies a conflicting modern `_meta` version.
+
+Servers with declared events advertise top-level `capabilities.events: {}`
+in `server/discover`, alongside the existing
+`extensions["io.modelcontextprotocol/events"]` advertisement. Legacy
+`initialize` advertises the top-level capability only when opted in and at
+least one event exists; it omits the modern Events extension.
+
+Subscribe and unsubscribe require an authenticated user or token principal.
+An initialized session ID alone is insufficient. The session's authenticated
+identity takes precedence over per-request metadata, and the subscription
+store receives only its digest. Callback verification, subscription ownership,
+refresh and expiration follow the same rules as modern webhook subscriptions.
 
 ## Delivery modes
 

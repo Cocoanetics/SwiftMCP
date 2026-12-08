@@ -77,8 +77,11 @@ public extension MCPServer {
     ) async -> JSONRPCMessage {
         var capabilities = await buildServerCapabilities()
 
-        // `initialize` is the legacy handshake; Events are modern-only
-        // (`server/discover`), so never advertise them here.
+        // Legacy webhook Events are opt-in. The extension advertisement is
+        // retained only for modern discovery; legacy clients use the top-level field.
+        if !allowsLegacyEvents {
+            capabilities.events = nil
+        }
         capabilities.extensions?[MCPEventsExtension.identifier] = nil
         if capabilities.extensions?.isEmpty == true {
             capabilities.extensions = nil
@@ -148,6 +151,7 @@ public extension MCPServer {
 
         // MCP Events extension: advertise only when at least one event is declared.
         if await serverDeclaresEvents() {
+            capabilities.events = [:]
             extensions[MCPEventsExtension.identifier] = MCPEventsExtension.capability
         }
 

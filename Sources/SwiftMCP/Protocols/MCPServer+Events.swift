@@ -1,6 +1,6 @@
 import Foundation
 
-// MARK: - events/list (modern only, MCP Events)
+// MARK: - events/list (MCP Events)
 extension MCPServer {
 
     /// Whether this server declares at least one event.
@@ -9,10 +9,9 @@ extension MCPServer {
         return !(await provider.mcpEventMetadata).isEmpty
     }
 
-    /// Handles `events/list`. Events are a `2026-07-28` feature: a request that
-    /// is not on a modern revision is answered as an unknown method.
+    /// Handles `events/list` on modern requests and opted-in legacy sessions.
     internal func handleEventsList(_ request: JSONRPCMessage.JSONRPCRequestData) async -> JSONRPCMessage {
-        guard let profile = await RequestContext.current?.modernProfile, profile.has(.events) else {
+        guard await supportsEventsMethod(request.method) else {
             return JSONRPCMessage.errorResponse(
                 id: request.id,
                 error: .init(code: -32601, message: "Method not found")
@@ -39,18 +38,37 @@ extension MCPServer {
         JSONRPCMessage.errorResponse(id: id, error: .init(code: code, message: message))
     }
 
-    /// Resolves the provider when the request is on a modern revision with events.
+    /// Session-negotiated identity wins over conflicting per-request metadata.
+    /// Legacy compatibility covers only discovery and webhook subscriptions;
+    /// poll and stream always require the modern Events profile.
+    internal func supportsEventsMethod(_ method: String) async -> Bool {
+        if let profile = await RequestContext.current?.modernProfile, profile.has(.events) {
+            return true
+        }
+        guard allowsLegacyEvents,
+              let version = await Session.current?.negotiatedProtocolVersion,
+              MCPProtocolVersion.legacySupported.contains(version) else { return false }
+        switch method {
+        case MCPEventsExtension.listMethod, MCPEventsExtension.subscribeMethod, MCPEventsExtension.unsubscribeMethod:
+            return true
+        default:
+            return false
+        }
+    }
+
+    /// Resolves the provider when this method is available for the request's era.
     internal func eventsProvider(for request: JSONRPCMessage.JSONRPCRequestData) async -> (any MCPEventProviding)? {
-        guard let profile = await RequestContext.current?.modernProfile, profile.has(.events),
+        guard await supportsEventsMethod(request.method),
               let provider = self as? MCPEventProviding,
               await serverDeclaresEvents() else { return nil }
         return provider
     }
 
-    /// Whether the caller has an identity. Event delivery is scoped to
-    /// authenticated callers, the same rule for subscribe, poll and stream.
+    /// Event delivery requires a user or token principal. A stable legacy
+    /// session ID is a task ownership key, but does not authenticate a caller.
     internal func eventsCallerIsAuthenticated() async -> Bool {
-        await MCPTaskPrincipal.current().rawValue != "anonymous"
+        let principal = await MCPTaskPrincipal.current().rawValue
+        return principal.hasPrefix("user:") || principal.hasPrefix("token:")
     }
 
     /// The delivery-mode gate of subscribe, poll and stream: `-32026` Unsupported
@@ -191,7 +209,7 @@ extension MCPServer {
 #if Server
 import Crypto
 
-// MARK: - events/subscribe and events/unsubscribe (modern only, webhook delivery)
+// MARK: - events/subscribe and events/unsubscribe (webhook delivery)
 extension MCPServer {
 
     /// Stable digest under which a principal is stored, so a bearer token never

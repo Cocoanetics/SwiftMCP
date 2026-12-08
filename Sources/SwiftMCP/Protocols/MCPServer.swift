@@ -66,6 +66,12 @@ public protocol MCPServer {
      */
     var advertisesModernEra: Bool { get }
 
+    /// Opts initialized legacy sessions into `events/list`, `events/subscribe`
+    /// and `events/unsubscribe`. Defaults to `false`. Poll and stream remain
+    /// modern-only; webhook subscriptions still require an authenticated caller
+    /// and callback verification.
+    var allowsLegacyEvents: Bool { get }
+
     /**
      Handles a JSON-RPC message and generates an appropriate response.
 
@@ -145,6 +151,9 @@ public extension MCPServer {
      Modern era is on by default; see the requirement's documentation.
      */
     var advertisesModernEra: Bool { true }
+
+    /// Legacy webhook Events are opt-in; see the requirement's documentation.
+    var allowsLegacyEvents: Bool { false }
 
     /**
      The server's usage instructions, derived from the `@MCPServer(instructions:)`
