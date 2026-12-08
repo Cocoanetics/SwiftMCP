@@ -235,6 +235,33 @@ for try await element in stream {
 }
 ```
 
+## Webhook callback verification
+
+`events/subscribe` stores a subscription only after its callback proves it is
+controlled by the subscriber. The server POSTs a signed
+`{"type":"verification","challenge":"…"}` body, with a fresh `webhook-id` and
+the `x-mcp-subscription-id` the subscription will have, through the same URL
+policy and transport as deliveries: HTTPS, public addresses, one attempt, no
+redirects. The receiver answers 2xx with the challenge echoed, either as
+`{"challenge":"…"}` or as plain text.
+
+A success is remembered per caller and callback URL for
+``MCPEventDeliveryConfiguration/verificationCacheTTL`` (up to
+``MCPEventDeliveryConfiguration/verificationCacheMaxEntries`` pairs), so
+refreshes skip the challenge. A failure stores nothing and answers JSON-RPC
+`-32015` CallbackEndpointError whose `data.reason` is `challenge_failed`,
+`timeout` or `unreachable`. A custom ``MCPWebhookTransport`` must implement
+the `maxResponseBytes` variant of `post` to read the echo.
+
+```swift
+// In a receiver: answer the challenge before handling occurrences.
+try WebhookSigner(secret: secret).verify(headers: headers, body: body)
+if let check = try? JSONDecoder().decode(WebhookCallbackVerification.Challenge.self, from: body),
+   check.type == WebhookCallbackVerification.challengeType {
+    return (200, try JSONEncoder().encode(["challenge": check.challenge]))
+}
+```
+
 ## Webhook consumption
 
 Verify the signature against the exact received body bytes before decoding.

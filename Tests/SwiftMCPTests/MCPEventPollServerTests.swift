@@ -5,6 +5,9 @@ import Testing
 @MCPServer(name: "PollTestServer", version: "1.0")
 actor PollTestServer {
     nonisolated var eventPollMaxEvents: Int { 3 }
+    #if Server
+    nonisolated var eventDeliveryConfiguration: MCPEventDeliveryConfiguration { .verifyingForTests }
+    #endif
 
     /// A build finished.
     ///

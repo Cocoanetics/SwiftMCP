@@ -69,6 +69,13 @@ extension MCPEventProviding {
         MCPDefaultEventStoreRegistry.shared.streams(for: self)
     }
 
+    #if Server
+    /// Successful `events/subscribe` callback verifications of this server.
+    var callbackVerificationCache: MCPCallbackVerificationCache {
+        MCPDefaultEventStoreRegistry.shared.verifications(for: self)
+    }
+    #endif
+
     /// Ends every live `events/stream` push stream: each gets
     /// `notifications/events/terminated` and then its final empty result.
     /// `serve(over:)` calls this when the server shuts down.

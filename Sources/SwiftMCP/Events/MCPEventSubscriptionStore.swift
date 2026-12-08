@@ -9,9 +9,10 @@
 
 import Foundation
 
-/// Hands out the default in-memory subscription store, replay log and push-stream registry of each
-/// server, so servers in one process never share subscriptions or occurrences
-/// unless they are given the same store or log.
+/// Hands out the default in-memory subscription store, replay log, push-stream
+/// registry and callback verification cache of each server, so servers in one
+/// process never share subscriptions or occurrences unless they are given the
+/// same store or log.
 ///
 /// A reference-type server (class or actor) gets one store per instance; a value
 /// type has no identity, so its instances share one store per type.
@@ -22,6 +23,9 @@ final class MCPDefaultEventStoreRegistry: @unchecked Sendable {
         let store = MCPInMemoryEventSubscriptionStore()
         let log = MCPRingBufferEventLog()
         let streams = MCPEventStreamRegistry()
+        #if Server
+        let verifications = MCPCallbackVerificationCache()
+        #endif
     }
 
     private let lock = NSLock()
@@ -44,6 +48,12 @@ final class MCPDefaultEventStoreRegistry: @unchecked Sendable {
     func streams(for server: Any) -> MCPEventStreamRegistry {
         box(for: server).streams
     }
+
+    #if Server
+    func verifications(for server: Any) -> MCPCallbackVerificationCache {
+        box(for: server).verifications
+    }
+    #endif
 
     private func box(for server: Any) -> Box {
         lock.lock()

@@ -65,10 +65,14 @@ public struct MCPWebhookResponse: Sendable, Equatable {
     public let statusCode: Int
     /// Parsed `Retry-After`, in seconds.
     public let retryAfter: TimeInterval?
+    /// The start of the response body; only read for callback verification,
+    /// `nil` for head-only delivery POSTs.
+    public let body: Data?
 
-    public init(statusCode: Int, retryAfter: TimeInterval? = nil) {
+    public init(statusCode: Int, retryAfter: TimeInterval? = nil, body: Data? = nil) {
         self.statusCode = statusCode
         self.retryAfter = retryAfter
+        self.body = body
     }
 }
 
@@ -90,6 +94,11 @@ public struct MCPEventDeliveryConfiguration: Sendable {
     public var maxConcurrentDeliveries: Int
     /// Exhausted transient failures after which a subscription is auto-disabled.
     public var disableAfterConsecutiveFailures: Int
+    /// How long a successful callback verification of one (principal, callback URL)
+    /// pair is remembered, so `events/subscribe` refreshes skip the challenge.
+    public var verificationCacheTTL: TimeInterval
+    /// Most verified (principal, callback URL) pairs remembered; the oldest go first.
+    public var verificationCacheMaxEntries: Int
     /// Scales each generated exponential backoff; defaults to a random factor in 0.5...1.
     public var jitter: @Sendable () -> Double
     /// Delay between attempts; must propagate `CancellationError` so a cancelled
@@ -108,6 +117,8 @@ public struct MCPEventDeliveryConfiguration: Sendable {
         maxBodyBytes: Int = 256 * 1024,
         maxConcurrentDeliveries: Int = 16,
         disableAfterConsecutiveFailures: Int = 3,
+        verificationCacheTTL: TimeInterval = 3600,
+        verificationCacheMaxEntries: Int = 1024,
         jitter: @escaping @Sendable () -> Double = { Double.random(in: 0.5...1) },
         sleep: @escaping @Sendable (TimeInterval) async throws -> Void = {
             try await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000))
@@ -124,6 +135,8 @@ public struct MCPEventDeliveryConfiguration: Sendable {
         self.maxBodyBytes = maxBodyBytes
         self.maxConcurrentDeliveries = max(1, maxConcurrentDeliveries)
         self.disableAfterConsecutiveFailures = max(1, disableAfterConsecutiveFailures)
+        self.verificationCacheTTL = max(0, verificationCacheTTL)
+        self.verificationCacheMaxEntries = max(0, verificationCacheMaxEntries)
         self.jitter = jitter
         self.sleep = sleep
         self.now = now
@@ -200,11 +213,9 @@ enum MCPEventDeliveryEngine {
             }
 
             // Sign only after the final asynchronous check so the replay timestamp is fresh.
-            var headers = signer.headers(
-                id: eventId, timestamp: Int(configuration.now().timeIntervalSince1970), body: body
+            let headers = signedHeaders(
+                signer: signer, messageId: eventId, body: body, subscriptionId: latest.id, configuration: configuration
             )
-            headers[subscriptionIdHeader] = latest.id
-            headers["Content-Type"] = "application/json"
 
             do {
                 try Task.checkCancellation()
@@ -247,6 +258,22 @@ enum MCPEventDeliveryEngine {
         let result = outcome(.failed, configuration.maxAttempts, lastStatus, lastError)
         await record(result, store: store, configuration: configuration)
         return result
+    }
+
+    /// Standard Webhooks signature headers plus the subscription id, signed now.
+    static func signedHeaders(
+        signer: WebhookSigner,
+        messageId: String,
+        body: Data,
+        subscriptionId: String,
+        configuration: MCPEventDeliveryConfiguration
+    ) -> [String: String] {
+        var headers = signer.headers(
+            id: messageId, timestamp: Int(configuration.now().timeIntervalSince1970), body: body
+        )
+        headers[subscriptionIdHeader] = subscriptionId
+        headers["Content-Type"] = "application/json"
+        return headers
     }
 
     private static func record(
