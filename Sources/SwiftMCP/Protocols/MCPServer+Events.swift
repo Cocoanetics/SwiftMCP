@@ -257,6 +257,10 @@ extension MCPServer {
     /// Handles `events/subscribe`: creates or refreshes the caller's webhook
     /// subscription.
     ///
+    /// Events published through ``MCPEventProviding/emit(_:_:eventId:attributes:)``
+    /// are signed and delivered to matching active webhook subscriptions by
+    /// `MCPEventDeliveryEngine`.
+    ///
     /// Before anything is stored, the callback is verified: a signed
     /// `{"type":"verification","challenge":…}` POST (fresh `webhook-id`,
     /// `webhook-timestamp`, `webhook-signature` and `X-MCP-Subscription-Id`)
