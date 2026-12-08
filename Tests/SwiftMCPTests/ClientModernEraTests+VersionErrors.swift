@@ -16,10 +16,10 @@ extension ClientModernEraTests {
         }
     }
 
-    @Test("Version errors stay modern and preserve the supported list",
+    @Test("Recognized version errors offering only legacy revisions cannot downgrade",
           arguments: [-32022, -32004], [MCPClientEraPreference.auto, .modern])
     func unsupportedProbeVersion(code: Int, preference: MCPClientEraPreference) async throws {
-        let supported = ["2099-01-01", MCPProtocolVersion.latest]
+        let supported = [MCPProtocolVersion.latest]
         let fake = FakeLineServer { message in
             guard case .request(let request) = message else { return nil }
             if request.method == "initialize" {

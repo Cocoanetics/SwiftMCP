@@ -58,7 +58,7 @@ public protocol MCPServer {
     /**
      Whether this server advertises the modern (`2026-07-28`) revision.
 
-     Defaults to `true`: `server/discover` and the `-32004` error advertise
+     Defaults to `true`: `server/discover` and the `-32022` error advertise
      ``MCPProtocolVersion/supported``, which includes ``MCPProtocolVersion/modern``.
      Return `false` to stay legacy-only: `server/discover` then answers `-32601`,
      so discover-first clients fall back to `initialize`. Legacy `initialize`
