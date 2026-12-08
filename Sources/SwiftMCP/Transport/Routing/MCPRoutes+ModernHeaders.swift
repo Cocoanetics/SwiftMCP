@@ -51,7 +51,7 @@ extension HTTPSSETransport {
 	}
 
 	/// A lone request declaring a `_meta` version this server cannot serve (e.g. a
-	/// newer modern revision) gets `-32004` before the legacy session gate, which
+	/// newer modern revision) gets `-32022` before the legacy session gate, which
 	/// would otherwise answer 400 "Missing Mcp-Session-Id".
 	func unservableMetaVersionResponse(messages: [JSONRPCMessage]) -> RouteResponse? {
 		guard let requested = SessionInitializationGate.unservableMetaVersion(messages),

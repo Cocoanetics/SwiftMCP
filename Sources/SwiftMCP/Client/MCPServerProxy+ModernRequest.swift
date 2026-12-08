@@ -200,9 +200,18 @@ extension MCPServerProxy {
             return nil
         }
         switch error.code {
-        case -32004:
+        case -32022:
             let supported = error.data?["supported"]?.arrayValue?.compactMap { $0.stringValue } ?? []
             return .unsupportedProtocolVersion(supported: supported)
+        case -32004:
+            // Draft compatibility: this implementation-defined code identifies
+            // a version error only when it carries the draft's version data.
+            guard let versions = error.data?["supported"]?.arrayValue,
+                  versions.allSatisfy({ $0.stringValue != nil }),
+                  error.data?["requested"]?.stringValue != nil else {
+                return nil
+            }
+            return .unsupportedProtocolVersion(supported: versions.compactMap { $0.stringValue })
         case -32001:
             return .headerMismatch(error.message)
         case -32026:

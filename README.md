@@ -141,10 +141,16 @@ SwiftMCP serves both MCP eras side by side:
 - **Modern** (`2026-07-28`): stateless requests that carry the version,
   identity and capabilities in `_meta`, discovered through `server/discover`.
 
-Servers advertise `2026-07-28` by default: `server/discover` and the `-32004`
+Servers advertise `2026-07-28` by default: `server/discover` and the `-32022`
 unsupported-version error list `MCPProtocolVersion.supported`, newest first.
 Legacy `initialize` only negotiates the legacy revisions, so a client that
 proposes `2026-07-28` (or anything unknown) there still gets `2025-11-25`.
+
+The client recognizes canonical `-32022` version errors and draft `-32004`
+errors carrying `supported` and `requested` version data. It retries discovery
+once with a mutually supported modern revision, or reports a typed
+`unsupportedProtocolVersion` error, without falling back to `initialize`.
+See [version negotiation](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning).
 
 To stay legacy-only, opt out on the server. `server/discover` then answers
 `-32601`, which discover-first clients treat as "fall back to `initialize`":

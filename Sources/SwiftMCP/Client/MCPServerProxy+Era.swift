@@ -15,7 +15,8 @@ extension MCPServerProxy {
     /// only used once a server's `server/discover` selects it, never advertised.
     private static let clientModernVersions: Set<String> = [MCPProtocolVersion.modern]
 
-    /// JSON-RPC codes a legacy server may answer a modern probe with.
+    /// JSON-RPC codes a legacy server may answer a modern probe with. Structured
+    /// draft -32004 version errors are recognized before consulting this set.
     private static let notModernCodes: Set<Int> = [-32601, -32004, -32600, -32602, -32000]
 
     /// Brings the connection up in the negotiated era: modern (no handshake) or
@@ -100,11 +101,11 @@ extension MCPServerProxy {
         )
     }
 
-    private func probeModernEra() async throws -> EraProbeOutcome {
+    private func probeModernEra(retryingVersion: String? = nil) async throws -> EraProbeOutcome {
         // The probe is itself a modern request: tentatively select the era so it
         // carries `_meta` and (on HTTP) the modern headers and no session id.
         negotiatedEra = .modern
-        modernProtocolVersion = MCPProtocolVersion.modern
+        modernProtocolVersion = retryingVersion ?? MCPProtocolVersion.modern
         let request = JSONRPCMessage.request(id: nextRequestID(), method: "server/discover", params: nil)
 
         let response: JSONRPCMessage
@@ -112,6 +113,7 @@ extension MCPServerProxy {
             response = try await sendProbe(request)
         } catch {
             resetEraSelection()
+            guard retryingVersion == nil else { throw error }
             return try legacyFallback(after: error)
         }
 
@@ -125,7 +127,7 @@ extension MCPServerProxy {
             lastDiscover = discovered
             guard let version = mutualModernVersion(in: discovered.supportedVersions) else {
                 resetEraSelection()
-                if eraPreference == .modern {
+                if eraPreference == .modern || retryingVersion != nil {
                     throw MCPServerProxyError.unsupportedProtocolVersion(supported: discovered.supportedVersions)
                 }
                 return .legacy(reuseConnection: true)
@@ -135,25 +137,33 @@ extension MCPServerProxy {
             return .modern
 
         case .errorResponse(let data):
-            let error = data.error
-            let typed = typedModernError(error)
-            resetEraSelection()
-            guard Self.notModernCodes.contains(error.code) else {
-                throw typed ?? MCPServerProxyError.communicationError(error.message)
-            }
-            if eraPreference == .modern {
-                let supported = (typed.flatMap { error -> [String]? in
-                    if case .unsupportedProtocolVersion(let list) = error { return list }
-                    return nil
-                }) ?? []
-                throw MCPServerProxyError.unsupportedProtocolVersion(supported: supported)
-            }
-            return .legacy(reuseConnection: true)
+            return try await handleProbeError(data.error, retryingVersion: retryingVersion)
 
         default:
             resetEraSelection()
             throw MCPServerProxyError.communicationError("Invalid server/discover response")
         }
+    }
+
+    private func handleProbeError(_ error: JSONRPCError, retryingVersion: String?) async throws -> EraProbeOutcome {
+        let typed = typedModernError(error)
+        resetEraSelection()
+        if case .unsupportedProtocolVersion(let supported)? = typed {
+            // A recognized version error identifies a modern server. Retry
+            // discovery once with a mutual revision; never initialize as
+            // legacy, even if the retry fails or rejects that revision too.
+            if retryingVersion == nil, let version = mutualModernVersion(in: supported) {
+                return try await probeModernEra(retryingVersion: version)
+            }
+            throw MCPServerProxyError.unsupportedProtocolVersion(supported: supported)
+        }
+        guard retryingVersion == nil, Self.notModernCodes.contains(error.code) else {
+            throw typed ?? MCPServerProxyError.communicationError(error.message)
+        }
+        if eraPreference == .modern {
+            throw MCPServerProxyError.unsupportedProtocolVersion(supported: [])
+        }
+        return .legacy(reuseConnection: true)
     }
 
     /// The newest modern revision both sides implement, narrowed to

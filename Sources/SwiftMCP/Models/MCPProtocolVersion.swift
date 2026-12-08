@@ -34,7 +34,7 @@ public enum MCPProtocolVersion {
 
     /// The negotiable revisions, newest first. Revision strings are ISO dates, so
     /// a descending lexical sort yields newest-first — a deterministic ordering for
-    /// `server/discover`'s `supportedVersions` and the `-32004` error payload.
+    /// `server/discover`'s `supportedVersions` and the `-32022` error payload.
     public static var supportedDescending: [String] {
         supported.sorted(by: >)
     }

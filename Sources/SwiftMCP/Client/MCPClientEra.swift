@@ -14,8 +14,10 @@ public enum MCPClientEraPreference: String, Sendable {
     /// Always run the legacy `initialize` handshake, without a `server/discover`
     /// probe. Pin this for servers that misbehave on unknown methods.
     case legacy
-    /// Probe `server/discover` first; fall back to the legacy handshake when the
-    /// server does not offer a modern revision this client supports. The default.
+    /// Probe `server/discover` first. Recognized modern version errors retry
+    /// discovery or surface a typed error; they never trigger legacy initialization.
+    /// Legacy probe failures or discovery results without a supported modern
+    /// revision permit a legacy handshake. The default.
     case auto
     /// Require a modern revision; never send `initialize`.
     case modern

@@ -103,7 +103,7 @@ struct InMemoryHTTPAdapterTests {
         }
     }
 
-    @Test("POST /mcp: a modern request is served sessionless (no Mcp-Session-Id, not -32004)")
+    @Test("POST /mcp: a modern request is served sessionless (no Mcp-Session-Id, not -32022)")
     func modernPostServedSessionless() async throws {
         let transport = HTTPSSETransport(server: Calculator())
         let adapter = InMemoryHTTPServerAdapter(engine: transport)
@@ -123,7 +123,7 @@ struct InMemoryHTTPAdapterTests {
         #expect(exchange.headerFields[.mcpSessionID] == nil)   // sessionless: no session echoed
         let text = await drain(exchange.body)
         #expect(text.contains("tools"))       // the tools/list result was served
-        #expect(!text.contains("-32004"))     // not rejected as an unsupported version
+        #expect(!text.contains("-32022"))     // not rejected as an unsupported version
     }
 }
 
@@ -135,9 +135,9 @@ extension InMemoryHTTPAdapterTests {
         return transport
     }
 
-    @Test("POST /mcp: -32004 advertises the server's revisions in coupled and decoupled modes",
+    @Test("POST /mcp: -32022 advertises the server's revisions in coupled and decoupled modes",
           arguments: [false, true], [false, true])
-    func unservableMetaVersionYields32004BeforeSessionGate(modernEra: Bool, decoupled: Bool) async throws {
+    func unservableMetaVersionYields32022BeforeSessionGate(modernEra: Bool, decoupled: Bool) async throws {
         let transport = modernEra
             ? discoveryTransport(server: DiscoverTestServer(), decoupled: decoupled)
             : discoveryTransport(server: LegacyOnlyDiscoverTestServer(), decoupled: decoupled)
@@ -165,22 +165,22 @@ extension InMemoryHTTPAdapterTests {
 
         #expect(exchange.status == .badRequest)
         guard case .buffered(let data) = exchange.body else {
-            Issue.record("expected a buffered -32004, got \(exchange.body)")
+            Issue.record("expected a buffered -32022, got \(exchange.body)")
             return
         }
         let response = try JSONDecoder().decode(JSONRPCMessage.self, from: #require(data))
         guard case .errorResponse(let error) = response else {
-            Issue.record("expected -32004, got \(response)")
+            Issue.record("expected -32022, got \(response)")
             return
         }
         #expect(error.id == .integer(2))
-        #expect(error.error.code == -32004)
+        #expect(error.error.code == -32022)
         #expect(error.error.data?["requested"]?.stringValue == "2027-01-01")
         let supported = error.error.data?["supported"]?.arrayValue?.compactMap { $0.stringValue }
         #expect(supported == MCPProtocolVersion.advertisedDescending(modernEra: modernEra))
     }
 
-    @Test("POST /mcp: server/discover with an unservable _meta version still answers, not -32004")
+    @Test("POST /mcp: server/discover with an unservable _meta version still answers, not -32022")
     func discoverExemptFromUnservableMetaVersionOverHTTP() async throws {
         let transport = HTTPSSETransport(server: DiscoverTestServer())
         let adapter = InMemoryHTTPServerAdapter(engine: transport)
@@ -195,7 +195,7 @@ extension InMemoryHTTPAdapterTests {
         #expect(exchange.status == .ok)
         let text = await drain(exchange.body)
         #expect(text.contains("supportedVersions"))
-        #expect(!text.contains("\"code\":-32004"))
+        #expect(!text.contains("\"code\":-32022"))
     }
 
     @Test("POST /mcp: a modern header without matching _meta is not served sessionless")

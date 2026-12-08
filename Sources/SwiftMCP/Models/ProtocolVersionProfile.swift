@@ -145,7 +145,7 @@ public struct ProtocolVersionProfile: Sendable, Hashable {
 
     /// The JSON-RPC error code for an unsupported protocol version
     /// (`UnsupportedProtocolVersionError`, modern negotiation).
-    public var unsupportedVersionErrorCode: Int { -32004 }
+    public var unsupportedVersionErrorCode: Int { -32022 }
 
     /// Derive a successor revision from this one — add what the new revision
     /// introduced, remove what it dropped. Mirrors how the spec changelogs read.

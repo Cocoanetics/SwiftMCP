@@ -125,7 +125,7 @@ extension MCPServerProxy {
                 .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
 
             // A modern server rejects with a JSON-RPC error body (`-32001`
-            // HeaderMismatch, `-32004`, `-32601`) over a 4xx status; hand that
+            // HeaderMismatch, `-32022`, `-32601`) over a 4xx status; hand that
             // back as the response so callers see the typed protocol error.
             // Auth failures keep their status so they are never mistaken for a
             // protocol-level "not modern" answer.

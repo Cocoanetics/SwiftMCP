@@ -65,9 +65,9 @@ public extension MCPServer {
         }
     }
 
-    /// The modern `UnsupportedProtocolVersionError`: JSON-RPC `-32004` with
+    /// The modern `UnsupportedProtocolVersionError`: JSON-RPC `-32022` with
     /// `data: { supported, requested }`, naming the revisions the server can
-    /// negotiate so the client can retry (or fall back to the legacy handshake).
+    /// negotiate so the client can retry or surface a version error.
     internal func unsupportedProtocolVersionError(
         id: JSONRPCID,
         requested: String
@@ -77,7 +77,7 @@ public extension MCPServer {
 }
 
 extension MCPProtocolVersion {
-    /// Builds the `-32004` response for `requested`, listing the advertised revisions.
+    /// Builds the `-32022` response for `requested`, listing the advertised revisions.
     static func unsupportedVersionError(id: JSONRPCID, requested: String, modernEra: Bool) -> JSONRPCMessage {
         let supported = advertisedDescending(modernEra: modernEra).map { JSONValue.string($0) }
         return JSONRPCMessage.errorResponse(
