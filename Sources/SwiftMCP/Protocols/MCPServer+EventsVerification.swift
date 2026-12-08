@@ -18,7 +18,8 @@ extension MCPServer {
     /// cannot challenge with an id other than the one stored.
     ///
     /// The challenge carries the id the subscription will have: the existing
-    /// record's on a refresh, otherwise its own. Its lifetime is granted from
+    /// record's on a refresh, otherwise its own, and that record is the one
+    /// refreshed, even if it lapsed during verification. Its lifetime is granted from
     /// when verification finished, so a slow handshake cannot eat into it.
     internal func storeVerifiedSubscription(
         _ subscription: MCPEventSubscription,
@@ -40,7 +41,9 @@ extension MCPServer {
                 return .failure(failure)
             }
             let granted = now.addingTimeInterval(max(0, Date().timeIntervalSince(started)))
-            let result = try await store.upsert(subscription.granted(at: granted, from: now), now: granted)
+            // Merge at `now`, the time of the lookup: a record found alive there and
+            // challenged with its id is refreshed even if it lapsed during verification.
+            let result = try await store.upsert(subscription.granted(at: granted, from: now), now: now)
             await locks.unlock(key)
             return .success(result)
         } catch {

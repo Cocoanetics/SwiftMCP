@@ -203,6 +203,25 @@ struct MCPEventCallbackVerificationTests {
         #expect(ids == [id, id])
     }
 
+    @Test("A record that lapses during verification is refreshed under the challenged id")
+    func lapseDuringVerificationKeepsId() async throws {
+        var transport = ScriptedVerificationTransport(reply: Self.jsonEcho)
+        transport.delay = 0.3
+        let server = makeServer(transport: transport, cacheTTL: 0)
+        let now = Date()
+        let seeded = try await server.store.upsert(MCPEventSubscription(
+            principal: DeliveryTestServer.eventPrincipalDigest("token:alice"), name: "buildFinished",
+            arguments: .object(["project": .string("A")]), url: Self.url, secret: secret,
+            createdAt: now, expiresAt: now.addingTimeInterval(0.1)
+        ), now: now).subscription
+
+        let id = try #require(try subscriptionId(try await subscribe(server)))
+        #expect(id == seeded.id)
+        let challenged = transport.requests.value.map { $0.headers[MCPEventDeliveryEngine.subscriptionIdHeader] }
+        #expect(challenged == [seeded.id])
+        #expect(try await server.store.subscription(id: id, now: Date())?.isDeliverable(at: Date()) == true)
+    }
+
     @Test("A handshake slower than the requested TTL still grants the full lifetime")
     func lifetimeStartsAfterVerification() async throws {
         var transport = ScriptedVerificationTransport(reply: Self.jsonEcho)
