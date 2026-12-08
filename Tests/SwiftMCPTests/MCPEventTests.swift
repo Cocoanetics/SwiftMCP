@@ -87,9 +87,11 @@ struct MCPEventTests {
     @Test("Events extension capability is advertised only when events are declared")
     func capability() async throws {
         let withEvents = await EventTestServer().buildServerCapabilities()
+        #expect(withEvents.events == [:])
         #expect(withEvents.extensions?[MCPEventsExtension.identifier] != nil)
 
         let without = await Calculator().buildServerCapabilities()
+        #expect(without.events == nil)
         #expect(without.extensions?[MCPEventsExtension.identifier] == nil)
     }
 
@@ -101,15 +103,47 @@ struct MCPEventTests {
             return
         }
         let capabilities = try #require(result["capabilities"])
+        #expect(capabilities["events"] == nil)
         #expect(capabilities["extensions"]?[MCPEventsExtension.identifier] == nil)
+    }
+
+    @Test("Discover advertises top-level Events alongside the modern extension")
+    func discoverEvents() async throws {
+        for server: any MCPServer in [EventTestServer(), Calculator()] {
+            let response = try await send(server, method: "server/discover", version: "2026-07-28")
+            guard case .response(let data) = response, let result = data.result else {
+                Issue.record("expected discovery result, got \(response)")
+                continue
+            }
+            let declaresEvents = await server.serverDeclaresEvents()
+            #expect(result["capabilities"]?["events"] == (declaresEvents ? .object([:]) : nil))
+            let decoded = try result.decoded(DiscoverResult.self)
+            #expect(decoded.capabilities.events == (declaresEvents ? [:] : nil))
+            #expect((decoded.capabilities.extensions?[MCPEventsExtension.identifier] != nil) == declaresEvents)
+        }
+    }
+
+    @Test("Top-level Events capability round-trips as an empty object and is optional")
+    func eventsCapabilityCodable() throws {
+        let capabilities = ServerCapabilities(events: [:])
+        let encoded = try JSONValue(encoding: capabilities)
+        #expect(encoded["events"] == .object([:]))
+        let decoded = try encoded.decoded(ServerCapabilities.self)
+        #expect(decoded.events == [:])
+        #expect(try JSONValue(encoding: decoded) == encoded)
+        let absent = try JSONValue.object([:]).decoded(ServerCapabilities.self)
+        #expect(absent.events == nil)
+        #expect(try JSONValue(encoding: absent)["events"] == nil)
     }
 
     @Test("Extension-contributed events are listed and advertised")
     func extensionEvents() async throws {
         let server = ExtensionEventServer()
+        #expect(await server.buildServerCapabilities().events == nil)
         #expect(await server.buildServerCapabilities().extensions?[MCPEventsExtension.identifier] == nil)
 
         await ExtensionEventServer.Alerts.register(in: server)
+        #expect(await server.buildServerCapabilities().events == [:])
         #expect(await server.buildServerCapabilities().extensions?[MCPEventsExtension.identifier] != nil)
         #expect(await server.mcpEventMetadata.map(\.name) == ["alert"])
     }

@@ -48,12 +48,14 @@ struct MCPEventCallbackVerificationTests {
     }
 
     private func makeServer(
+        legacy: Bool,
         transport: ScriptedVerificationTransport,
         resolver: @escaping WebhookURLPolicy.Resolver = { _ in ["93.184.216.34"] },
         cacheTTL: TimeInterval = 3600
-    ) -> DeliveryTestServer {
-        DeliveryTestServer(
+    ) -> SubscribeTestServer {
+        SubscribeTestServer(
             store: MCPInMemoryEventSubscriptionStore(),
+            allowsLegacyEvents: legacy,
             configuration: MCPEventDeliveryConfiguration(
                 resolver: resolver, transport: transport, verificationCacheTTL: cacheTTL
             )
@@ -61,7 +63,7 @@ struct MCPEventCallbackVerificationTests {
     }
 
     private func subscribe(
-        _ server: DeliveryTestServer, token: String = "alice", project: String = "A", ttlMs: Int? = nil
+        _ server: SubscribeTestServer, token: String = "alice", project: String = "A", ttlMs: Int? = nil
     ) async throws -> JSONRPCMessage {
         var params = try JSONDictionary(encoding: EventsSubscribeParams(
             name: "buildFinished",
@@ -69,6 +71,13 @@ struct MCPEventCallbackVerificationTests {
             delivery: EventsWebhookDelivery(url: Self.url, secret: secret),
             ttlMs: ttlMs
         ))
+        if server.allowsLegacyEvents {
+            let session = Session(id: UUID())
+            await session.setAccessToken(token)
+            _ = try await initializeEventsSession(server, session: session)
+            let message = JSONRPCMessage.request(id: 2, method: "events/subscribe", params: .object(params))
+            return try #require(await session.work { _ in await server.handleMessage(message) })
+        }
         params["_meta"] = .object([MCPMetaKey.protocolVersion: .string("2026-07-28"), "accessToken": .string(token)])
         let message = JSONRPCMessage.request(id: 1, method: "events/subscribe", params: .object(params))
         return try #require(await RequestContext(message: message).work { _ in await server.handleMessage(message) })
@@ -88,29 +97,29 @@ struct MCPEventCallbackVerificationTests {
         return reason
     }
 
-    private func storedCount(_ server: DeliveryTestServer) async throws -> Int {
+    private func storedCount(_ server: SubscribeTestServer) async throws -> Int {
         try await server.store.subscriptions(principal: nil, now: Date()).count
     }
 
-    @Test("An echoed challenge, as JSON or plain text, stores the subscription")
-    func validEcho() async throws {
+    @Test("An echoed challenge, as JSON or plain text, stores the subscription", arguments: [false, true])
+    func validEcho(legacy: Bool) async throws {
         let replies: [(String, ScriptedVerificationTransport.Reply)] = [
             ("json", Self.jsonEcho),
             ("text", { MCPWebhookResponse(statusCode: 200, body: Data("\($0.challenge)\n".utf8)) })
         ]
         for (label, reply) in replies {
             let transport = ScriptedVerificationTransport(reply: reply)
-            let server = makeServer(transport: transport)
+            let server = makeServer(legacy: legacy, transport: transport)
             let id = try #require(try subscriptionId(try await subscribe(server)), "\(label)")
             #expect(transport.requests.value.count == 1, "\(label)")
             #expect(try await server.store.subscription(id: id, now: Date())?.isDeliveryActive == true, "\(label)")
         }
     }
 
-    @Test("The verification POST is a signed challenge carrying the subscription id")
-    func signedChallenge() async throws {
+    @Test("The verification POST is a signed challenge carrying the subscription id", arguments: [false, true])
+    func signedChallenge(legacy: Bool) async throws {
         let transport = ScriptedVerificationTransport(reply: Self.jsonEcho)
-        let server = makeServer(transport: transport)
+        let server = makeServer(legacy: legacy, transport: transport)
         let id = try #require(try subscriptionId(try await subscribe(server)))
 
         let request = try #require(transport.requests.value.first)
@@ -124,17 +133,17 @@ struct MCPEventCallbackVerificationTests {
         #expect(challenge.challenge.count >= 32)
     }
 
-    @Test("A 200 without the echoed challenge is -32015 challenge_failed and stores nothing")
-    func missingEcho() async throws {
+    @Test("A 200 without the echoed challenge is -32015 challenge_failed and stores nothing", arguments: [false, true])
+    func missingEcho(legacy: Bool) async throws {
         let transport = ScriptedVerificationTransport { _ in MCPWebhookResponse(statusCode: 200) }
-        let server = makeServer(transport: transport)
+        let server = makeServer(legacy: legacy, transport: transport)
         let response = try await subscribe(server)
         #expect(callbackFailureReason(response) == "challenge_failed", "\(response)")
         #expect(try await storedCount(server) == 0)
     }
 
-    @Test("A wrong challenge, a non-2xx status or a redirect is challenge_failed")
-    func rejectedReplies() async throws {
+    @Test("A wrong challenge, a non-2xx status or a redirect is challenge_failed", arguments: [false, true])
+    func rejectedReplies(legacy: Bool) async throws {
         let replies: [(String, ScriptedVerificationTransport.Reply)] = [
             ("wrong json", { _ in MCPWebhookResponse(statusCode: 200, body: Data(#"{"challenge":"nope"}"#.utf8)) }),
             ("wrong text", { _ in MCPWebhookResponse(statusCode: 200, body: Data("nope".utf8)) }),
@@ -144,7 +153,7 @@ struct MCPEventCallbackVerificationTests {
         ]
         for (label, reply) in replies {
             let transport = ScriptedVerificationTransport(reply: reply)
-            let server = makeServer(transport: transport)
+            let server = makeServer(legacy: legacy, transport: transport)
             let response = try await subscribe(server)
             #expect(callbackFailureReason(response) == "challenge_failed", "\(label): \(response)")
             #expect(transport.requests.value.count == 1, "\(label): one attempt, no retry or redirect")
@@ -152,35 +161,35 @@ struct MCPEventCallbackVerificationTests {
         }
     }
 
-    @Test("A timeout is reported as timeout, a transport error as unreachable")
-    func transportFailures() async throws {
+    @Test("A timeout is reported as timeout, a transport error as unreachable", arguments: [false, true])
+    func transportFailures(legacy: Bool) async throws {
         let cases: [(reason: String, error: any Error)] = [
             ("timeout", URLError(.timedOut)),
             ("unreachable", URLError(.cannotConnectToHost))
         ]
         for (reason, error) in cases {
             let transport = ScriptedVerificationTransport { _ in throw error }
-            let server = makeServer(transport: transport)
+            let server = makeServer(legacy: legacy, transport: transport)
             let response = try await subscribe(server)
             #expect(callbackFailureReason(response) == reason, "\(response)")
             #expect(try await storedCount(server) == 0, "\(reason)")
         }
     }
 
-    @Test("A callback resolving to a private address is unreachable and never contacted")
-    func blockedAddress() async throws {
+    @Test("A callback resolving to a private address is unreachable and never contacted", arguments: [false, true])
+    func blockedAddress(legacy: Bool) async throws {
         let transport = ScriptedVerificationTransport(reply: Self.jsonEcho)
-        let server = makeServer(transport: transport, resolver: { _ in ["10.0.0.5"] })
+        let server = makeServer(legacy: legacy, transport: transport, resolver: { _ in ["10.0.0.5"] })
         let response = try await subscribe(server)
         #expect(callbackFailureReason(response) == "unreachable", "\(response)")
         #expect(transport.requests.value.isEmpty)
         #expect(try await storedCount(server) == 0)
     }
 
-    @Test("A refresh of a verified (principal, URL) pair sends no second challenge")
-    func cacheHitOnRefresh() async throws {
+    @Test("A refresh of a verified (principal, URL) pair sends no second challenge", arguments: [false, true])
+    func cacheHitOnRefresh(legacy: Bool) async throws {
         let transport = ScriptedVerificationTransport(reply: Self.jsonEcho)
-        let server = makeServer(transport: transport)
+        let server = makeServer(legacy: legacy, transport: transport)
         let first = try #require(try subscriptionId(try await subscribe(server)))
         let refreshed = try #require(try subscriptionId(try await subscribe(server)))
         #expect(first == refreshed)
@@ -193,24 +202,24 @@ struct MCPEventCallbackVerificationTests {
         #expect(transport.requests.value.count == 2)
     }
 
-    @Test("Without caching, a refresh is challenged with the existing subscription's id")
-    func refreshUsesExistingId() async throws {
+    @Test("Without caching, a refresh is challenged with the existing subscription's id", arguments: [false, true])
+    func refreshUsesExistingId(legacy: Bool) async throws {
         let transport = ScriptedVerificationTransport(reply: Self.jsonEcho)
-        let server = makeServer(transport: transport, cacheTTL: 0)
+        let server = makeServer(legacy: legacy, transport: transport, cacheTTL: 0)
         let id = try #require(try subscriptionId(try await subscribe(server)))
         _ = try #require(try subscriptionId(try await subscribe(server)))
         let ids = transport.requests.value.map { $0.headers[MCPEventDeliveryEngine.subscriptionIdHeader] }
         #expect(ids == [id, id])
     }
 
-    @Test("A record that lapses during verification is refreshed under the challenged id")
-    func lapseDuringVerificationKeepsId() async throws {
+    @Test("A record that lapses during verification is refreshed under the challenged id", arguments: [false, true])
+    func lapseDuringVerificationKeepsId(legacy: Bool) async throws {
         var transport = ScriptedVerificationTransport(reply: Self.jsonEcho)
         transport.delay = 0.3
-        let server = makeServer(transport: transport, cacheTTL: 0)
+        let server = makeServer(legacy: legacy, transport: transport, cacheTTL: 0)
         let now = Date()
         let seeded = try await server.store.upsert(MCPEventSubscription(
-            principal: DeliveryTestServer.eventPrincipalDigest("token:alice"), name: "buildFinished",
+            principal: SubscribeTestServer.eventPrincipalDigest("token:alice"), name: "buildFinished",
             arguments: .object(["project": .string("A")]), url: Self.url, secret: secret,
             createdAt: now, expiresAt: now.addingTimeInterval(0.1)
         ), now: now).subscription
@@ -222,21 +231,21 @@ struct MCPEventCallbackVerificationTests {
         #expect(try await server.store.subscription(id: id, now: Date())?.isDeliverable(at: Date()) == true)
     }
 
-    @Test("A handshake slower than the requested TTL still grants the full lifetime")
-    func lifetimeStartsAfterVerification() async throws {
+    @Test("A handshake slower than the requested TTL still grants the full lifetime", arguments: [false, true])
+    func lifetimeStartsAfterVerification(legacy: Bool) async throws {
         var transport = ScriptedVerificationTransport(reply: Self.jsonEcho)
         transport.delay = 0.3
-        let server = makeServer(transport: transport)
+        let server = makeServer(legacy: legacy, transport: transport)
         let id = try #require(try subscriptionId(try await subscribe(server, ttlMs: 200)))
         let stored = try #require(try await server.store.subscription(id: id, now: Date()))
         #expect(stored.isDeliverable(at: Date()))
     }
 
-    @Test("Overlapping first subscribes for one key challenge with the id that is stored")
-    func overlappingSubscribesShareId() async throws {
+    @Test("Overlapping first subscribes for one key challenge with the id that is stored", arguments: [false, true])
+    func overlappingSubscribesShareId(legacy: Bool) async throws {
         var transport = ScriptedVerificationTransport(reply: Self.jsonEcho)
         transport.delay = 0.1
-        let server = makeServer(transport: transport, cacheTTL: 0)
+        let server = makeServer(legacy: legacy, transport: transport, cacheTTL: 0)
         async let first = subscribe(server)
         async let second = subscribe(server)
         let ids = [try subscriptionId(await first), try subscriptionId(await second)]
@@ -246,13 +255,13 @@ struct MCPEventCallbackVerificationTests {
         #expect(challenged == [id, id])
     }
 
-    @Test("A failed verification is not cached")
-    func failureIsNotCached() async throws {
+    @Test("A failed verification is not cached", arguments: [false, true])
+    func failureIsNotCached(legacy: Bool) async throws {
         let echo = HTTPTransportBox(false)
         let transport = ScriptedVerificationTransport { challenge in
             echo.value ? try Self.jsonEcho(challenge) : MCPWebhookResponse(statusCode: 200)
         }
-        let server = makeServer(transport: transport)
+        let server = makeServer(legacy: legacy, transport: transport)
         #expect(callbackFailureReason(try await subscribe(server)) == "challenge_failed")
         echo.value = true
         _ = try #require(try subscriptionId(try await subscribe(server)))
