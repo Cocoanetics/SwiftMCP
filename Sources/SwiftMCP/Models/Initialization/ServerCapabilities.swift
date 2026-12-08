@@ -32,6 +32,9 @@ public struct ServerCapabilities: Codable, Sendable {
     /// Present if the server offers any tools to call.
     public var tools: ToolsCapabilities?
 
+    /// Present as an empty object when the server offers MCP Events.
+    public var events: JSONDictionary?
+
     /// Negotiated protocol extensions the server supports, keyed by their
     /// `io.modelcontextprotocol/...` identifier (e.g. tasks, ui). The open-ended
     /// negotiation seam introduced for the modern era; omitted when the server
@@ -98,6 +101,7 @@ public struct ServerCapabilities: Codable, Sendable {
         prompts: PromptsCapabilities? = nil,
         resources: ResourcesCapabilities? = nil,
         tools: ToolsCapabilities? = nil,
+        events: JSONDictionary? = nil,
         extensions: JSONDictionary? = nil
     ) {
         self.experimental = experimental
@@ -106,6 +110,7 @@ public struct ServerCapabilities: Codable, Sendable {
         self.prompts = prompts
         self.resources = resources
         self.tools = tools
+        self.events = events
         self.extensions = extensions
     }
 
@@ -116,6 +121,7 @@ public struct ServerCapabilities: Codable, Sendable {
         case prompts
         case resources
         case tools
+        case events
         case extensions
     }
 
@@ -127,6 +133,7 @@ public struct ServerCapabilities: Codable, Sendable {
         prompts = try container.decodeIfPresent(PromptsCapabilities.self, forKey: .prompts)
         resources = try container.decodeIfPresent(ResourcesCapabilities.self, forKey: .resources)
         tools = try container.decodeIfPresent(ToolsCapabilities.self, forKey: .tools)
+        events = try container.decodeIfPresent(JSONDictionary.self, forKey: .events)
         extensions = try container.decodeIfPresent(JSONDictionary.self, forKey: .extensions)
     }
 }
