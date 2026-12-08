@@ -4,7 +4,7 @@ import Foundation
 import Logging
 @testable import SwiftMCP
 
-/// A minimal server for exercising `server/discover` and the `-32004`
+/// A minimal server for exercising `server/discover` and the `-32022`
 /// negotiation guard over the in-memory transport.
 @MCPServer(name: "DiscoverTest", version: "2.0", instructions: "Always echo politely.")
 actor DiscoverTestServer {
@@ -27,7 +27,7 @@ actor LegacyOnlyDiscoverTestServer {
     func echo(text: String) -> String { text }
 }
 
-@Suite("server/discover & -32004 negotiation")
+@Suite("server/discover & -32022 negotiation")
 struct ServerDiscoverTests {
     private static let logger = Logger(label: "test.discover")
 
@@ -75,8 +75,8 @@ struct ServerDiscoverTests {
         try await serveTask.value
     }
 
-    @Test("An unsupported modern _meta protocolVersion is rejected with -32004")
-    func unsupportedVersionYields32004() async throws {
+    @Test("An unsupported modern _meta protocolVersion is rejected with -32022")
+    func unsupportedVersionYields32022() async throws {
         let server = DiscoverTestServer()
         let transport = InMemoryTransport()
         let serveTask = Task {
@@ -92,11 +92,11 @@ struct ServerDiscoverTests {
         connection.clientSends([request(id: 2, method: "ping", params: metaVersion("2099-01-01"))])
         let frame = try #require(await outbound.next())
         guard case .errorResponse(let err) = frame.first else {
-            Issue.record("Expected a -32004 error, got \(String(describing: frame.first))")
+            Issue.record("Expected a -32022 error, got \(String(describing: frame.first))")
             transport.stop()
             return
         }
-        #expect(err.error.code == -32004)
+        #expect(err.error.code == -32022)
         #expect(err.error.data?["requested"]?.stringValue == "2099-01-01")
         let supported = err.error.data?["supported"]?.arrayValue?.compactMap { $0.stringValue }
         #expect(supported == MCPProtocolVersion.supportedDescending)
@@ -137,7 +137,7 @@ struct ServerDiscoverTests {
         var outbound = connection.outbound.makeAsyncIterator()
         connection.clientSends([request(id: 1, method: "server/discover", params: metaVersion("2099-01-01"))])
 
-        // A DiscoverResult, not -32004: the unsupported _meta version never trips
+        // A DiscoverResult, not -32022: the unsupported _meta version never trips
         // the negotiation guard — discover is exempt from it.
         let frame = try #require(await outbound.next())
         guard case .response(let response) = frame.first else {
@@ -205,7 +205,7 @@ struct ServerDiscoverTests {
         var outbound = connection.outbound.makeAsyncIterator()
         // A modern client: no initialize handshake, a tools/list carrying the
         // modern `_meta` protocol version. It must be served (not gate-rejected,
-        // not -32004'd), proving `2026-07-28` is reachable even on a server that
+        // not -32022'd), proving `2026-07-28` is reachable even on a server that
         // opted out of advertising it.
         connection.clientSends([request(id: 1, method: "tools/list", params: metaVersion("2026-07-28"))])
 
@@ -255,7 +255,7 @@ struct ServerDiscoverTests {
         try await serveTask.value
     }
 
-    @Test("A default server's -32004 lists the modern revision")
+    @Test("A default server's -32022 lists the modern revision")
     func defaultUnsupportedVersionListsModern() async throws {
         let server = DiscoverTestServer()
         let transport = InMemoryTransport()
@@ -270,11 +270,11 @@ struct ServerDiscoverTests {
         connection.clientSends([request(id: 2, method: "ping", params: metaVersion("2099-01-01"))])
         let frame = try #require(await outbound.next())
         guard case .errorResponse(let err) = frame.first else {
-            Issue.record("Expected -32004")
+            Issue.record("Expected -32022")
             transport.stop()
             return
         }
-        #expect(err.error.code == -32004)
+        #expect(err.error.code == -32022)
         let supported = err.error.data?["supported"]?.arrayValue?.compactMap { $0.stringValue }
         #expect(supported?.first == "2026-07-28")
         #expect(err.error.data?["requested"]?.stringValue == "2099-01-01")

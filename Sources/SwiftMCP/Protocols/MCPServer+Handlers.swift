@@ -107,7 +107,7 @@ public extension MCPServer {
      */
     internal func handleRequest(_ requestData: JSONRPCMessage.JSONRPCRequestData) async -> JSONRPCMessage? {
         // Modern negotiation guard: a request that carries a `_meta`
-        // `protocolVersion` this server cannot serve is rejected with `-32004`,
+        // `protocolVersion` this server cannot serve is rejected with `-32022`,
         // naming the versions it can negotiate. "Servable" is broader than
         // "advertised": a known modern revision (`2026-07-28`) reaches the modern
         // path even while it is kept out of `supported`, so only unknown /

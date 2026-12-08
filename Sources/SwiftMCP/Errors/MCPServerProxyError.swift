@@ -28,7 +28,7 @@ public enum MCPServerProxyError: Error, LocalizedError {
     /// The advertised publisher process is gone — a stale or wedged advertisement.
     case publisherNotRunning(processID: Int32)
     /// Modern-era negotiation found no revision both sides support. `supported`
-    /// is the server's list (from `server/discover` or the `-32004` error data);
+    /// is the server's list (from `server/discover` or the `-32022` error data);
     /// empty when the server does not speak the modern era at all.
     case unsupportedProtocolVersion(supported: [String])
     /// The server rejected a modern request's required HTTP headers (`-32001`).

@@ -224,6 +224,11 @@ struct ProtocolVersionProfileTests {
 
     // MARK: - Derived value facets
 
+    @Test("Unsupported protocol version uses the published modern error allocation")
+    func unsupportedVersionCode() {
+        #expect(ProtocolVersionProfile.v20260728.unsupportedVersionErrorCode == -32022)
+    }
+
     @Test("Resource-not-found code follows the era")
     func resourceNotFoundCode() {
         #expect(MCPProtocolVersion.profile(for: "2025-11-25")?.resourceNotFoundCode == -32001)

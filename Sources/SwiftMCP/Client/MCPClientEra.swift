@@ -15,7 +15,9 @@ public enum MCPClientEraPreference: String, Sendable {
     /// probe. Pin this for servers that misbehave on unknown methods.
     case legacy
     /// Probe `server/discover` first; fall back to the legacy handshake when the
-    /// server does not offer a modern revision this client supports. The default.
+    /// server does not offer a modern revision this client supports. Recognized
+    /// modern version errors instead retry discovery or surface a typed error.
+    /// The default.
     case auto
     /// Require a modern revision; never send `initialize`.
     case modern
