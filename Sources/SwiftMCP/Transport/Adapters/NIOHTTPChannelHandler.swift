@@ -144,9 +144,9 @@ final class NIOHTTPChannelHandler: ChannelInboundHandler, @unchecked Sendable {
         let channel = context.channel
         let engine = self.engine
         let generation = requestGeneration
-        // Tracked so the adapter's shutdown can cancel and await it: once this
-        // task is done, nothing of this request touches the channel's loop.
-        connections.spawn {
+        // Cancelled when this channel closes, including while a quiet response
+        // waits for its next chunk. Shutdown still joins the task's cleanup.
+        connections.spawn(on: channel) {
             let response = await engine.handle(head: head, bodyStream: body.stream)
             // An aborted body means the channel-read layer owns the
             // connection: it already answered (413 oversize) or the peer is
@@ -228,6 +228,7 @@ final class NIOHTTPChannelHandler: ChannelInboundHandler, @unchecked Sendable {
             }
 
             for await chunk in stream {
+                guard !Task.isCancelled, channel.isActive else { return }
                 // Await each write. Fire-and-forget writes let a fast producer
                 // queue an entire large body in the channel's outbound buffer
                 // while a slow client drains it — memory grows by the full
@@ -256,6 +257,7 @@ final class NIOHTTPChannelHandler: ChannelInboundHandler, @unchecked Sendable {
                 }
             }
 
+            guard !Task.isCancelled, channel.isActive else { return }
             channel.writeAndFlush(HTTPResponsePart.end(nil), promise: nil)
         }
     }

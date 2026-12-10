@@ -32,12 +32,19 @@ final class NIOConnectionRegistry: @unchecked Sendable {
     private let logger: Logger
     private let lock = NIOLock()
     private var channels: [ObjectIdentifier: Channel] = [:]
-    private var tasks: [UUID: Task<Void, Never>] = [:]
+    private struct HandlerTask {
+        let channelID: ObjectIdentifier
+        let task: Task<Void, Never>
+    }
+    private var tasks: [UUID: HandlerTask] = [:]
     private var isQuiescing = false
 
     init(logger: Logger) {
         self.logger = logger
     }
+
+    /// Includes cancelled tasks until their operation has actually returned.
+    var taskCount: Int { lock.withLock { tasks.count } }
 
     /// Track `channel` until it closes. `false` once the quiesce has begun:
     /// the caller closes the channel instead of serving it.
@@ -51,34 +58,43 @@ final class NIOConnectionRegistry: @unchecked Sendable {
         guard accepted else { return false }
         channel.closeFuture.whenComplete { [weak self] _ in
             guard let self else { return }
-            lock.withLock { _ = channels.removeValue(forKey: id) }
+            let tasks = lock.withLock {
+                channels.removeValue(forKey: id)
+                return self.tasks.values.filter { $0.channelID == id }.map(\.task)
+            }
+            // Cancellation handlers may run synchronously and re-enter the
+            // registry. Keep cancellation outside the bookkeeping lock.
+            for task in tasks { task.cancel() }
         }
         return true
     }
 
-    /// Run `operation` as a tracked handler task. Refused once the quiesce has
-    /// begun: the connection is closing, there is nobody left to reply to.
-    func spawn(_ operation: @escaping @Sendable () async -> Void) {
+    /// Run `operation` until its channel closes. Keep the task tracked through
+    /// cancellation cleanup so shutdown still joins it before stopping the loops.
+    /// Refused after the channel closes or the whole-server quiesce begins.
+    func spawn(on channel: Channel, _ operation: @escaping @Sendable () async -> Void) {
         lock.withLock {
-            guard !isQuiescing else { return }
+            let channelID = ObjectIdentifier(channel)
+            guard !isQuiescing, channels[channelID] != nil, channel.isActive else { return }
             let id = UUID()
             // Created while holding the lock so the task is registered before
             // its self-removal can run.
-            tasks[id] = Task { [weak self] in
+            let task = Task { [weak self] in
                 await operation()
                 guard let self else { return }
                 lock.withLock { _ = tasks.removeValue(forKey: id) }
             }
+            tasks[id] = HandlerTask(channelID: channelID, task: task)
         }
     }
 
     /// Close every tracked connection, then cancel its handler tasks and wait
     /// for every one of them to finish.
     ///
-    /// Cancellation is what ends an SSE handler: its drain loop is parked on
-    /// the stream's next event, and the engine does not finish a stream whose
-    /// connection dropped — it retains it for a resume. Whatever a cancelled
-    /// task still writes fails on the closed channel, whose loop is still up.
+    /// Cancellation ends quiet custom streams, which have no engine-owned
+    /// registration to reconcile. MCP replay state is retained separately by
+    /// the engine. Whatever a cancelled task still writes fails on the closed
+    /// channel, whose loop is still up.
     ///
     /// The wait has no deadline. A task released early would still be able to
     /// touch its channel once it resumes — attach to its close future, write
@@ -90,7 +106,7 @@ final class NIOConnectionRegistry: @unchecked Sendable {
     func quiesce(slowHandlerWarningAfter warningDelay: TimeInterval) async {
         let (channels, tasks) = lock.withLock { () -> ([Channel], [Task<Void, Never>]) in
             isQuiescing = true
-            return (Array(self.channels.values), Array(self.tasks.values))
+            return (Array(self.channels.values), self.tasks.values.map(\.task))
         }
         for channel in channels {
             channel.close(promise: nil)
