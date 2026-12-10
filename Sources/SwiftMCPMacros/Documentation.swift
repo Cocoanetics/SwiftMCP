@@ -29,110 +29,18 @@ struct Documentation {
         self.instructions = instructionsDescription.isEmpty ? nil : instructionsDescription
     }
 
-    // MARK: - Line cleaning
-
-    /// Removes comment markers and extra whitespace from each line, leaving
-    /// only the textual content of the documentation.
-    private static func cleanDocumentationLines(from text: String) -> [String] {
-        let lines = text.components(separatedBy: .newlines)
-        var cleanedLines = [String]()
-        var previousLineWasEmpty = false
-        var inDocumentationBlock = false
-
-        for var line in lines {
-            line = line.trimmingCharacters(in: .whitespaces)
-
-            if line.isEmpty && !inDocumentationBlock {
-                continue
-            }
-
-            let cleanResult = cleanLine(line, inDocumentationBlock: &inDocumentationBlock)
-            guard cleanResult.shouldProcess else { continue }
-            line = cleanResult.line
-
-            if inDocumentationBlock && line.hasPrefix("*") {
-                line = line.dropFirst().trimmingCharacters(in: .whitespaces)
-            }
-
-            line = line.removingUnprintableCharacters
-
-            // For single-line documentation blocks with parameters, split into multiple lines
-            if cleanResult.isDocumentationLine && line.contains(" - Parameter ") {
-                if appendSplitParameters(line: line, into: &cleanedLines) {
-                    continue
-                }
-            }
-
-            if line.isEmpty {
-                if !previousLineWasEmpty {
-                    cleanedLines.append(line)
-                }
-            } else {
-                cleanedLines.append(line)
-            }
-            previousLineWasEmpty = line.isEmpty
-
-            if line.hasSuffix("*/") {
-                inDocumentationBlock = false
-            }
-        }
-
-        return cleanedLines
-    }
-
-    /// Strips comment markers (`///`, `/**`, `*/`) from a single line, updating
-    /// the multi-line block flag as appropriate.
-    private static func cleanLine(_ raw: String, inDocumentationBlock: inout Bool) -> CleanLineResult {
-        var line = raw
-        if line.hasPrefix("/**") {
-            inDocumentationBlock = true
-            line = line.replacingOccurrences(of: "/**", with: "")
-            if line.hasSuffix("*/") {
-                line = String(line.dropLast(2)).trimmingCharacters(in: .whitespaces)
-            }
-            return CleanLineResult(line: line, shouldProcess: true, isDocumentationLine: true)
-        }
-        if line.hasSuffix("*/") {
-            line = String(line.dropLast(2)).trimmingCharacters(in: .whitespaces)
-            let wasInBlock = inDocumentationBlock
-            inDocumentationBlock = false
-            return CleanLineResult(line: line, shouldProcess: wasInBlock, isDocumentationLine: wasInBlock)
-        }
-        if line.hasPrefix("///") {
-            line = line.dropFirst(3).trimmingCharacters(in: .whitespaces)
-            return CleanLineResult(line: line, shouldProcess: true, isDocumentationLine: true)
-        }
-        return CleanLineResult(
-            line: line,
-            shouldProcess: inDocumentationBlock,
-            isDocumentationLine: inDocumentationBlock
-        )
-    }
-
-    /// Splits a single-line block that contains multiple inline `- Parameter`
-    /// entries into separate lines. Returns true if a split occurred and the
-    /// caller should skip default appending.
-    private static func appendSplitParameters(line: String, into cleanedLines: inout [String]) -> Bool {
-        let parts = line.components(separatedBy: " - Parameter ")
-        guard parts.count > 1 else { return false }
-        cleanedLines.append(parts[0].trimmingCharacters(in: .whitespaces))
-        for paramPart in parts.dropFirst() {
-            cleanedLines.append("- Parameter " + paramPart.trimmingCharacters(in: .whitespaces))
-        }
-        return true
-    }
-
     // MARK: - Section parsing
 
     /// Walks the cleaned lines and populates the description, parameters, and
     /// returns sections.
-    private static func parseSections(from cleanedLines: [String]) -> ParsedDocumentation {
+    private static func parseSections(from cleanedLines: [CleanedLine]) -> ParsedDocumentation {
         var result = ParsedDocumentation()
         let state = ParsingState()
 
-        for line in cleanedLines {
+        for cleanedLine in cleanedLines {
+            let line = cleanedLine.text
             if line.hasPrefix("-") {
-                handleDashLine(line, state: state, result: &result)
+                handleDashLine(line, indent: cleanedLine.indent, state: state, result: &result)
             } else if state.inParametersSection && line.hasPrefix("  ") {
                 handleIndentedParameterLine(line, state: state, result: &result)
             } else {
@@ -146,10 +54,24 @@ struct Documentation {
 
     private static func handleDashLine(
         _ line: String,
+        indent: Int,
         state: ParsingState,
         result: inout ParsedDocumentation
     ) {
-        if handleSectionHeaderLine(line, state: state, result: &result) {
+        // A row indented below "- Parameters:" is always a parameter, even
+        // when its name collides with a section keyword such as
+        // "instructions" or "returns".
+        if state.inParametersSection,
+           let headerIndent = state.parametersHeaderIndent,
+           indent > headerIndent,
+           let param = parseSimpleParameterLine(from: line) {
+            flushCurrentParameter(state: state, result: &result)
+            state.currentParameterName = param.name
+            state.currentParameterLines = [param.description]
+            return
+        }
+
+        if handleSectionHeaderLine(line, indent: indent, state: state, result: &result) {
             return
         }
 
@@ -195,6 +117,7 @@ struct Documentation {
     /// line. Returns `true` when `line` was one of these headers.
     private static func handleSectionHeaderLine(
         _ line: String,
+        indent: Int,
         state: ParsingState,
         result: inout ParsedDocumentation
     ) -> Bool {
@@ -205,6 +128,7 @@ struct Documentation {
             state.inReturnsSection = false
             state.inInstructionsSection = false
             state.inParametersSection = true
+            state.parametersHeaderIndent = indent
             state.inOtherSection = false
             return true
         }
@@ -320,12 +244,6 @@ struct Documentation {
     }
 }
 
-private struct CleanLineResult {
-    var line: String
-    var shouldProcess: Bool
-    var isDocumentationLine: Bool
-}
-
 private struct ParsedDocumentation {
     var descriptionLines: [String] = []
     var parameters: [String: String] = [:]
@@ -339,6 +257,8 @@ private final class ParsingState {
     var inReturnsSection = false
     var inInstructionsSection = false
     var inParametersSection = false
+    /// Content indentation of the active "- Parameters:" header.
+    var parametersHeaderIndent: Int?
     var inOtherSection = false
 }
 

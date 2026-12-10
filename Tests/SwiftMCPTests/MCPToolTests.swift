@@ -354,3 +354,29 @@ func testUnicodeDocumentation() throws {
     }
     #expect(description == "How long to wait (1–600)")
 }
+
+// Test class with a parameter whose name collides with the Instructions section
+@MCPServer
+final class InstructionsParameterDocumentation {
+    /// Echo a value.
+    /// - Parameters:
+    ///   - before: Earlier parameter.
+    ///   - instructions: Optional instructions for the operation.
+    ///   - after: Later parameter.
+    @MCPTool
+    func echo(before: String, instructions: String, after: String) -> String {
+        return after
+    }
+}
+
+@Test("A parameter named instructions keeps later parameter descriptions")
+func testInstructionsParameterDocumentation() throws {
+    let metadata = try #require(InstructionsParameterDocumentation().mcpToolMetadata.first { $0.name == "echo" })
+    let descriptions = Dictionary(
+        uniqueKeysWithValues: metadata.parameters.map { ($0.name, $0.description) }
+    )
+    #expect(metadata.description == "Echo a value.")
+    #expect(descriptions["before"] == "Earlier parameter.")
+    #expect(descriptions["instructions"] == "Optional instructions for the operation.")
+    #expect(descriptions["after"] == "Later parameter.")
+}
