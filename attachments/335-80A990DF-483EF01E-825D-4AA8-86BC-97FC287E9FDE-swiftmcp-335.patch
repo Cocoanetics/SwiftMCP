@@ -1,0 +1,460 @@
+From c5aa8f265f42fc1075d3b1e5f9548d095f1c680f Mon Sep 17 00:00:00 2001
+From: Oliver Drobnik <oliver@cocoanetics.com>
+Date: Thu, 10 Dec 2026 14:01:40 +0100
+Subject: [PATCH] Keep parameters named like section keywords as parameters in
+ DocC parsing (#335)
+
+Record each documentation line's content indentation so a dash row nested
+under '- Parameters:' is always a parameter, even when named instructions,
+returns or parameters. Top-level section headers are unchanged.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../Documentation+LineCleaning.swift          | 133 ++++++++++++++++++
+ Sources/SwiftMCPMacros/Documentation.swift    | 126 +++--------------
+ Tests/SwiftMCPTests/MCPToolTests.swift        |  26 ++++
+ ...acroDocumentationSectionKeywordTests.swift |  75 ++++++++++
+ 4 files changed, 257 insertions(+), 103 deletions(-)
+ create mode 100644 Sources/SwiftMCPMacros/Documentation+LineCleaning.swift
+ create mode 100644 Tests/SwiftMCPTests/MacroDocumentationSectionKeywordTests.swift
+
+diff --git a/Sources/SwiftMCPMacros/Documentation+LineCleaning.swift b/Sources/SwiftMCPMacros/Documentation+LineCleaning.swift
+new file mode 100644
+index 0000000000000000000000000000000000000000..5ae33d33bb9b00b16069d675383f1d392040e71f
+--- /dev/null
++++ b/Sources/SwiftMCPMacros/Documentation+LineCleaning.swift
+@@ -0,0 +1,133 @@
++//
++//  Documentation+LineCleaning.swift
++//  SwiftMCP
++//
++
++import Foundation
++
++// MARK: - Line cleaning
++
++extension Documentation {
++    /// Removes comment markers and extra whitespace from each line, leaving
++    /// only the textual content of the documentation.
++    static func cleanDocumentationLines(from text: String) -> [CleanedLine] {
++        let lines = text.components(separatedBy: .newlines)
++        var cleanedLines = [CleanedLine]()
++        var previousLineWasEmpty = false
++        var inDocumentationBlock = false
++
++        for var line in lines {
++            let indent = contentIndent(of: line)
++            line = line.trimmingCharacters(in: .whitespaces)
++
++            if line.isEmpty && !inDocumentationBlock {
++                continue
++            }
++
++            let cleanResult = cleanLine(line, inDocumentationBlock: &inDocumentationBlock)
++            guard cleanResult.shouldProcess else { continue }
++            line = cleanResult.line
++
++            if inDocumentationBlock && line.hasPrefix("*") {
++                line = line.dropFirst().trimmingCharacters(in: .whitespaces)
++            }
++
++            line = line.removingUnprintableCharacters
++
++            // For single-line documentation blocks with parameters, split into multiple lines
++            if cleanResult.isDocumentationLine && line.contains(" - Parameter ") {
++                if appendSplitParameters(line: line, into: &cleanedLines) {
++                    continue
++                }
++            }
++
++            if line.isEmpty {
++                if !previousLineWasEmpty {
++                    cleanedLines.append(CleanedLine(text: line, indent: indent))
++                }
++            } else {
++                cleanedLines.append(CleanedLine(text: line, indent: indent))
++            }
++            previousLineWasEmpty = line.isEmpty
++
++            if line.hasSuffix("*/") {
++                inDocumentationBlock = false
++            }
++        }
++
++        return cleanedLines
++    }
++
++    /// Measures the indentation of a line's documentation content, i.e. the
++    /// whitespace after the `///` or `*` comment marker (or the raw leading
++    /// whitespace inside a `/** */` block without markers). Cleaning trims
++    /// this away, but it is what tells a nested `- Parameters:` row apart
++    /// from a top-level section header.
++    private static func contentIndent(of raw: String) -> Int {
++        let trimmed = raw.drop { $0 == " " || $0 == "\t" }
++        let content: Substring
++        if trimmed.hasPrefix("///") || trimmed.hasPrefix("/**") {
++            content = trimmed.dropFirst(3)
++        } else if trimmed.hasPrefix("*") && !trimmed.hasPrefix("*/") {
++            content = trimmed.dropFirst()
++        } else {
++            content = raw[...]
++        }
++        return content.prefix { $0 == " " || $0 == "\t" }.count
++    }
++
++    /// Strips comment markers (`///`, `/**`, `*/`) from a single line, updating
++    /// the multi-line block flag as appropriate.
++    private static func cleanLine(_ raw: String, inDocumentationBlock: inout Bool) -> CleanLineResult {
++        var line = raw
++        if line.hasPrefix("/**") {
++            inDocumentationBlock = true
++            line = line.replacingOccurrences(of: "/**", with: "")
++            if line.hasSuffix("*/") {
++                line = String(line.dropLast(2)).trimmingCharacters(in: .whitespaces)
++            }
++            return CleanLineResult(line: line, shouldProcess: true, isDocumentationLine: true)
++        }
++        if line.hasSuffix("*/") {
++            line = String(line.dropLast(2)).trimmingCharacters(in: .whitespaces)
++            let wasInBlock = inDocumentationBlock
++            inDocumentationBlock = false
++            return CleanLineResult(line: line, shouldProcess: wasInBlock, isDocumentationLine: wasInBlock)
++        }
++        if line.hasPrefix("///") {
++            line = line.dropFirst(3).trimmingCharacters(in: .whitespaces)
++            return CleanLineResult(line: line, shouldProcess: true, isDocumentationLine: true)
++        }
++        return CleanLineResult(
++            line: line,
++            shouldProcess: inDocumentationBlock,
++            isDocumentationLine: inDocumentationBlock
++        )
++    }
++
++    /// Splits a single-line block that contains multiple inline `- Parameter`
++    /// entries into separate lines. Returns true if a split occurred and the
++    /// caller should skip default appending.
++    private static func appendSplitParameters(line: String, into cleanedLines: inout [CleanedLine]) -> Bool {
++        let parts = line.components(separatedBy: " - Parameter ")
++        guard parts.count > 1 else { return false }
++        cleanedLines.append(CleanedLine(text: parts[0].trimmingCharacters(in: .whitespaces), indent: 0))
++        for paramPart in parts.dropFirst() {
++            let paramLine = "- Parameter " + paramPart.trimmingCharacters(in: .whitespaces)
++            cleanedLines.append(CleanedLine(text: paramLine, indent: 0))
++        }
++        return true
++    }
++}
++
++struct CleanedLine {
++    var text: String
++    /// Indentation of the content after the comment marker, before cleaning.
++    var indent: Int
++}
++
++private struct CleanLineResult {
++    var line: String
++    var shouldProcess: Bool
++    var isDocumentationLine: Bool
++}
+diff --git a/Sources/SwiftMCPMacros/Documentation.swift b/Sources/SwiftMCPMacros/Documentation.swift
+index cbad2a672b883e0fb18809d534650ee93be0f89f..699bdfb431d52efe066a4e67d4ec03c1a4b48212 100644
+--- a/Sources/SwiftMCPMacros/Documentation.swift
++++ b/Sources/SwiftMCPMacros/Documentation.swift
+@@ -29,110 +29,18 @@ struct Documentation {
+         self.instructions = instructionsDescription.isEmpty ? nil : instructionsDescription
+     }
+ 
+-    // MARK: - Line cleaning
+-
+-    /// Removes comment markers and extra whitespace from each line, leaving
+-    /// only the textual content of the documentation.
+-    private static func cleanDocumentationLines(from text: String) -> [String] {
+-        let lines = text.components(separatedBy: .newlines)
+-        var cleanedLines = [String]()
+-        var previousLineWasEmpty = false
+-        var inDocumentationBlock = false
+-
+-        for var line in lines {
+-            line = line.trimmingCharacters(in: .whitespaces)
+-
+-            if line.isEmpty && !inDocumentationBlock {
+-                continue
+-            }
+-
+-            let cleanResult = cleanLine(line, inDocumentationBlock: &inDocumentationBlock)
+-            guard cleanResult.shouldProcess else { continue }
+-            line = cleanResult.line
+-
+-            if inDocumentationBlock && line.hasPrefix("*") {
+-                line = line.dropFirst().trimmingCharacters(in: .whitespaces)
+-            }
+-
+-            line = line.removingUnprintableCharacters
+-
+-            // For single-line documentation blocks with parameters, split into multiple lines
+-            if cleanResult.isDocumentationLine && line.contains(" - Parameter ") {
+-                if appendSplitParameters(line: line, into: &cleanedLines) {
+-                    continue
+-                }
+-            }
+-
+-            if line.isEmpty {
+-                if !previousLineWasEmpty {
+-                    cleanedLines.append(line)
+-                }
+-            } else {
+-                cleanedLines.append(line)
+-            }
+-            previousLineWasEmpty = line.isEmpty
+-
+-            if line.hasSuffix("*/") {
+-                inDocumentationBlock = false
+-            }
+-        }
+-
+-        return cleanedLines
+-    }
+-
+-    /// Strips comment markers (`///`, `/**`, `*/`) from a single line, updating
+-    /// the multi-line block flag as appropriate.
+-    private static func cleanLine(_ raw: String, inDocumentationBlock: inout Bool) -> CleanLineResult {
+-        var line = raw
+-        if line.hasPrefix("/**") {
+-            inDocumentationBlock = true
+-            line = line.replacingOccurrences(of: "/**", with: "")
+-            if line.hasSuffix("*/") {
+-                line = String(line.dropLast(2)).trimmingCharacters(in: .whitespaces)
+-            }
+-            return CleanLineResult(line: line, shouldProcess: true, isDocumentationLine: true)
+-        }
+-        if line.hasSuffix("*/") {
+-            line = String(line.dropLast(2)).trimmingCharacters(in: .whitespaces)
+-            let wasInBlock = inDocumentationBlock
+-            inDocumentationBlock = false
+-            return CleanLineResult(line: line, shouldProcess: wasInBlock, isDocumentationLine: wasInBlock)
+-        }
+-        if line.hasPrefix("///") {
+-            line = line.dropFirst(3).trimmingCharacters(in: .whitespaces)
+-            return CleanLineResult(line: line, shouldProcess: true, isDocumentationLine: true)
+-        }
+-        return CleanLineResult(
+-            line: line,
+-            shouldProcess: inDocumentationBlock,
+-            isDocumentationLine: inDocumentationBlock
+-        )
+-    }
+-
+-    /// Splits a single-line block that contains multiple inline `- Parameter`
+-    /// entries into separate lines. Returns true if a split occurred and the
+-    /// caller should skip default appending.
+-    private static func appendSplitParameters(line: String, into cleanedLines: inout [String]) -> Bool {
+-        let parts = line.components(separatedBy: " - Parameter ")
+-        guard parts.count > 1 else { return false }
+-        cleanedLines.append(parts[0].trimmingCharacters(in: .whitespaces))
+-        for paramPart in parts.dropFirst() {
+-            cleanedLines.append("- Parameter " + paramPart.trimmingCharacters(in: .whitespaces))
+-        }
+-        return true
+-    }
+-
+     // MARK: - Section parsing
+ 
+     /// Walks the cleaned lines and populates the description, parameters, and
+     /// returns sections.
+-    private static func parseSections(from cleanedLines: [String]) -> ParsedDocumentation {
++    private static func parseSections(from cleanedLines: [CleanedLine]) -> ParsedDocumentation {
+         var result = ParsedDocumentation()
+         let state = ParsingState()
+ 
+-        for line in cleanedLines {
++        for cleanedLine in cleanedLines {
++            let line = cleanedLine.text
+             if line.hasPrefix("-") {
+-                handleDashLine(line, state: state, result: &result)
++                handleDashLine(line, indent: cleanedLine.indent, state: state, result: &result)
+             } else if state.inParametersSection && line.hasPrefix("  ") {
+                 handleIndentedParameterLine(line, state: state, result: &result)
+             } else {
+@@ -146,10 +54,24 @@ struct Documentation {
+ 
+     private static func handleDashLine(
+         _ line: String,
++        indent: Int,
+         state: ParsingState,
+         result: inout ParsedDocumentation
+     ) {
+-        if handleSectionHeaderLine(line, state: state, result: &result) {
++        // A row indented below "- Parameters:" is always a parameter, even
++        // when its name collides with a section keyword such as
++        // "instructions" or "returns".
++        if state.inParametersSection,
++           let headerIndent = state.parametersHeaderIndent,
++           indent > headerIndent,
++           let param = parseSimpleParameterLine(from: line) {
++            flushCurrentParameter(state: state, result: &result)
++            state.currentParameterName = param.name
++            state.currentParameterLines = [param.description]
++            return
++        }
++
++        if handleSectionHeaderLine(line, indent: indent, state: state, result: &result) {
+             return
+         }
+ 
+@@ -195,6 +117,7 @@ struct Documentation {
+     /// line. Returns `true` when `line` was one of these headers.
+     private static func handleSectionHeaderLine(
+         _ line: String,
++        indent: Int,
+         state: ParsingState,
+         result: inout ParsedDocumentation
+     ) -> Bool {
+@@ -205,6 +128,7 @@ struct Documentation {
+             state.inReturnsSection = false
+             state.inInstructionsSection = false
+             state.inParametersSection = true
++            state.parametersHeaderIndent = indent
+             state.inOtherSection = false
+             return true
+         }
+@@ -320,12 +244,6 @@ struct Documentation {
+     }
+ }
+ 
+-private struct CleanLineResult {
+-    var line: String
+-    var shouldProcess: Bool
+-    var isDocumentationLine: Bool
+-}
+-
+ private struct ParsedDocumentation {
+     var descriptionLines: [String] = []
+     var parameters: [String: String] = [:]
+@@ -339,6 +257,8 @@ private final class ParsingState {
+     var inReturnsSection = false
+     var inInstructionsSection = false
+     var inParametersSection = false
++    /// Content indentation of the active "- Parameters:" header.
++    var parametersHeaderIndent: Int?
+     var inOtherSection = false
+ }
+ 
+diff --git a/Tests/SwiftMCPTests/MCPToolTests.swift b/Tests/SwiftMCPTests/MCPToolTests.swift
+index a31adc9becbe27c5f9bd2d6e563af8652ee1acda..2be154b72ddd23c3fca39899f10b25a9e2d548da 100644
+--- a/Tests/SwiftMCPTests/MCPToolTests.swift
++++ b/Tests/SwiftMCPTests/MCPToolTests.swift
+@@ -354,3 +354,29 @@ func testUnicodeDocumentation() throws {
+     }
+     #expect(description == "How long to wait (1–600)")
+ }
++
++// Test class with a parameter whose name collides with the Instructions section
++@MCPServer
++final class InstructionsParameterDocumentation {
++    /// Echo a value.
++    /// - Parameters:
++    ///   - before: Earlier parameter.
++    ///   - instructions: Optional instructions for the operation.
++    ///   - after: Later parameter.
++    @MCPTool
++    func echo(before: String, instructions: String, after: String) -> String {
++        return after
++    }
++}
++
++@Test("A parameter named instructions keeps later parameter descriptions")
++func testInstructionsParameterDocumentation() throws {
++    let metadata = try #require(InstructionsParameterDocumentation().mcpToolMetadata.first { $0.name == "echo" })
++    let descriptions = Dictionary(
++        uniqueKeysWithValues: metadata.parameters.map { ($0.name, $0.description) }
++    )
++    #expect(metadata.description == "Echo a value.")
++    #expect(descriptions["before"] == "Earlier parameter.")
++    #expect(descriptions["instructions"] == "Optional instructions for the operation.")
++    #expect(descriptions["after"] == "Later parameter.")
++}
+diff --git a/Tests/SwiftMCPTests/MacroDocumentationSectionKeywordTests.swift b/Tests/SwiftMCPTests/MacroDocumentationSectionKeywordTests.swift
+new file mode 100644
+index 0000000000000000000000000000000000000000..c0956d89031fed632ac5b39bbcec0a02f9f9fbe7
+--- /dev/null
++++ b/Tests/SwiftMCPTests/MacroDocumentationSectionKeywordTests.swift
+@@ -0,0 +1,75 @@
++import Testing
++
++#if canImport(SwiftCompilerPlugin) && !os(iOS)
++
++// Note: on iOS the Documentation class from SwiftMCPMacros isn't available
++
++@testable import SwiftMCPMacros
++
++@Test("A parameter named like a section keyword stays a parameter")
++func testParameterNamedLikeSectionKeyword() {
++    let docText = """
++    /// Echo a value.
++    /// - Parameters:
++    ///   - before: Earlier parameter.
++    ///   - instructions: Optional instructions for the operation.
++    ///   - after: Later parameter.
++    """
++    let doc = Documentation(from: docText)
++    #expect(doc.description == "Echo a value.")
++    #expect(doc.parameters["before"] == "Earlier parameter.")
++    #expect(doc.parameters["instructions"] == "Optional instructions for the operation.")
++    #expect(doc.parameters["after"] == "Later parameter.")
++    #expect(doc.instructions == nil)
++
++    // Other section keywords used as parameter names, in a /** */ block.
++    let blockText = """
++    /**
++     Describes things.
++     - Parameters:
++       - returns: Whether to return early.
++       - parameters: Extra parameters.
++       - last: The last one.
++     - Returns: A value
++     */
++    """
++    let blockDoc = Documentation(from: blockText)
++    #expect(blockDoc.parameters["returns"] == "Whether to return early.")
++    #expect(blockDoc.parameters["parameters"] == "Extra parameters.")
++    #expect(blockDoc.parameters["last"] == "The last one.")
++    #expect(blockDoc.returns == "A value")
++
++    // Asterisk-prefixed block lines keep the same distinction.
++    let asteriskText = """
++    /**
++     * Desc.
++     * - Parameters:
++     *   - instructions: Param text.
++     *   - after: Later.
++     */
++    """
++    let asteriskDoc = Documentation(from: asteriskText)
++    #expect(asteriskDoc.parameters["instructions"] == "Param text.")
++    #expect(asteriskDoc.parameters["after"] == "Later.")
++    #expect(asteriskDoc.instructions == nil)
++}
++
++@Test("An instructions parameter and a real Instructions section coexist")
++func testInstructionsParameterWithInstructionsSection() {
++    let docText = """
++    /// Echo a value.
++    /// - Parameters:
++    ///   - instructions: Optional instructions for the operation.
++    ///   - after: Later parameter.
++    /// - Instructions: Always echo politely.
++    ///   - Never shout.
++    /// - Returns: The echoed value
++    """
++    let doc = Documentation(from: docText)
++    #expect(doc.parameters["instructions"] == "Optional instructions for the operation.")
++    #expect(doc.parameters["after"] == "Later parameter.")
++    #expect(doc.instructions == "Always echo politely. - Never shout.")
++    #expect(doc.returns == "The echoed value")
++}
++
++#endif
+-- 
+2.54.0 (Apple Git-157)
+
