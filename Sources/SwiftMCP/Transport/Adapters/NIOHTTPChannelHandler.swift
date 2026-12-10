@@ -217,6 +217,8 @@ final class NIOHTTPChannelHandler: ChannelInboundHandler, @unchecked Sendable {
             let fields = HTTPResponseDefaults.streaming(response.headerFields)
             let head = HTTPResponse(status: response.status, headerFields: fields)
             channel.writeAndFlush(HTTPResponsePart.head(head), promise: nil)
+            // Let the peer's FIN or RST close the channel while the stream is quiet.
+            channel.triggerUserOutboundEvent(StreamingResponseStarted(), promise: nil)
 
             if let registration {
                 let connection = NIOSSEConnection(channel: channel)
