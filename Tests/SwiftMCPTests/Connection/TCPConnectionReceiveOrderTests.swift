@@ -38,7 +38,7 @@ struct TCPConnectionReceiveOrderTests {
     }
 
     /// The stdio connection framed its reads the same way.
-    @Test("Lines written to a pipe in many chunks are read whole and in order")
+    @Test("Lines written to a pipe in many chunks are read whole and in order", .enabled(if: isStdioProcessSupported))
     func pipeLinesKeepTheirOrder() async throws {
         let expected = (1...2_000).map { #"{"jsonrpc":"2.0","method":"notifications/progress","params":{"n":\#($0)}}"# }
         let input = Pipe()
