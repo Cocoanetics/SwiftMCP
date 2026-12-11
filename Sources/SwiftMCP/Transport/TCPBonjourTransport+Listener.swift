@@ -64,10 +64,13 @@ extension TCPBonjourTransport {
                 domain: scope.domain,
                 txtRecord: NWTXTRecord(txtRecord.entries)
             )
+            let listenerID = ObjectIdentifier(listener)
             listener.serviceRegistrationUpdateHandler = { [weak self] change in
-                guard case .add(let endpoint) = change,
+                guard let self,
+                      case .add(let endpoint) = change,
                       case .service(let name, _, _, _) = endpoint else { return }
-                self?.resolvedInstanceName = name
+                self.resolvedInstanceName = name
+                Task { await self.state.markAdvertised(listener: listenerID) }
             }
         }
 
@@ -197,6 +200,7 @@ extension TCPBonjourTransport {
                 return
             }
             resolvedInstanceName = await registration.awaitResolvedName() ?? advertisedInstanceName
+            await state.markAdvertised(generation: generation)
             if attempt > 0 {
                 logger.info("Local-only Bonjour registration succeeded after \(attempt) retries.")
             }
