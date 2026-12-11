@@ -30,7 +30,7 @@ public final class StdioTransport: Transport, MCPTransport, Service, @unchecked 
 
     /// The dispatcher `serve` connects in the decoupled mode. `nil` until
     /// ``connect(to:)`` is called (and in the server-coupled mode).
-    private var dispatcher: (any MCPDispatcher)?
+    private(set) var dispatcher: (any MCPDispatcher)?
 
     /// Logger instance for logging transport activity.
     ///
@@ -60,19 +60,67 @@ public final class StdioTransport: Transport, MCPTransport, Service, @unchecked 
     /// written from different tasks, and a pipe write is atomic only up to `PIPE_BUF`.
     private let writeLock = NSLock()
 
+    /// How the decoupled mode dispatches requests; ``StdioDispatchPolicy/sequential``
+    /// unless chosen at construction. The server-coupled mode is always sequential.
+    public let dispatchPolicy: StdioDispatchPolicy
+
+    /// Reads the next stdin line without its newline, or `nil` at end-of-file.
+    private let readInputLine: @Sendable () -> String?
+
+    /// Where replies and notifications are written, one whole line per frame.
+    private let output: FileHandle
+
+    /// Runs the blocking line reads of the decoupled mode, keeping them off the
+    /// cooperative thread pool that concurrently dispatched requests run on.
+    private let readQueue = DispatchQueue(label: "com.cocoanetics.SwiftMCP.StdioTransport.read")
+
+    /// Requests dispatched off the read loop under
+    /// ``StdioDispatchPolicy/concurrentAfterInitialization(eofDrainTimeout:)``.
+    let inFlightRequests = StdioRequestTracker()
+
+    /// How long cancelled in-flight requests get to return before the read loop
+    /// stops waiting for them.
+    var cancellationGrace: TimeInterval = 5
+
     /// Initializes a server-coupled StdioTransport with the given MCP server.
     ///
     /// - Parameter server: The MCP server to expose over standard input/output.
     public init(server: MCPServer) {
         self.server = server
+        self.dispatchPolicy = .sequential
+        self.readInputLine = { readLine() }
+        self.output = .standardOutput
     }
 
     /// Initializes a decoupled StdioTransport with no server.
     ///
     /// Pass the transport to ``MCPServer/serve(over:gracefulShutdownSignals:logger:)``,
     /// which connects an ``MCPDispatcher`` and runs it.
-    public init() {
+    public convenience init() {
+        self.init(dispatchPolicy: .sequential)
+    }
+
+    /// Initializes a decoupled StdioTransport with no server and the given
+    /// request dispatch policy.
+    ///
+    /// - Parameter dispatchPolicy: Whether requests are handled one at a time
+    ///   (``StdioDispatchPolicy/sequential``) or concurrently once the session
+    ///   is initialized.
+    public convenience init(dispatchPolicy: StdioDispatchPolicy) {
+        self.init(dispatchPolicy: dispatchPolicy, input: { readLine() }, output: .standardOutput)
+    }
+
+    /// Initializes a decoupled StdioTransport over the given line source and
+    /// output, standing in for the process's stdin and stdout.
+    init(
+        dispatchPolicy: StdioDispatchPolicy,
+        input: @escaping @Sendable () -> String?,
+        output: FileHandle
+    ) {
         self.server = nil
+        self.dispatchPolicy = dispatchPolicy
+        self.readInputLine = input
+        self.output = output
     }
 
     /// Connects the dispatcher `serve` routes inbound stdin payloads through.
@@ -166,17 +214,20 @@ public final class StdioTransport: Transport, MCPTransport, Service, @unchecked 
     /// reply to stdout. Wire framing and decoding stay here; the gate and dispatch
     /// are the dispatcher's job.
     ///
-    /// Dispatch is in-order — a payload is fully handled before the next line is
-    /// read — so a client that pipes `initialize` and a follow-up together (a
-    /// scripted stdin) is never raced. (A tool that blocks on a server→client
-    /// round-trip therefore stalls a single stdio peer until it completes, exactly
-    /// as the server-coupled loop does.)
+    /// Dispatch is in-order by default — a payload is fully handled before the
+    /// next line is read — so a client that pipes `initialize` and a follow-up
+    /// together (a scripted stdin) is never raced. (A tool that blocks on a
+    /// server→client round-trip therefore stalls a single stdio peer until it
+    /// completes, exactly as the server-coupled loop does.) Under
+    /// ``StdioDispatchPolicy/concurrentAfterInitialization(eofDrainTimeout:)`` the
+    /// handshake still runs in order; only requests after it leave the loop.
     private func serveReadLoop() async throws {
         let session = Session(id: UUID())
         await session.setTransport(self)
         await session.work { _ in
+            var handshake = StdioHandshake()
             while await state.isCurrentlyRunning() {
-                guard let input = readLine() else {
+                guard let input = await nextInputLine() else {
                     // EOF: stdin was closed by the peer.
                     break
                 }
@@ -185,47 +236,36 @@ public final class StdioTransport: Transport, MCPTransport, Service, @unchecked 
                     continue
                 }
                 logger.trace("STDIN:\n\n\(input)")
-                await dispatchInbound(data)
+                await routeInbound(data, handshake: &handshake)
             }
         }
+        await settleInFlightRequests(session: session)
         // The connection is gone: its `events/stream` push streams end with it.
         await session.cancelEventStreams()
         await state.stop()
     }
 
-    /// Decodes one stdin payload and routes it through the dispatcher, writing any
-    /// reply to stdout.
-    private func dispatchInbound(_ data: Data) async {
-        guard let dispatcher else {
-            logger.error("Received stdio data before a dispatcher was connected")
-            return
-        }
-        do {
-            let messages = try JSONRPCMessage.decodeMessages(from: data)
-            let replies: [JSONRPCMessage]
-            if messages.count == 1 {
-                if let reply = await dispatcher.handle(messages[0]) {
-                    replies = [reply]
-                } else {
-                    replies = []
-                }
-            } else {
-                replies = await dispatcher.handle(messages)
+    /// Reads the next line on the read queue, in order.
+    private func nextInputLine() async -> String? {
+        await withCheckedContinuation { continuation in
+            readQueue.async { [readInputLine] in
+                continuation.resume(returning: readInputLine())
             }
-            guard !replies.isEmpty else { return }
-            try await send(replies)
-        } catch {
-            logger.error("Error handling stdio message: \(error)")
         }
     }
 
     /// Stops the transport.
     ///
-    /// This method stops processing input from stdin. Any pending input will be discarded.
+    /// This method stops processing input from stdin. Any pending input will be discarded,
+    /// and requests dispatched concurrently
+    /// (``StdioDispatchPolicy/concurrentAfterInitialization(eofDrainTimeout:)``) are cancelled.
     ///
     /// - Throws: An error if the transport fails to stop cleanly.
     public func stop() async throws {
         await state.stop()
+        // Requests dispatched concurrently are cancelled now rather than when the
+        // read loop next wakes, which a blocked stdin read may delay.
+        inFlightRequests.cancelAll()
     }
 
     // MARK: - Receiving
@@ -294,7 +334,7 @@ public final class StdioTransport: Transport, MCPTransport, Service, @unchecked 
         out.append(Data("\n".utf8))
 
         try writeLock.withLock {
-            try FileHandle.standardOutput.write(contentsOf: out)
+            try output.write(contentsOf: out)
         }
     }
 }
