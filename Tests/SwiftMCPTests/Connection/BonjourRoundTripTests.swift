@@ -198,6 +198,33 @@ struct BonjourAdvertisementReadinessTests {
         await #expect(throws: CancellationError.self) { try await state.waitUntilAdvertised() }
     }
 
+    @Test("Cancelling a waiter resumes it, so a time limit can end the wait")
+    func cancellationReleasesWaiter() async throws {
+        let (state, _) = try await runningState()
+        let waiter = Task { try await state.waitUntilAdvertised() }
+        await awaitWaiters(1, on: state)
+
+        waiter.cancel()
+        await #expect(throws: CancellationError.self) { try await waiter.value }
+        #expect(await state.pendingAdvertisementWaiters == 0)
+        // Only the cancelled waiter went; the transport still runs unadvertised.
+        #expect(await state.running() == true)
+        #expect(await state.isAdvertised == false)
+        await state.stop()
+    }
+
+    @Test("A task cancelled before it waits does not register a waiter")
+    func cancelledBeforeWaitingThrows() async throws {
+        let (state, _) = try await runningState()
+        let waiter = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            try await state.waitUntilAdvertised()
+        }
+        await #expect(throws: CancellationError.self) { try await waiter.value }
+        #expect(await state.pendingAdvertisementWaiters == 0)
+        await state.stop()
+    }
+
     @Test("A terminal failure is what stopped waiters see")
     func terminalFailureReachesWaiters() async throws {
         let (state, _) = try await runningState()

@@ -42,7 +42,7 @@ extension TCPBonjourTransport {
         /// Whether the current listener generation has published its advertisement
         /// and ``TCPBonjourTransport/resolvedInstanceName``.
         private(set) var isAdvertised = false
-        private var advertisementWaiters: [CheckedContinuation<Void, Error>] = []
+        private var advertisementWaiters: [UUID: CheckedContinuation<Void, Error>] = [:]
 
         /// How many callers are suspended in ``waitUntilAdvertised()``.
         var pendingAdvertisementWaiters: Int { advertisementWaiters.count }
@@ -109,7 +109,7 @@ extension TCPBonjourTransport {
             isAdvertised = false
             let waiters = advertisementWaiters
             advertisementWaiters.removeAll()
-            for waiter in waiters {
+            for waiter in waiters.values {
                 waiter.resume(throwing: terminalError ?? CancellationError())
             }
             if let continuation = runContinuation {
@@ -174,7 +174,7 @@ extension TCPBonjourTransport {
             isAdvertised = true
             let waiters = advertisementWaiters
             advertisementWaiters.removeAll()
-            for waiter in waiters {
+            for waiter in waiters.values {
                 waiter.resume()
             }
         }
@@ -184,13 +184,31 @@ extension TCPBonjourTransport {
         /// `start()` returns before the listener is ready, and the name is only
         /// known after mDNSResponder confirms the registration — on a loaded host
         /// that can be seconds later. This is the event to wait for, rather than a
-        /// guessed interval. Throws if the transport is not running, or stops first.
+        /// guessed interval. Throws if the transport is not running, or stops first,
+        /// and `CancellationError` if the waiting task is cancelled — a continuation
+        /// is not resumed by cancellation on its own, so a time limit could not
+        /// otherwise end a wait for an advertisement that never comes.
         func waitUntilAdvertised() async throws {
             if isAdvertised { return }
             guard isRunning else { throw terminalError ?? CancellationError() }
-            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-                advertisementWaiters.append(continuation)
+            let id = UUID()
+            try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                    // Cancelled before registering: the handler's removal finds
+                    // nothing under this id, so resume here instead.
+                    if Task.isCancelled {
+                        continuation.resume(throwing: CancellationError())
+                    } else {
+                        advertisementWaiters[id] = continuation
+                    }
+                }
+            } onCancel: {
+                Task { await self.cancelAdvertisementWaiter(id) }
             }
+        }
+
+        private func cancelAdvertisementWaiter(_ id: UUID) {
+            advertisementWaiters.removeValue(forKey: id)?.resume(throwing: CancellationError())
         }
 
         func setLocalRegistration(
