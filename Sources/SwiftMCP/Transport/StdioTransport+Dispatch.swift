@@ -61,20 +61,26 @@ extension StdioTransport {
     }
 
     /// Settles the requests still in flight once the read loop ended: after EOF
-    /// they get the policy's drain timeout to reply, then everything left is
-    /// cancelled (as `stop()` already did) and given a bounded grace to return.
+    /// they get the policy's drain timeout to reply; after `stop()` (or once
+    /// that timeout passed) everything left is cancelled and given a bounded
+    /// grace to return.
     func settleInFlightRequests(session: Session) async {
         guard case .concurrentAfterInitialization(let eofDrainTimeout) = dispatchPolicy else {
             return
         }
-        if await inFlightRequests.drain(timeout: eofDrainTimeout) {
+        let stopped = inFlightRequests.isClosed
+        if !stopped, await inFlightRequests.drain(timeout: eofDrainTimeout) {
             return
         }
-        logger.warning("Cancelling \(inFlightRequests.count) stdio request(s) still in flight after EOF")
-        // The client stopped sending: cancel the remaining requests and suppress
-        // their replies, which nobody awaits any more.
+        inFlightRequests.close()
+        guard inFlightRequests.count > 0 else { return }
+        logger.warning("Cancelling \(inFlightRequests.count) stdio request(s) still in flight")
+        // Nobody reads stdout replies any more: cancel the remaining requests,
+        // suppress their replies, and fail their server→client requests
+        // (`sampling`, `elicitation`, `roots`), whose waits cancellation alone
+        // does not end — no reply to them can arrive once stdin is gone.
         await session.disconnectRequests()
-        inFlightRequests.cancelAll()
+        await session.cancelAllWaitingTasks()
         if !(await inFlightRequests.drain(timeout: cancellationGrace)) {
             logger.error("\(inFlightRequests.count) stdio request(s) did not return after cancellation")
         }

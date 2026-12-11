@@ -172,5 +172,42 @@ struct StdioConcurrentDispatchTests {
 
         #expect(harness.output.replies(to: .string("running")) == 0)
     }
+
+    @Test("EOF fails a request's pending server→client round-trip so it unwinds")
+    func eofFailsPendingClientRequests() async {
+        let harness = StdioHarness(policy: .concurrentAfterInitialization(eofDrainTimeout: 0.05))
+        harness.start()
+        harness.sendHandshake()
+        harness.send(StdioHarness.request(id: "asking", method: "ask"))
+        await waitUntil("the server→client request") { harness.output.outboundRequestMethods == ["roots/list"] }
+
+        // No answer can come once stdin is closed; the round-trip must fail.
+        await harness.finish()
+
+        #expect(harness.dispatcher.index(of: "failed ask asking") != nil)
+        #expect(harness.output.replies(to: .string("asking")) == 0)
+        #expect(harness.transport.inFlightRequests.count == 0)
+    }
+
+    @Test("stop() admits no request read after it")
+    func stopRefusesLaterRequests() async throws {
+        let harness = StdioHarness(policy: .concurrentAfterInitialization(eofDrainTimeout: 60))
+        harness.start()
+        harness.sendHandshake()
+        await waitUntil("the session to be ready") {
+            harness.dispatcher.index(of: "notify notifications/initialized") != nil
+        }
+
+        // The read loop is blocked on stdin when stop() comes; the request it
+        // reads next arrives after shutdown began.
+        try await harness.transport.stop()
+        harness.send(StdioHarness.request(id: "late", method: "slow"))
+        await harness.finish()
+
+        #expect(harness.dispatcher.index(of: "enter slow late") == nil)
+        #expect(harness.output.replies(to: .string("late")) == 0)
+        #expect(harness.transport.inFlightRequests.count == 0)
+        #expect(harness.transport.inFlightRequests.spawn {} == false)
+    }
 }
 #endif

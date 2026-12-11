@@ -224,6 +224,7 @@ public final class StdioTransport: Transport, MCPTransport, Service, @unchecked 
     private func serveReadLoop() async throws {
         let session = Session(id: UUID())
         await session.setTransport(self)
+        inFlightRequests.open()
         await session.work { _ in
             var handshake = StdioHandshake()
             while await state.isCurrentlyRunning() {
@@ -231,6 +232,9 @@ public final class StdioTransport: Transport, MCPTransport, Service, @unchecked 
                     // EOF: stdin was closed by the peer.
                     break
                 }
+                // `stop()` may have come while the read was blocked; what it
+                // read then is pending input, discarded like the rest.
+                guard await state.isCurrentlyRunning() else { break }
                 guard !input.isEmpty, let data = input.data(using: .utf8) else {
                     // Blank or non-UTF8 line — skip and keep reading.
                     continue
@@ -264,8 +268,9 @@ public final class StdioTransport: Transport, MCPTransport, Service, @unchecked 
     public func stop() async throws {
         await state.stop()
         // Requests dispatched concurrently are cancelled now rather than when the
-        // read loop next wakes, which a blocked stdin read may delay.
-        inFlightRequests.cancelAll()
+        // read loop next wakes, which a blocked stdin read may delay; none is
+        // admitted after this.
+        inFlightRequests.close()
     }
 
     // MARK: - Receiving

@@ -87,6 +87,16 @@ final class OutputCollector: @unchecked Sendable {
     func replies(to id: JSONRPCID) -> Int {
         replyIDs.filter { $0 == id }.count
     }
+
+    /// The methods of the server→client requests written so far.
+    var outboundRequestMethods: [String] {
+        allLines.compactMap { line in
+            guard case .request(let request)? = try? JSONDecoder().decode(
+                JSONRPCMessage.self, from: Data(line.utf8)
+            ) else { return nil }
+            return request.method
+        }
+    }
 }
 
 /// Holds `slow` requests until the test releases them or they are cancelled.
@@ -173,6 +183,9 @@ final class BarrierDispatcher: MCPDispatcher, @unchecked Sendable {
         let tag = "\(request.method) \(Self.describe(request.id))"
         record("enter \(tag)")
         defer { record("exit \(tag)") }
+        if request.method == "ask" {
+            return await askClient(request.id, tag: tag)
+        }
         guard request.method == "slow" else {
             return .response(.init(id: request.id, result: .object([:])))
         }
@@ -189,6 +202,19 @@ final class BarrierDispatcher: MCPDispatcher, @unchecked Sendable {
         record("\(outcome) \(tag)")
         guard outcome == .released, !wasCancelled else { return nil }
         return .response(.init(id: id, result: .object([:])))
+    }
+
+    /// Makes a server→client `roots/list` round-trip, as a tool asking for
+    /// sampling or elicitation does, and replies once the client answered.
+    private func askClient(_ id: JSONRPCID, tag: String) async -> JSONRPCMessage? {
+        do {
+            _ = try await Session.current?.request(method: "roots/list")
+            record("answered \(tag)")
+            return .response(.init(id: id, result: .object([:])))
+        } catch {
+            record("failed \(tag)")
+            return nil
+        }
     }
 
     static func describe(_ id: JSONRPCID) -> String {

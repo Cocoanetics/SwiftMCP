@@ -32,30 +32,49 @@ public enum StdioDispatchPolicy: Sendable, Equatable {
 /// Tracks the requests a concurrent ``StdioTransport`` has in flight, so EOF
 /// and `stop()` can drain or cancel them instead of leaking them.
 ///
-/// Unlike ``ConnectionTaskTracker``, cancelling keeps the tasks registered until
+/// Unlike ``ConnectionTaskTracker``, closing keeps the tasks registered until
 /// they actually finish, so the transport can wait (bounded) for them to settle.
 final class StdioRequestTracker: @unchecked Sendable {
     private let lock = NSLock()
     private var tasks: [UUID: Task<Void, Never>] = [:]
+    private var closed = false
 
-    /// Spawns `operation` as a tracked task that removes itself when it finishes.
-    func spawn(_ operation: @escaping @Sendable () async -> Void) {
+    /// Admits requests again, as a read loop starts serving.
+    func open() {
+        lock.withLock { closed = false }
+    }
+
+    /// Spawns `operation` as a tracked task that removes itself when it
+    /// finishes. Returns `false`, running nothing, once the tracker is closed.
+    @discardableResult
+    func spawn(_ operation: @escaping @Sendable () async -> Void) -> Bool {
         lock.lock()
         defer { lock.unlock() }
+        guard !closed else { return false }
         let id = UUID()
         // Registered under the lock, so the task's self-removal cannot run first.
         tasks[id] = Task { [weak self] in
             await operation()
             self?.remove(id)
         }
+        return true
     }
 
-    /// Cancels every tracked task; each stays tracked until it returns.
-    func cancelAll() {
-        let pending = lock.withLock { Array(tasks.values) }
+    /// Refuses new requests and cancels every tracked task; each stays tracked
+    /// until it returns. Closing and admission share the lock, so no request
+    /// slips in uncancelled after this returns.
+    func close() {
+        let pending = lock.withLock {
+            closed = true
+            return Array(tasks.values)
+        }
         for task in pending {
             task.cancel()
         }
+    }
+
+    var isClosed: Bool {
+        lock.withLock { closed }
     }
 
     var count: Int {
