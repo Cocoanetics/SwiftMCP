@@ -134,7 +134,10 @@ struct BonjourRoundTripTests {
 
 /// The ordering #341 tripped over, driven step by step instead of by timing:
 /// a ready listener (port bound) is not yet an advertised one.
-@Suite("Bonjour advertisement readiness")
+///
+/// As above, the time limit only guards against a hang: a real transport whose
+/// advertisement never comes is cancelled, which releases the wait and runs teardown.
+@Suite("Bonjour advertisement readiness", .timeLimit(.minutes(1)))
 struct BonjourAdvertisementReadinessTests {
     /// A running state with a listener that is never started: the state machine
     /// only needs one to own.
