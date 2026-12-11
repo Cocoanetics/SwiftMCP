@@ -2,8 +2,8 @@
 //  LineFramerTests.swift
 //  SwiftMCP
 //
-//  The synchronous line assembler the TCP server transport runs on the
-//  connection's serial queue (#171 §4c). Ordering is what it exists for: a
+//  The synchronous line assembler the TCP server transport and the client
+//  connections run inside their serialized read callbacks (#171 §4c). Ordering is what it exists for: a
 //  JSON-RPC line routinely spans receive callbacks, and assembling across
 //  racing tasks reordered bytes and dropped the final unterminated line.
 //
@@ -47,30 +47,6 @@ struct LineFramerTests {
         let framer = LineFramer()
         #expect(framer.extractLines().isEmpty)
         #expect(framer.remainder() == nil)
-    }
-
-    @Test("Behavior matches the LineBuffer actor for the same byte stream")
-    func matchesLineBuffer() async {
-        let chunks = ["{\"jsonrpc\"", ":\"2.0\"}\n{\"id\":1", "}\ntail"]
-
-        let framer = LineFramer()
-        var framedLines: [String] = []
-        for chunk in chunks {
-            framer.append(Data(chunk.utf8))
-            framedLines.append(contentsOf: framer.extractLines())
-        }
-        let framedRemainder = framer.remainder()
-
-        let buffer = LineBuffer()
-        var bufferedLines: [String] = []
-        for chunk in chunks {
-            await buffer.append(Data(chunk.utf8))
-            bufferedLines.append(contentsOf: await buffer.processLines())
-        }
-        let bufferedRemainder = await buffer.getRemaining()
-
-        #expect(framedLines == bufferedLines)
-        #expect(framedRemainder == bufferedRemainder)
     }
 
     @Test("A newline right after an already searched prefix ends the line")

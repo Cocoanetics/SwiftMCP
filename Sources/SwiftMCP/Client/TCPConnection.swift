@@ -53,7 +53,6 @@ public final actor TCPConnection: StdioConnection {
 
     private let config: MCPServerTcpConfig
     private let logger = Logger(label: "com.cocoanetics.SwiftMCP.Client.TCPConnection")
-    private let lineBuffer = LineBuffer()
     private let queue = DispatchQueue(label: "com.cocoanetics.SwiftMCP.Client.TCPConnection")
 
     private var connection: NWConnection?
@@ -105,9 +104,8 @@ public final actor TCPConnection: StdioConnection {
                 return
             }
 
-            Task {
-                await self.receiveNext(connection: connection, continuation: continuation)
-            }
+            // One framer per stream; only the connection's queue touches it.
+            Self.receiveNext(connection: connection, framer: LineFramer(), continuation: continuation)
         }
     }
 
@@ -277,19 +275,22 @@ public final actor TCPConnection: StdioConnection {
         continuation.resume(with: result)
     }
 
-    private func receiveNext(
+    /// Frames lines inside the receive callbacks and yields them there.
+    ///
+    /// The callbacks run in order on the connection's serial queue. Hopping each
+    /// read into a task before framing it lost that order: a later read could be
+    /// framed first, so a reply overtook the progress notification sent before
+    /// it, and a line split across reads was spliced with another one.
+    private static func receiveNext(
         connection: NWConnection,
+        framer: LineFramer,
         continuation: AsyncThrowingStream<String, Error>.Continuation
-    ) async {
-        let lineBuffer = self.lineBuffer
+    ) {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 64 * 1024) { data, _, isComplete, error in
             if let data, !data.isEmpty {
-                Task {
-                    await lineBuffer.append(data)
-                    let lines = await lineBuffer.processLines()
-                    for line in lines {
-                        continuation.yield(line)
-                    }
+                framer.append(data)
+                for line in framer.extractLines() {
+                    continuation.yield(line)
                 }
             }
 
@@ -299,18 +300,14 @@ public final actor TCPConnection: StdioConnection {
             }
 
             if isComplete {
-                Task {
-                    if let remaining = await lineBuffer.getRemaining() {
-                        continuation.yield(remaining)
-                    }
-                    continuation.finish()
+                if let remaining = framer.remainder() {
+                    continuation.yield(remaining)
                 }
+                continuation.finish()
                 return
             }
 
-            Task {
-                await self.receiveNext(connection: connection, continuation: continuation)
-            }
+            receiveNext(connection: connection, framer: framer, continuation: continuation)
         }
     }
 }
