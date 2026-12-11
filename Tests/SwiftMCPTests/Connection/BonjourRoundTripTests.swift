@@ -139,103 +139,118 @@ struct BonjourRoundTripTests {
 /// advertisement never comes is cancelled, which releases the wait and runs teardown.
 @Suite("Bonjour advertisement readiness", .timeLimit(.minutes(1)))
 struct BonjourAdvertisementReadinessTests {
-    /// A running state with a listener that is never started: the state machine
-    /// only needs one to own.
-    private func runningState() async throws -> (TCPBonjourTransport.TransportState, UInt64) {
+    /// Runs `body` against a running state whose listener is never started (the
+    /// state machine only needs one to own), then always stops it. Stopping
+    /// releases any waiter a test spawned, so an early exit — a failed
+    /// expectation or the time limit's cancellation — leaves nothing parked.
+    private func withRunningState(
+        _ body: (TCPBonjourTransport.TransportState, UInt64) async throws -> Void
+    ) async throws {
         let state = TCPBonjourTransport.TransportState()
         let generation = await state.start(listener: try NWListener(using: .tcp))
-        return (state, generation)
+        do {
+            try await body(state, generation)
+        } catch {
+            await state.stop()
+            throw error
+        }
+        await state.stop()
     }
 
     /// Suspends until `count` callers wait on the advertisement. No clock: the
     /// waiter registers on the actor, so yielding until it shows up is exact.
-    private func awaitWaiters(_ count: Int, on state: TCPBonjourTransport.TransportState) async {
+    /// `Task.yield()` ignores cancellation, so check it here: if a waiter never
+    /// registers, the time limit's cancellation must end this loop with an error.
+    private func awaitWaiters(_ count: Int, on state: TCPBonjourTransport.TransportState) async throws {
         while await state.pendingAdvertisementWaiters < count {
+            try Task.checkCancellation()
             await Task.yield()
         }
     }
 
     @Test("A ready listener does not release waiters before the name is published")
     func readyIsNotAdvertised() async throws {
-        let (state, generation) = try await runningState()
-        _ = await state.listenerReady(generation: generation)
+        try await withRunningState { state, generation in
+            _ = await state.listenerReady(generation: generation)
 
-        let waiter = Task { try await state.waitUntilAdvertised() }
-        await awaitWaiters(1, on: state)
-        // The CI failure's state: listener ready, name not yet published.
-        #expect(await state.isAdvertised == false)
-        #expect(await state.pendingAdvertisementWaiters == 1)
+            let waiter = Task { try await state.waitUntilAdvertised() }
+            try await awaitWaiters(1, on: state)
+            // The CI failure's state: listener ready, name not yet published.
+            #expect(await state.isAdvertised == false)
+            #expect(await state.pendingAdvertisementWaiters == 1)
 
-        await state.markAdvertised(generation: generation)
-        try await waiter.value
-        #expect(await state.pendingAdvertisementWaiters == 0)
-        // Later callers return at once.
-        try await state.waitUntilAdvertised()
-        await state.stop()
+            await state.markAdvertised(generation: generation)
+            try await waiter.value
+            #expect(await state.pendingAdvertisementWaiters == 0)
+            // Later callers return at once.
+            try await state.waitUntilAdvertised()
+        }
     }
 
     @Test("A stale generation cannot vouch for the current listener")
     func staleGenerationIsIgnored() async throws {
-        let (state, generation) = try await runningState()
-        let current = try #require(
-            await state.replaceListener(try NWListener(using: .tcp), expectedGeneration: generation)
-        )
+        try await withRunningState { state, generation in
+            let current = try #require(
+                await state.replaceListener(try NWListener(using: .tcp), expectedGeneration: generation)
+            )
 
-        await state.markAdvertised(generation: generation)
-        #expect(await state.isAdvertised == false)
+            await state.markAdvertised(generation: generation)
+            #expect(await state.isAdvertised == false)
 
-        await state.markAdvertised(generation: current)
-        #expect(await state.isAdvertised == true)
-        await state.stop()
+            await state.markAdvertised(generation: current)
+            #expect(await state.isAdvertised == true)
+        }
     }
 
     @Test("Stopping releases waiters with an error instead of leaving them parked")
     func stopReleasesWaiters() async throws {
-        let (state, _) = try await runningState()
-        let waiter = Task { try await state.waitUntilAdvertised() }
-        await awaitWaiters(1, on: state)
+        try await withRunningState { state, _ in
+            let waiter = Task { try await state.waitUntilAdvertised() }
+            try await awaitWaiters(1, on: state)
 
-        await state.stop()
-        await #expect(throws: CancellationError.self) { try await waiter.value }
-        // Not running: waiting fails at once rather than hanging.
-        await #expect(throws: CancellationError.self) { try await state.waitUntilAdvertised() }
+            await state.stop()
+            await #expect(throws: CancellationError.self) { try await waiter.value }
+            // Not running: waiting fails at once rather than hanging.
+            await #expect(throws: CancellationError.self) { try await state.waitUntilAdvertised() }
+        }
     }
 
     @Test("Cancelling a waiter resumes it, so a time limit can end the wait")
     func cancellationReleasesWaiter() async throws {
-        let (state, _) = try await runningState()
-        let waiter = Task { try await state.waitUntilAdvertised() }
-        await awaitWaiters(1, on: state)
+        try await withRunningState { state, _ in
+            let waiter = Task { try await state.waitUntilAdvertised() }
+            try await awaitWaiters(1, on: state)
 
-        waiter.cancel()
-        await #expect(throws: CancellationError.self) { try await waiter.value }
-        #expect(await state.pendingAdvertisementWaiters == 0)
-        // Only the cancelled waiter went; the transport still runs unadvertised.
-        #expect(await state.running() == true)
-        #expect(await state.isAdvertised == false)
-        await state.stop()
+            waiter.cancel()
+            await #expect(throws: CancellationError.self) { try await waiter.value }
+            #expect(await state.pendingAdvertisementWaiters == 0)
+            // Only the cancelled waiter went; the transport still runs unadvertised.
+            #expect(await state.running() == true)
+            #expect(await state.isAdvertised == false)
+        }
     }
 
     @Test("A task cancelled before it waits does not register a waiter")
     func cancelledBeforeWaitingThrows() async throws {
-        let (state, _) = try await runningState()
-        let waiter = Task {
-            withUnsafeCurrentTask { $0?.cancel() }
-            try await state.waitUntilAdvertised()
+        try await withRunningState { state, _ in
+            let waiter = Task {
+                withUnsafeCurrentTask { $0?.cancel() }
+                try await state.waitUntilAdvertised()
+            }
+            await #expect(throws: CancellationError.self) { try await waiter.value }
+            #expect(await state.pendingAdvertisementWaiters == 0)
         }
-        await #expect(throws: CancellationError.self) { try await waiter.value }
-        #expect(await state.pendingAdvertisementWaiters == 0)
-        await state.stop()
     }
 
     @Test("A terminal failure is what stopped waiters see")
     func terminalFailureReachesWaiters() async throws {
-        let (state, _) = try await runningState()
-        let waiter = Task { try await state.waitUntilAdvertised() }
-        await awaitWaiters(1, on: state)
+        try await withRunningState { state, _ in
+            let waiter = Task { try await state.waitUntilAdvertised() }
+            try await awaitWaiters(1, on: state)
 
-        await state.failTerminally(TransportError.bindingFailed("listener died"))
-        await #expect(throws: TransportError.self) { try await waiter.value }
+            await state.failTerminally(TransportError.bindingFailed("listener died"))
+            await #expect(throws: TransportError.self) { try await waiter.value }
+        }
     }
 
     @Test("A real local-user transport publishes its name before it reports advertised")
