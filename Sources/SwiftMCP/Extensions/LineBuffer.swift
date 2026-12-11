@@ -1,6 +1,6 @@
 import Foundation
 
-/// Newline framing shared by ``LineBuffer`` and ``LineFramer``.
+/// Newline framing behind ``LineFramer``.
 ///
 /// A JSON-RPC message is a single line and can be large: a raw email returned as base64 runs
 /// to 100 MB. Each search for the next newline continues where the previous one stopped, so
@@ -62,38 +62,19 @@ struct LineAssembler {
     }
 }
 
-/// Buffers bytes to return full newline-delimited lines.
+/// Assembles newline-delimited lines for callers that are already serialized.
 ///
-/// Shared by both the client connections (`Client`) and the TCP server
-/// transport (`Server`), so it lives in the always-on core rather than behind
-/// a feature trait.
-actor LineBuffer {
-    private var assembler = LineAssembler()
-
-    func append(_ data: Data) {
-        assembler.append(data)
-    }
-
-    func processLines() -> [String] {
-        assembler.extractLines()
-    }
-
-    func getRemaining() -> String? {
-        assembler.remainder()
-    }
-}
-
-/// Synchronous sibling of ``LineBuffer`` for callers that are already serialized.
-///
-/// The TCP server transport assembles lines *inside* `NWConnection` receive
-/// callbacks, which all run on the connection's serial dispatch queue. Hopping
-/// each chunk into the `LineBuffer` actor would discard that ordering: two
-/// chunks race into the actor and can interleave mid-line, and the final
-/// unterminated line on EOF races the chunk that carried it. Assembling
-/// synchronously on the queue keeps the byte stream ordered by construction.
+/// The TCP server transport and the client's TCP and stdio connections assemble
+/// lines *inside* their read callbacks, which run one at a time in read order
+/// (an `NWConnection`'s serial queue, a `FileHandle`'s readability handler).
+/// Hopping each chunk into a task, or an actor, would discard that ordering:
+/// two chunks race and can be framed out of order or interleave mid-line, and
+/// the final unterminated line on EOF races the chunk that carried it.
+/// Assembling synchronously in the callback keeps the byte stream ordered by
+/// construction.
 ///
 /// `@unchecked Sendable` is sound only under that confinement: every call must
-/// come from the one serial queue the connection was started on.
+/// come from the one serial context that delivers the connection's reads.
 final class LineFramer: @unchecked Sendable {
     private var assembler = LineAssembler()
 

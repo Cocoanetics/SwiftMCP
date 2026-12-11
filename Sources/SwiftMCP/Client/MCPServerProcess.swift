@@ -9,7 +9,6 @@ public final actor MCPServerProcess: StdioConnection {
     private var inputHandle: FileHandle?
     private var outputHandle: FileHandle?
     private var errorHandle: FileHandle?
-    private let lineBuffer = LineBuffer()
 
     /// A sequence of newline-separated strings from the process output.
     public var lines: AsyncThrowingStream<String, Error> {
@@ -19,27 +18,23 @@ public final actor MCPServerProcess: StdioConnection {
                 return
             }
 
+            // Framed inside the handler, which runs for one read at a time: a task
+            // per read could frame a later read first and reorder or splice lines.
+            let framer = LineFramer()
             outHandle.readabilityHandler = { handle in
                 let data = handle.availableData
                 if data.isEmpty {
                     handle.readabilityHandler = nil
-
-                    Task {
-                        if let line = await self.lineBuffer.getRemaining() {
-                            continuation.yield(line)
-                        }
-                        continuation.finish()
+                    if let line = framer.remainder() {
+                        continuation.yield(line)
                     }
+                    continuation.finish()
                     return
                 }
 
-                Task {
-                    await self.lineBuffer.append(data)
-
-                    let lines = await self.lineBuffer.processLines()
-                    for line in lines {
-                        continuation.yield(line)
-                    }
+                framer.append(data)
+                for line in framer.extractLines() {
+                    continuation.yield(line)
                 }
             }
         }
