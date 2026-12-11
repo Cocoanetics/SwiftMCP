@@ -20,7 +20,8 @@ import Foundation
 import Network
 @testable import SwiftMCP
 
-@Suite("Bonjour round trip", .serialized)
+// The time limit only guards against a hang; readiness itself is awaited as an event.
+@Suite("Bonjour round trip", .serialized, .timeLimit(.minutes(1)))
 struct BonjourRoundTripTests {
     /// A name no other test run or real daemon on this machine will publish.
     private func uniqueBaseName() -> String {
@@ -29,10 +30,11 @@ struct BonjourRoundTripTests {
 
     /// Runs `body` against a started transport, then always tears it down.
     ///
-    /// Waits on the actual readiness signal — the registration being confirmed —
-    /// rather than sleeping a guessed interval. That is both faster and no longer
-    /// a race: a fixed sleep is either wasted time or an intermittent failure, and
-    /// on a loaded CI runner it is usually both.
+    /// Waits on the actual readiness signal — the advertisement being published,
+    /// resolved name included — rather than polling against a guessed deadline.
+    /// Readiness is listener-ready, then mDNSResponder's confirmation (or its
+    /// fallback); on a loaded CI runner that chain outran a 3 s poll, which then
+    /// fell through with the name still unset (#341).
     private func withTransport(
         scope: DiscoveryScope,
         _ body: (TCPBonjourTransport, String) async throws -> Void
@@ -41,12 +43,8 @@ struct BonjourRoundTripTests {
         let transport = TCPBonjourTransport(server: StructCalculator(), instanceName: base, scope: scope)
         try await transport.start()
 
-        let deadline = Date().addingTimeInterval(3)
-        while transport.resolvedInstanceName == nil, Date() < deadline {
-            try await Task.sleep(nanoseconds: 20_000_000)
-        }
-
         do {
+            try await transport.state.waitUntilAdvertised()
             try await body(transport, base)
         } catch {
             try? await transport.stop()
@@ -131,6 +129,101 @@ struct BonjourRoundTripTests {
             }
             await connection.stop()
         }
+    }
+}
+
+/// The ordering #341 tripped over, driven step by step instead of by timing:
+/// a ready listener (port bound) is not yet an advertised one.
+@Suite("Bonjour advertisement readiness")
+struct BonjourAdvertisementReadinessTests {
+    /// A running state with a listener that is never started: the state machine
+    /// only needs one to own.
+    private func runningState() async throws -> (TCPBonjourTransport.TransportState, UInt64) {
+        let state = TCPBonjourTransport.TransportState()
+        let generation = await state.start(listener: try NWListener(using: .tcp))
+        return (state, generation)
+    }
+
+    /// Suspends until `count` callers wait on the advertisement. No clock: the
+    /// waiter registers on the actor, so yielding until it shows up is exact.
+    private func awaitWaiters(_ count: Int, on state: TCPBonjourTransport.TransportState) async {
+        while await state.pendingAdvertisementWaiters < count {
+            await Task.yield()
+        }
+    }
+
+    @Test("A ready listener does not release waiters before the name is published")
+    func readyIsNotAdvertised() async throws {
+        let (state, generation) = try await runningState()
+        _ = await state.listenerReady(generation: generation)
+
+        let waiter = Task { try await state.waitUntilAdvertised() }
+        await awaitWaiters(1, on: state)
+        // The CI failure's state: listener ready, name not yet published.
+        #expect(await state.isAdvertised == false)
+        #expect(await state.pendingAdvertisementWaiters == 1)
+
+        await state.markAdvertised(generation: generation)
+        try await waiter.value
+        #expect(await state.pendingAdvertisementWaiters == 0)
+        // Later callers return at once.
+        try await state.waitUntilAdvertised()
+        await state.stop()
+    }
+
+    @Test("A stale generation cannot vouch for the current listener")
+    func staleGenerationIsIgnored() async throws {
+        let (state, generation) = try await runningState()
+        let current = try #require(
+            await state.replaceListener(try NWListener(using: .tcp), expectedGeneration: generation)
+        )
+
+        await state.markAdvertised(generation: generation)
+        #expect(await state.isAdvertised == false)
+
+        await state.markAdvertised(generation: current)
+        #expect(await state.isAdvertised == true)
+        await state.stop()
+    }
+
+    @Test("Stopping releases waiters with an error instead of leaving them parked")
+    func stopReleasesWaiters() async throws {
+        let (state, _) = try await runningState()
+        let waiter = Task { try await state.waitUntilAdvertised() }
+        await awaitWaiters(1, on: state)
+
+        await state.stop()
+        await #expect(throws: CancellationError.self) { try await waiter.value }
+        // Not running: waiting fails at once rather than hanging.
+        await #expect(throws: CancellationError.self) { try await state.waitUntilAdvertised() }
+    }
+
+    @Test("A terminal failure is what stopped waiters see")
+    func terminalFailureReachesWaiters() async throws {
+        let (state, _) = try await runningState()
+        let waiter = Task { try await state.waitUntilAdvertised() }
+        await awaitWaiters(1, on: state)
+
+        await state.failTerminally(TransportError.bindingFailed("listener died"))
+        await #expect(throws: TransportError.self) { try await waiter.value }
+    }
+
+    @Test("A real local-user transport publishes its name before it reports advertised")
+    func realTransportPublishesNameFirst() async throws {
+        let transport = TCPBonjourTransport(
+            server: StructCalculator(), instanceName: "SwiftMCPTest-\(UUID().uuidString.prefix(8))", scope: .localUser
+        )
+        try await transport.start()
+        do {
+            try await transport.state.waitUntilAdvertised()
+            #expect(transport.port != nil)
+            #expect(transport.resolvedInstanceName != nil)
+        } catch {
+            try? await transport.stop()
+            throw error
+        }
+        try await transport.stop()
+        #expect(await transport.state.isAdvertised == false)
     }
 }
 #endif

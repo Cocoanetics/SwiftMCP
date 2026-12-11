@@ -39,6 +39,14 @@ extension TCPBonjourTransport {
         private var localRegistration: LocalOnlyRegistration?
         private(set) var retryAttempt: Int = 0
 
+        /// Whether the current listener generation has published its advertisement
+        /// and ``TCPBonjourTransport/resolvedInstanceName``.
+        private(set) var isAdvertised = false
+        private var advertisementWaiters: [CheckedContinuation<Void, Error>] = []
+
+        /// How many callers are suspended in ``waitUntilAdvertised()``.
+        var pendingAdvertisementWaiters: Int { advertisementWaiters.count }
+
         /// The unrecoverable failure that stopped the transport, if any.
         /// Rethrown by ``waitUntilStopped()`` so `run()` surfaces it instead of
         /// parking forever on a transport that can no longer accept anything.
@@ -57,6 +65,7 @@ extension TCPBonjourTransport {
             isRunning = true
             retryAttempt = 0
             terminalError = nil  // a restarted transport must not rethrow a stale failure
+            isAdvertised = false
             cancelRetryTask()
             localRegistration?.stop()
             localRegistration = nil
@@ -72,6 +81,7 @@ extension TCPBonjourTransport {
             listener?.cancel()
             localRegistration?.stop()
             localRegistration = nil
+            isAdvertised = false
             generation += 1
             self.listener = newListener
             return generation
@@ -96,6 +106,12 @@ extension TCPBonjourTransport {
                 entry.tasks.cancelAll()
             }
             connections.removeAll()
+            isAdvertised = false
+            let waiters = advertisementWaiters
+            advertisementWaiters.removeAll()
+            for waiter in waiters {
+                waiter.resume(throwing: terminalError ?? CancellationError())
+            }
             if let continuation = runContinuation {
                 runContinuation = nil
                 continuation.resume()
@@ -137,6 +153,44 @@ extension TCPBonjourTransport {
             retryAttempt = 0
             cancelRetryTask()
             return listener?.port?.rawValue
+        }
+
+        /// Records that the given listener generation has published its
+        /// advertisement, and resumes everyone waiting for it. A no-op for a
+        /// stale generation, so a replaced listener cannot vouch for its successor.
+        func markAdvertised(generation listenerGen: UInt64) {
+            guard listenerGen == generation, isRunning else { return }
+            resumeAdvertisementWaiters()
+        }
+
+        /// As ``markAdvertised(generation:)``, for the `NWListener` registration
+        /// callback, which only knows the listener it was installed on.
+        func markAdvertised(listener advertising: ObjectIdentifier) {
+            guard let listener, ObjectIdentifier(listener) == advertising, isRunning else { return }
+            resumeAdvertisementWaiters()
+        }
+
+        private func resumeAdvertisementWaiters() {
+            isAdvertised = true
+            let waiters = advertisementWaiters
+            advertisementWaiters.removeAll()
+            for waiter in waiters {
+                waiter.resume()
+            }
+        }
+
+        /// Suspends until the running transport has published its advertisement.
+        ///
+        /// `start()` returns before the listener is ready, and the name is only
+        /// known after mDNSResponder confirms the registration — on a loaded host
+        /// that can be seconds later. This is the event to wait for, rather than a
+        /// guessed interval. Throws if the transport is not running, or stops first.
+        func waitUntilAdvertised() async throws {
+            if isAdvertised { return }
+            guard isRunning else { throw terminalError ?? CancellationError() }
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                advertisementWaiters.append(continuation)
+            }
         }
 
         func setLocalRegistration(
