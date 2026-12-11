@@ -149,6 +149,14 @@ not the boundary, determines its concurrency:
   round-trip mid-call. Compliant clients wait for the `initialize` reply before
   sending more, so pre-init ordering isn't a concern in practice.
 
+Stdio can opt into both: `StdioTransport(dispatchPolicy: .concurrentAfterInitialization())`
+keeps reading and the handshake in order, and once `initialize` succeeded and
+`notifications/initialized` arrived, runs each request as its own tracked task.
+Notifications — `notifications/cancelled` included — stay in order on the read
+loop, so a cancellation reaches the request it names without waiting behind it.
+At end-of-file in-flight requests get a bounded drain before they are cancelled;
+`stop()` cancels them at once. See ``StdioDispatchPolicy``.
+
 ## Writing a transport
 
 A transport stores the dispatcher, reads its wire, binds the session, and calls
