@@ -224,7 +224,7 @@ public final class StdioTransport: Transport, MCPTransport, Service, @unchecked 
     private func serveReadLoop() async throws {
         let session = Session(id: UUID())
         await session.setTransport(self)
-        inFlightRequests.open()
+        inFlightRequests.open(session: session)
         await session.work { _ in
             var handshake = StdioHandshake()
             while await state.isCurrentlyRunning() {
@@ -243,7 +243,8 @@ public final class StdioTransport: Transport, MCPTransport, Service, @unchecked 
                 await routeInbound(data, handshake: &handshake)
             }
         }
-        await settleInFlightRequests(session: session)
+        await settleInFlightRequests()
+        inFlightRequests.detachSession()
         // The connection is gone: its `events/stream` push streams end with it.
         await session.cancelEventStreams()
         await state.stop()
@@ -270,7 +271,9 @@ public final class StdioTransport: Transport, MCPTransport, Service, @unchecked 
         // Requests dispatched concurrently are cancelled now rather than when the
         // read loop next wakes, which a blocked stdin read may delay; none is
         // admitted after this.
-        inFlightRequests.close()
+        if case .concurrentAfterInitialization = dispatchPolicy {
+            await abandonInFlightRequests()
+        }
     }
 
     // MARK: - Receiving

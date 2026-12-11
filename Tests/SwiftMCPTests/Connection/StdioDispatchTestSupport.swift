@@ -200,7 +200,14 @@ final class BarrierDispatcher: MCPDispatcher, @unchecked Sendable {
         }
         let wasCancelled = await session?.unregisterInFlightRequest(id: id) ?? false
         record("\(outcome) \(tag)")
-        guard outcome == .released, !wasCancelled else { return nil }
+        // Like the real server: a request cancelled through its session has its
+        // reply suppressed; a bare task cancellation becomes an error reply.
+        if wasCancelled {
+            return nil
+        }
+        guard outcome == .released else {
+            return .errorResponse(.init(id: id, error: .init(code: -32603, message: "Request cancelled")))
+        }
         return .response(.init(id: id, result: .object([:])))
     }
 
@@ -249,6 +256,11 @@ final class StdioHarness: @unchecked Sendable {
     }
 
     var hasReturned: Bool { lock.withLock { returned } }
+
+    /// Cancels the task running `run()`.
+    func cancelRun() {
+        lock.withLock { runTask }?.cancel()
+    }
 
     func start() {
         let transport = transport

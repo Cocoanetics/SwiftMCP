@@ -209,5 +209,40 @@ struct StdioConcurrentDispatchTests {
         #expect(harness.transport.inFlightRequests.count == 0)
         #expect(harness.transport.inFlightRequests.spawn {} == false)
     }
+
+    @Test("stop() fails a request's pending server→client round-trip while stdin is open")
+    func stopFailsPendingClientRequests() async throws {
+        let harness = StdioHarness(policy: .concurrentAfterInitialization(eofDrainTimeout: 60))
+        harness.start()
+        harness.sendHandshake()
+        harness.send(StdioHarness.request(id: "asking", method: "ask"))
+        await waitUntil("the server→client request") { harness.output.outboundRequestMethods == ["roots/list"] }
+
+        // stdin stays open: the read loop is blocked, so stop() itself must settle it.
+        try await harness.transport.stop()
+        await waitUntil("the round-trip to fail") { harness.dispatcher.index(of: "failed ask asking") != nil }
+        await waitUntil("the request task to finish") { harness.transport.inFlightRequests.count == 0 }
+        await harness.finish()
+
+        #expect(harness.output.replies(to: .string("asking")) == 0)
+    }
+
+    @Test("Cancelling run() while it drains at EOF stops waiting")
+    func cancelledDrainStopsWaiting() async {
+        let harness = StdioHarness(policy: .concurrentAfterInitialization(eofDrainTimeout: 60))
+        harness.start()
+        harness.sendHandshake()
+        harness.send(StdioHarness.request(id: "held", method: "slow"))
+        await waitUntil("the request to be held") { harness.dispatcher.barrier.held == [.string("held")] }
+
+        // Without a cancellation-aware drain, run() would wait out the 60 s timeout.
+        harness.closeInput()
+        harness.cancelRun()
+        await waitUntil("run() to return") { harness.hasReturned }
+        await waitUntil("the request to be cancelled") { harness.dispatcher.index(of: "cancelled slow held") != nil }
+        await harness.finish()
+
+        #expect(harness.output.replies(to: .string("held")) == 0)
+    }
 }
 #endif

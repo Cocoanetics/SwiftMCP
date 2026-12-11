@@ -62,28 +62,37 @@ extension StdioTransport {
 
     /// Settles the requests still in flight once the read loop ended: after EOF
     /// they get the policy's drain timeout to reply; after `stop()` (or once
-    /// that timeout passed) everything left is cancelled and given a bounded
+    /// that timeout passed) everything left is abandoned and given a bounded
     /// grace to return.
-    func settleInFlightRequests(session: Session) async {
+    func settleInFlightRequests() async {
         guard case .concurrentAfterInitialization(let eofDrainTimeout) = dispatchPolicy else {
             return
         }
-        let stopped = inFlightRequests.isClosed
-        if !stopped, await inFlightRequests.drain(timeout: eofDrainTimeout) {
+        if !inFlightRequests.isClosed, await inFlightRequests.drain(timeout: eofDrainTimeout) {
             return
         }
-        inFlightRequests.close()
-        guard inFlightRequests.count > 0 else { return }
-        logger.warning("Cancelling \(inFlightRequests.count) stdio request(s) still in flight")
-        // Nobody reads stdout replies any more: cancel the remaining requests,
-        // suppress their replies, and fail their server→client requests
-        // (`sampling`, `elicitation`, `roots`), whose waits cancellation alone
-        // does not end — no reply to them can arrive once stdin is gone.
-        await session.disconnectRequests()
-        await session.cancelAllWaitingTasks()
+        if inFlightRequests.count > 0 {
+            logger.warning("Cancelling \(inFlightRequests.count) stdio request(s) still in flight")
+        }
+        await abandonInFlightRequests()
         if !(await inFlightRequests.drain(timeout: cancellationGrace)) {
             logger.error("\(inFlightRequests.count) stdio request(s) did not return after cancellation")
         }
+    }
+
+    /// Refuses new requests, then cancels the ones in flight.
+    ///
+    /// The session is disconnected *before* any task is cancelled, so a request
+    /// that turns its cancellation into an error reply finds itself cancelled
+    /// and suppresses that reply. Its server→client requests (`sampling`,
+    /// `elicitation`, `roots`) are failed too: task cancellation alone does not
+    /// end those waits, and no answer to them is coming. Idempotent.
+    func abandonInFlightRequests() async {
+        if let session = inFlightRequests.closeAdmission() {
+            await session.disconnectRequests()
+            await session.cancelAllWaitingTasks()
+        }
+        inFlightRequests.cancelAll()
     }
 }
 #endif
