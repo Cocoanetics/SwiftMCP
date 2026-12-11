@@ -142,7 +142,7 @@ extension SessionManager {
 
     /// Register a live connection for a specific stream.
     ///
-    /// `connection` is true when this bind was logged at info. Captured before
+    /// `connection` is true when this bind was logged as a connection. Captured before
     /// the activity touch, which suspends: a stream can finish during that await,
     /// and the caller still has to know not to log a request-stream registration.
     func register(
@@ -233,7 +233,7 @@ extension SessionManager {
 
         hub.finish(streamID: streamID)
         // The response has ended. The TCP connection often stays up (`keep-alive`),
-        // so this is the removal the info log has to record — not a later socket close.
+        // so this is the removal the connection log has to record — not a later socket close.
         retireAnnouncedConnection(streamID, remember: true)
 
         if meta.kind.isGeneral {

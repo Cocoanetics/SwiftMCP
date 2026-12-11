@@ -65,7 +65,7 @@ actor SessionManager {
     /// the connection, and chooses the log level, only after the route returns.
     internal var eventPushStreamIDs: Set<UUID> = []
 
-    /// Bound streams whose registration was logged at info. Cleared when the
+    /// Bound streams whose registration was logged as a connection. Cleared when the
     /// matching removal is logged, which may be while the TCP connection stays
     /// up (`Connection: keep-alive`).
     internal var announcedConnectionIDs: Set<UUID> = []
@@ -75,10 +75,10 @@ actor SessionManager {
     internal var retiredConnectionIDs: Set<UUID> = []
     private let retiredConnectionLimit = 1024
 
-    /// Info log for a connection bind. Runs synchronously inside the actor, so
+    /// Debug log for a connection bind. Runs synchronously inside the actor, so
     /// it cannot land after the matching removal.
     private let onConnectionRegistered: (@Sendable (Int) -> Void)?
-    /// Info log for a connection ending. Same ordering constraint as the bind.
+    /// Debug log for a connection ending. Same ordering constraint as the bind.
     private let onConnectionRemoved: (@Sendable (Int) -> Void)?
 
     init(
