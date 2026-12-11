@@ -30,6 +30,9 @@ final class NIOHTTPChannelHandler: ChannelInboundHandler, @unchecked Sendable {
     /// whether a `.streaming` state still belongs to *its* request or to a
     /// pipelined successor.
     private var requestGeneration = 0
+    /// The generation whose streaming response started while its request body
+    /// was still arriving; its request end arms the peer-closure read.
+    private var earlyStreamGeneration: Int?
     private let engine: any MCPHTTPEngine
     private let logger: Logger
     private let connections: NIOConnectionRegistry
@@ -121,8 +124,7 @@ final class NIOHTTPChannelHandler: ChannelInboundHandler, @unchecked Sendable {
 
         // END — finish the stream
         case (.end, .streaming(_, let body, _)):
-            defer { requestState = .idle }
-            body.finish()
+            finishRequest(context: context, body: body)
 
         // Rejection / unexpected states
         case (.body, .rejected), (.end, .rejected):
@@ -131,6 +133,15 @@ final class NIOHTTPChannelHandler: ChannelInboundHandler, @unchecked Sendable {
             logger.warning("Received unexpected body without a valid head")
         case (.end, .idle):
             logger.warning("Received end without prior request state")
+        }
+    }
+
+    private func finishRequest(context: ChannelHandlerContext, body: InboundBodyBuffer) {
+        defer { requestState = .idle }
+        body.finish()
+        if earlyStreamGeneration == requestGeneration {
+            earlyStreamGeneration = nil
+            context.triggerUserOutboundEvent(StreamingResponseStarted(), promise: nil)
         }
     }
 
@@ -162,7 +173,7 @@ final class NIOHTTPChannelHandler: ChannelInboundHandler, @unchecked Sendable {
                 await Self.reconcileDiscardedResponse(response, engine: engine)
                 return
             }
-            await self.writeEngineResponse(response, to: channel, engine: engine)
+            await self.writeEngineResponse(response, to: channel, engine: engine, generation: generation)
             // A handler that responded without consuming its body to the end
             // leaves the connection unresynchronizable (and, with reads
             // paused at the watermark, wedged). Close it — but only when the
@@ -199,7 +210,8 @@ final class NIOHTTPChannelHandler: ChannelInboundHandler, @unchecked Sendable {
     private func writeEngineResponse(
         _ response: EngineResponse,
         to channel: Channel,
-        engine: any MCPHTTPEngine
+        engine: any MCPHTTPEngine,
+        generation: Int
     ) async {
         switch response.body {
         case .buffered(let data):
@@ -217,6 +229,8 @@ final class NIOHTTPChannelHandler: ChannelInboundHandler, @unchecked Sendable {
             let fields = HTTPResponseDefaults.streaming(response.headerFields)
             let head = HTTPResponse(status: response.status, headerFields: fields)
             channel.writeAndFlush(HTTPResponsePart.head(head), promise: nil)
+            // Let the peer's FIN or RST close the channel while the stream is quiet.
+            channel.eventLoop.execute { self.watchForPeerClosure(of: generation, on: channel) }
 
             if let registration {
                 let connection = NIOSSEConnection(channel: channel)
@@ -259,6 +273,18 @@ final class NIOHTTPChannelHandler: ChannelInboundHandler, @unchecked Sendable {
 
             guard !Task.isCancelled, channel.isActive else { return }
             channel.writeAndFlush(HTTPResponsePart.end(nil), promise: nil)
+        }
+    }
+
+    /// Arms ``StreamingPeerClosureHandler``'s read for a started stream once its
+    /// request is complete. Until then reads still pass the pipeline handler,
+    /// paced by the body's own backpressure, so the request end arms it instead.
+    private func watchForPeerClosure(of generation: Int, on channel: Channel) {
+        guard channel.isActive, generation == requestGeneration else { return }
+        if case .streaming = requestState {
+            earlyStreamGeneration = generation
+        } else {
+            channel.triggerUserOutboundEvent(StreamingResponseStarted(), promise: nil)
         }
     }
 

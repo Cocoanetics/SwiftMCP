@@ -78,18 +78,7 @@ final class NIOHTTPServerAdapter: @unchecked Sendable {
                 guard connections.register(channel) else {
                     return channel.close()
                 }
-                return channel.pipeline.configureHTTPServerPipeline().flatMap {
-                    channel.pipeline.addHandler(HTTPLogger())
-                }.flatMap {
-                    // Translate NIO's HTTP/1 request/response parts to and from
-                    // swift-http-types so the channel handler works in
-                    // HTTPRequest / HTTPResponse / HTTPFields directly.
-                    channel.pipeline.addHandler(HTTP1ToHTTPServerCodec(secure: false))
-                }.flatMap {
-                    channel.pipeline.addHandler(
-                        NIOHTTPChannelHandler(engine: engine, logger: logger, connections: connections)
-                    )
-                }
+                return Self.configurePipeline(of: channel, engine: engine, logger: logger, connections: connections)
             }
             .childChannelOption(ChannelOptions.socketOption(.so_reuseaddr), value: 1)
             .childChannelOption(ChannelOptions.maxMessagesPerRead, value: 16)
@@ -129,6 +118,30 @@ final class NIOHTTPServerAdapter: @unchecked Sendable {
                 logger.error("Server error: \(error)")
                 throw TransportError.bindingFailed(error.localizedDescription)
             }
+        }
+    }
+
+    private static func configurePipeline(
+        of channel: Channel,
+        engine: any MCPHTTPEngine,
+        logger: Logger,
+        connections: NIOConnectionRegistry
+    ) -> EventLoopFuture<Void> {
+        // Below the pipeline handler, whose swallowed reads would hide
+        // a streaming response's peer closure on Darwin.
+        channel.pipeline.addHandler(StreamingPeerClosureHandler()).flatMap {
+            channel.pipeline.configureHTTPServerPipeline()
+        }.flatMap {
+            channel.pipeline.addHandler(HTTPLogger())
+        }.flatMap {
+            // Translate NIO's HTTP/1 request/response parts to and from
+            // swift-http-types so the channel handler works in
+            // HTTPRequest / HTTPResponse / HTTPFields directly.
+            channel.pipeline.addHandler(HTTP1ToHTTPServerCodec(secure: false))
+        }.flatMap {
+            channel.pipeline.addHandler(
+                NIOHTTPChannelHandler(engine: engine, logger: logger, connections: connections)
+            )
         }
     }
 
