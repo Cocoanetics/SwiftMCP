@@ -6,7 +6,7 @@ import Testing
 /// Every modern request opens an SSE stream for its reply, so counting all bound
 /// streams counts requests. A connection is a stream the client holds open — a
 /// GET stream, a `subscriptions/listen` stream, or an `events/stream` push stream —
-/// and only those are logged at info and counted as open connections.
+/// and only those are logged as connections and counted as open connections.
 @Suite("Connection stream count")
 struct ConnectionStreamCountTests {
     @Test func onlyHeldOpenStreamsCountAsConnections() async throws {
@@ -192,7 +192,7 @@ struct ConnectionStreamCountTests {
     }
 }
 
-/// The info-log callbacks ``HTTPSSETransport`` installs on ``SessionManager``.
+/// The connection-log callbacks ``HTTPSSETransport`` installs on ``SessionManager``.
 private final class ConnectionLog: @unchecked Sendable {
     struct Snapshot {
         var registered: [Int]

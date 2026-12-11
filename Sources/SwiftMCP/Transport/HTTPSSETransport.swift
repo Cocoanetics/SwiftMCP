@@ -314,7 +314,7 @@ public final class HTTPSSETransport: Transport, MCPTransport, Service, MCPHTTPEn
         ) else {
             return nil
         }
-        // A held-open stream logs its own info line from `register`, before that
+        // A held-open stream logs its own connection line from `register`, before that
         // call returns. Every other bind is one POST's reply.
         if !bound.connection {
             logger.debug("Request SSE stream registered")
@@ -324,7 +324,7 @@ public final class HTTPSSETransport: Transport, MCPTransport, Service, MCPHTTPEn
 
     /// Mark an SSE stream disconnected when the adapter reports its socket closed.
     public func connectionDisconnected(_ token: SSEConnectionToken) async {
-        // A connection's info removal is logged where the stream stops counting:
+        // A connection's removal line is logged where the stream stops counting:
         // here, when the socket closes first, or from finish/remove when the
         // SSE response ends and this socket stays up. A removal already logged
         // must not be repeated as a request-stream debug line.
