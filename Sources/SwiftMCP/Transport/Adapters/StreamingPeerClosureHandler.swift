@@ -9,8 +9,9 @@
 #if Server
 import NIOCore
 
-/// Sent as a user outbound event by `NIOHTTPChannelHandler` when it starts
-/// draining a streaming response; consumed by ``StreamingPeerClosureHandler``.
+/// Sent as a user outbound event by `NIOHTTPChannelHandler` once a streaming
+/// response has started and its request is complete; consumed by
+/// ``StreamingPeerClosureHandler``.
 struct StreamingResponseStarted: Sendable {}
 
 /// Sits at the head of the pipeline, below `HTTPServerPipelineHandler`.
@@ -19,9 +20,10 @@ struct StreamingResponseStarted: Sendable {}
 /// so a pipelined request cannot overtake it. On Darwin NIO learns of EOF or a
 /// reset only by reading (it registers no early-EOF filter there), so a quiet
 /// streaming response would never see its client leave: the channel stays
-/// open and the response task is never cancelled. When a stream starts this
-/// handler issues one read itself. A FIN then arrives as `.inputClosed` and an
-/// RST as a read error; both close the channel.
+/// open and the response task is never cancelled. Once a stream has started
+/// and its request is complete, whichever comes last, this handler issues one
+/// read itself. A FIN then arrives as `.inputClosed` and an RST as a read
+/// error; both close the channel.
 ///
 /// Only that one read bypasses the pipeline handler. Bytes it returns are a
 /// pipelined request, which the pipeline handler buffers exactly as before; its

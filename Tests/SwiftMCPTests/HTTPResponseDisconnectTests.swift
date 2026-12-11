@@ -101,6 +101,52 @@ struct HTTPResponseDisconnectTests {
         try await shutDown(group)
     }
 
+    /// A streaming-input route may answer before its body arrives. Its request
+    /// end, not the stream start, must arm the closure detection then.
+    @Test("Quiet streams that answer before the request body still end on FIN or RST", .loopbackShared,
+          arguments: ["fin", "reset"])
+    func earlyStreamPeerEnd(mode: String) async throws {
+        let producer = QuietProducer()
+        let transport = HTTPSSETransport(server: Calculator(), host: "127.0.0.1", port: 0)
+        transport.addRoute(.post, "/fixture-early", streamingHandler: { _ in .eventStream(producer.makeStream()) })
+        try await transport.start()
+        let group = MultiThreadedEventLoopGroup(numberOfThreads: 1)
+        let bytes = HTTPTransportBox(Data())
+        var client: Channel?
+        do {
+            let head = "POST /fixture-early HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 1\r\n\r\n"
+            let channel = try await connect(group: group, port: transport.port, request: head, bytes: bytes)
+            client = channel
+            let opened = await HTTPTransportTestHelpers.waitForCondition {
+                bytes.value.range(of: Data("data: quiet-stream-open\n\n".utf8)) != nil
+            }
+            #expect(opened)
+            try await channel.writeAndFlush(channel.allocator.buffer(string: "x")).get()
+            // Let the server read the body's end before the client leaves.
+            try await Task.sleep(nanoseconds: 200_000_000)
+            #expect(!producer.terminated.value)
+            if mode == "fin" {
+                try await channel.close(mode: .output).get()
+            } else {
+                let provider = try #require(channel as? SocketOptionProvider)
+                try await provider.setSoLinger(linger(l_onoff: 1, l_linger: 0)).get()
+                try await channel.close().get()
+            }
+            let ended = await HTTPTransportTestHelpers.waitForCondition(timeoutNanoseconds: 5_000_000_000) {
+                producer.terminated.value
+            }
+            #expect(ended, "A client \(mode) after the request body must terminate a quiet early stream")
+        } catch {
+            try? await client?.close().get()
+            try? await transport.stop()
+            try? await shutDown(group)
+            throw error
+        }
+        try? await client?.close().get()
+        try await transport.stop()
+        try await shutDown(group)
+    }
+
     #if canImport(Network)
     /// The same peer ends from a Network.framework client, as URLSession and
     /// relay agents use on Apple platforms.
@@ -197,12 +243,19 @@ struct HTTPResponseDisconnectTests {
     private func connect(
         group: EventLoopGroup, port: Int, path: String, bytes: HTTPTransportBox<Data>
     ) async throws -> Channel {
+        try await connect(
+            group: group, port: port, request: "GET \(path) HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n", bytes: bytes
+        )
+    }
+
+    private func connect(
+        group: EventLoopGroup, port: Int, request: String, bytes: HTTPTransportBox<Data>
+    ) async throws -> Channel {
         let reader = HTTPResponseBytes(bytes: bytes)
         let channel = try await ClientBootstrap(group: group)
             .channelInitializer { $0.pipeline.addHandler(reader) }
             .connect(host: "127.0.0.1", port: port).get()
         do {
-            let request = "GET \(path) HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"
             try await channel.writeAndFlush(channel.allocator.buffer(string: request)).get()
             return channel
         } catch {
