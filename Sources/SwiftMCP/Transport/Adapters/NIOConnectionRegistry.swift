@@ -45,6 +45,7 @@ final class NIOConnectionRegistry: @unchecked Sendable {
 
     /// Includes cancelled tasks until their operation has actually returned.
     var taskCount: Int { lock.withLock { tasks.count } }
+    var connectionCount: Int { lock.withLock { channels.count } }
 
     /// Track `channel` until it closes. `false` once the quiesce has begun:
     /// the caller closes the channel instead of serving it.

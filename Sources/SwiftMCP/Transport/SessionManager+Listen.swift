@@ -40,6 +40,7 @@ extension SessionManager {
         listenSubscriptions[streamID] = ListenSubscription(
             sessionID: session.id, subscriptionID: subscriptionID, filter: honored
         )
+        logger.info("subscribe session=\(session.id) stream=\(streamID) subscriptions=\(listenSubscriptions.count)")
         return opened
     }
 
@@ -49,6 +50,9 @@ extension SessionManager {
         guard let subscription = listenSubscriptions.removeValue(forKey: streamID) else {
             return
         }
+        logger.info("unsubscribe session=\(subscription.sessionID)", metadata: [
+            "stream": "\(streamID)", "subscriptions": "\(listenSubscriptions.count)"
+        ])
         await removeSession(id: subscription.sessionID)
     }
 

@@ -149,12 +149,12 @@ extension Session {
 
     /// Subscribe this session to resource-updated notifications for a URI.
     public func subscribeResource(uri: String) {
-        subscribedResourceURIs.insert(uri)
+        if subscribedResourceURIs.insert(uri).inserted { logSubscriptions("subscribe") }
     }
 
     /// Unsubscribe this session from resource-updated notifications for a URI.
     public func unsubscribeResource(uri: String) {
-        subscribedResourceURIs.remove(uri)
+        if subscribedResourceURIs.remove(uri) != nil { logSubscriptions("unsubscribe") }
     }
 
     /// Returns `true` if this session is subscribed to updates for the given URI.

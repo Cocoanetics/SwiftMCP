@@ -56,6 +56,7 @@ public final class HTTPSSETransport: Transport, MCPTransport, Service, MCPHTTPEn
     /// The socket adapter created in ``start()``. NIO (or any future framework)
     /// lives entirely behind this; the engine never touches it directly.
     private var adapter: NIOHTTPServerAdapter?
+    internal var adapterConnectionCount: Int { adapter?.connectionCount ?? 0 }
 
     public var streamRetentionInterval: TimeInterval = 5 * 60
     /// Optional idle-session lifetime override, configured before `start()`.
