@@ -53,7 +53,10 @@ extension SessionManager {
         logger.info("unsubscribe session=\(subscription.sessionID)", metadata: [
             "stream": "\(streamID)", "subscriptions": "\(listenSubscriptions.count)"
         ])
-        await removeSession(id: subscription.sessionID)
+        // The hub already finished the stream: drop the session before suspending, so
+        // nobody sees the stream ended while its ephemeral session is still registered.
+        await destroySession(id: subscription.sessionID)
+        await cleanupExpiredState()
     }
 
     /// Send an SSE comment on every listen stream so idle connections stay open.
