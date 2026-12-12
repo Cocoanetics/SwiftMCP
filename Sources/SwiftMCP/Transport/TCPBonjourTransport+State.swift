@@ -33,6 +33,7 @@ extension TCPBonjourTransport {
         private(set) var generation: UInt64 = 0
         private var listener: NWListener?
         private var connections: [UUID: TCPConnectionEntry] = [:]
+        var connectionCount: Int { connections.count }
         private var runContinuation: CheckedContinuation<Void, Never>?
         private var retryTask: Task<Void, Never>?
         private var watchdogTask: Task<Void, Never>?
