@@ -44,16 +44,32 @@ extension HTTPSSETransport {
                         return
                     }
 
-                    Task {
-                        let ping = JSONRPCMessage.request(id: .string(UUID().uuidString), method: "ping")
-                        do {
-                            try await session.send(ping)
-                        } catch {
-                            print("Failed to send ping to session \(session.id): \(error)")
-                        }
-                    }
+                    Task { await self.sessionManager.checkKeepAlive(session, timeout: 30) }
                 }
             }
+        }
+    }
+}
+
+extension SessionManager {
+    /// Bounds each ping and releases its response continuation on failure.
+    func checkKeepAlive(_ session: Session, timeout: TimeInterval) async {
+        await withTaskGroup(of: Bool.self) { group in
+            group.addTask {
+                do {
+                    _ = try await session.request(method: "ping")
+                    return true
+                } catch { return false }
+            }
+            group.addTask {
+                do { try await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000)) } catch { return true }
+                // send() waits on a continuation; removing the session releases
+                // it, allowing both tasks to drain after this deadline.
+                await self.disconnectSession(session)
+                return false
+            }
+            if await group.next() == false { await disconnectSession(session) }
+            group.cancelAll()
         }
     }
 }

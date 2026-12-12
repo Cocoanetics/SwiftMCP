@@ -55,7 +55,12 @@ public final class HTTPSSETransport: Transport, MCPTransport, Service, MCPHTTPEn
 
     /// The socket adapter created in ``start()``. NIO (or any future framework)
     /// lives entirely behind this; the engine never touches it directly.
-    private var adapter: NIOHTTPServerAdapter?
+    /// Guarded by `adapterLock`: ``diagnostics()`` reads it from any task while
+    /// ``start()``/``stop()`` assign it.
+    private var adapter: NIOHTTPServerAdapter? { adapterLock.withLock { _adapter } }
+    private var _adapter: NIOHTTPServerAdapter?
+    private let adapterLock = NSLock()
+    internal var adapterConnectionCount: Int { adapter?.connectionCount ?? 0 }
 
     public var streamRetentionInterval: TimeInterval = 5 * 60
     /// Optional idle-session lifetime override, configured before `start()`.
@@ -183,7 +188,7 @@ public final class HTTPSSETransport: Transport, MCPTransport, Service, MCPHTTPEn
         // Binding resolves an ephemeral `0` to the actual port. On failure the
         // adapter has shut its own event-loop group down before rethrowing.
         self.port = try await adapter.start()
-        self.adapter = adapter
+        adapterLock.withLock { _adapter = adapter }
         startKeepAliveTimer()
     }
 
@@ -211,8 +216,10 @@ public final class HTTPSSETransport: Transport, MCPTransport, Service, MCPHTTPEn
         await sessionManager.removeAllSessions()
         // Cleared before the throwing shutdown: if shutdown throws, the adapter
         // must not linger as if it were still serving.
-        let adapter = self.adapter
-        self.adapter = nil
+        let adapter = adapterLock.withLock {
+            defer { _adapter = nil }
+            return _adapter
+        }
         try await adapter?.shutdown()
         logger.info("Server stopped")
     }

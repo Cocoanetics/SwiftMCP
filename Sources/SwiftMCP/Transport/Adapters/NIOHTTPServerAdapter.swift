@@ -38,6 +38,7 @@ final class NIOHTTPServerAdapter: @unchecked Sendable {
     private var listenerClosed: Task<Void, Never>?
     /// The accepted connections and their handler tasks, quiesced by `shutdown()`.
     private let connections: NIOConnectionRegistry
+    var connectionCount: Int { connections.connectionCount }
     /// The shutdown in progress once `shutdown()` ran; `waitUntilClosed()` joins it.
     private var shutdownTask: Task<Void, Error>?
     private let lock = NIOLock()
@@ -67,7 +68,7 @@ final class NIOHTTPServerAdapter: @unchecked Sendable {
         let engine = self.engine
         let logger = self.logger
         let connections = self.connections
-        let bootstrap = ServerBootstrap(group: group)
+        var bootstrap = ServerBootstrap(group: group)
             .serverChannelOption(ChannelOptions.backlog, value: 256)
             .serverChannelOption(ChannelOptions.socketOption(.so_reuseaddr), value: 1)
             .childChannelInitializer { channel in
@@ -81,8 +82,11 @@ final class NIOHTTPServerAdapter: @unchecked Sendable {
                 return Self.configurePipeline(of: channel, engine: engine, logger: logger, connections: connections)
             }
             .childChannelOption(ChannelOptions.socketOption(.so_reuseaddr), value: 1)
+            .childChannelOption(ChannelOptions.socketOption(.so_keepalive), value: 1)
             .childChannelOption(ChannelOptions.maxMessagesPerRead, value: 16)
             .childChannelOption(ChannelOptions.allowRemoteHalfClosure, value: true)
+
+        bootstrap = Self.withKeepAlive(bootstrap)
 
         do {
             let channel = try await bootstrap.bind(host: engine.configuredHost, port: engine.configuredPort).get()

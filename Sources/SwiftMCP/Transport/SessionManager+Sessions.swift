@@ -118,6 +118,15 @@ extension SessionManager {
         // (``createStream(for:kind:resumable:)``), not opened after the streams below are
         // removed and left open.
         let session = sessions.removeValue(forKey: sessionID)
+        if let session {
+            let subscriptions = await session.resourceSubscriptionCount
+            session.disconnection.mark()
+            await session.clearResourceSubscriptions()
+            await session.disconnectRequests()
+            if subscriptions > 0 {
+                logger.info("unsubscribe session=\(sessionID) subscriptions=0 sessions=\(sessions.count)")
+            }
+        }
         let streamIDs = Array(sessionStreams[sessionID] ?? [])
         for streamID in streamIDs {
             await removeStream(id: streamID)

@@ -14,6 +14,7 @@ extension Session {
     func replaceLineListen(_ subscription: LineListenSubscription) -> LineListenSubscription? {
         let previous = lineListen
         lineListen = subscription
+        logSubscriptions("subscribe")
         return previous
     }
 
@@ -21,6 +22,7 @@ extension Session {
     func clearLineListen() -> LineListenSubscription? {
         let previous = lineListen
         lineListen = nil
+        logSubscriptions("unsubscribe")
         return previous
     }
 

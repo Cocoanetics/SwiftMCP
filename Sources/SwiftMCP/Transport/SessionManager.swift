@@ -69,6 +69,7 @@ actor SessionManager {
     /// matching removal is logged, which may be while the TCP connection stays
     /// up (`Connection: keep-alive`).
     internal var announcedConnectionIDs: Set<UUID> = []
+    private var announcedSessionIDs: [UUID: UUID] = [:]
     /// Removals already logged, whose socket has not closed yet. The later
     /// close must not log them again as request streams. Capped: one keep-alive
     /// socket can outlive many ended streams.
@@ -107,9 +108,11 @@ actor SessionManager {
     /// - Returns: Whether `streamID` is an announced connection after the call.
     @discardableResult
     func announceConnection(_ streamID: UUID) -> Bool {
-        guard isConnectionStream(streamID) else { return false }
+        guard isConnectionStream(streamID), let sessionID = streamMeta[streamID]?.sessionID else { return false }
         guard announcedConnectionIDs.insert(streamID).inserted else { return true }
+        announcedSessionIDs[streamID] = sessionID
         onConnectionRegistered?(openConnectionCount())
+        logger.info("connect session=\(sessionID) stream=\(streamID) connections=\(openConnectionCount())")
         return true
     }
 
@@ -118,6 +121,7 @@ actor SessionManager {
     /// removal; the socket-close path itself passes `false`.
     func retireAnnouncedConnection(_ streamID: UUID, remember: Bool) {
         guard announcedConnectionIDs.remove(streamID) != nil else { return }
+        let sessionID = announcedSessionIDs.removeValue(forKey: streamID)
         if remember {
             retiredConnectionIDs.insert(streamID)
             if retiredConnectionIDs.count > retiredConnectionLimit, let extra = retiredConnectionIDs.first {
@@ -125,6 +129,9 @@ actor SessionManager {
             }
         }
         onConnectionRemoved?(openConnectionCount())
+        logger.info("disconnect stream=\(streamID)", metadata: [
+            "session": "\(sessionID?.uuidString ?? "unknown")", "connections": "\(openConnectionCount())"
+        ])
     }
 
     /// Whether `connectionDisconnected` should skip the request-stream debug

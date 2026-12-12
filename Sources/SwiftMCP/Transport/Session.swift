@@ -264,6 +264,7 @@ public actor Session {
     /// - Returns: The response message from the client
     /// - Throws: An error if the message fails to send or if no response is received
     @discardableResult public func send(_ message: JSONRPCMessage) async throws -> JSONRPCMessage {
+        guard !disconnection.isMarked else { throw CancellationError() }
         guard let messageId = message.id else {
             preconditionFailure("Message requires an id")
         }
