@@ -16,7 +16,7 @@ struct KeepAliveDiagnosticsTests {
         let before = await manager.diagnostics(connections: 1, streams: 1)
         #expect(before.subscriptions == 1)
 
-        await manager.checkKeepAlive(session, timeout: .milliseconds(1))
+        await manager.checkKeepAlive(session, timeout: 0.001)
 
         #expect(!connection.isConnected)
         #expect(await manager.sessionIDs.isEmpty)
