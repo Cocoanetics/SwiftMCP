@@ -5,6 +5,15 @@ import HTTPTypes
 extension MCPServerProxy {
     // MARK: - Streamable HTTP
 
+    /// Preserve cancellation as a typed signal instead of a connection failure.
+    internal nonisolated static func communicationFailure(_ error: Error) -> Error {
+        if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled {
+            return CancellationError()
+        }
+        return error as? MCPServerProxyError
+            ?? MCPServerProxyError.communicationError(error.localizedDescription)
+    }
+
     // Uses `URLSession.bytes(for:)` on every platform: native on Apple
     // (macOS 12 / iOS 15, the package floor) and via SwiftCross's shim on
     // Linux / Windows / Android.
@@ -31,17 +40,24 @@ extension MCPServerProxy {
 
         // Run the whole exchange under the session so `disconnect()` also ends
         // a response that is still streaming.
-        return try await session.run {
-            try await self.streamableRequestResponse(
-                session: session,
-                endpointURL: endpointURL,
-                sseConfig: sseConfig,
-                requestID: requestID,
-                requestBody: requestBody,
-                lastEventID: nil,
-                retryMilliseconds: 1000,
-                extraHeaders: extraHeaders
-            )
+        do {
+            return try await session.run {
+                try await self.streamableRequestResponse(
+                    session: session,
+                    endpointURL: endpointURL,
+                    sseConfig: sseConfig,
+                    requestID: requestID,
+                    requestBody: requestBody,
+                    lastEventID: nil,
+                    retryMilliseconds: 1000,
+                    extraHeaders: extraHeaders
+                )
+            }
+        } catch {
+            if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled {
+                throw CancellationError()
+            }
+            throw error
         }
     }
 
@@ -161,15 +177,15 @@ extension MCPServerProxy {
     }
 
     // swiftlint:disable:next function_parameter_count function_body_length cyclomatic_complexity
-    internal func readStreamableSSE(
-        asyncBytes: URLSession.AsyncBytes,
+    internal func readStreamableSSE<Bytes: AsyncSequence>(
+        asyncBytes: Bytes,
         session: MCPProxyHTTPSession,
         endpointURL: URL,
         sseConfig: MCPServerSseConfig,
         requestID: JSONRPCID,
         lastEventID: String?,
         retryMilliseconds: Int
-    ) async throws -> JSONRPCMessage {
+    ) async throws -> JSONRPCMessage where Bytes.Element == UInt8 {
         var latestEventID = lastEventID
         var retryMilliseconds = retryMilliseconds
 
@@ -199,13 +215,10 @@ extension MCPServerProxy {
 
                 await processIncomingMessage(event: message.event, data: message.data)
             }
-        } catch is CancellationError {
-            throw MCPServerProxyError.communicationError(
-                "Request stream cancelled before response was received"
-            )
         } catch {
-            // `disconnect()` cancelled the stream; there is nothing to resume.
-            if session.retired {
+            let failure = Self.communicationFailure(error)
+            // A cancelled request (including disconnect) must never resume.
+            if failure is CancellationError || session.retired {
                 throw CancellationError()
             }
             if let latestEventID {
@@ -222,9 +235,11 @@ extension MCPServerProxy {
                     retryMilliseconds: retryMilliseconds
                 )
             }
-            throw MCPServerProxyError.communicationError(error.localizedDescription)
+            throw failure
         }
 
+        // Some async sequences end normally when their consuming task is cancelled.
+        try Task.checkCancellation()
         if let latestEventID {
             try await Task.sleep(nanoseconds: UInt64(retryMilliseconds) * 1_000_000)
             return try await streamableRequestResponse(

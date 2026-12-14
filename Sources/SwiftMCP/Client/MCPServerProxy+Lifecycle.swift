@@ -253,12 +253,7 @@ extension MCPServerProxy {
             return
         }
 
-        let failure: Error
-        if let serverError = error as? MCPServerProxyError {
-            failure = serverError
-        } else {
-            failure = MCPServerProxyError.communicationError(error.localizedDescription)
-        }
+        let failure = Self.communicationFailure(error)
 
         if streamFailure == nil {
             streamFailure = failure
