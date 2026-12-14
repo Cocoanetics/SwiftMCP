@@ -249,7 +249,7 @@ final class NIOHTTPServerAdapter: @unchecked Sendable {
         let errorMessage: String
         switch error.errnoCode {
         case EADDRINUSE:
-            errorMessage = "Port \(port) is already in use. "
+            errorMessage = "Port \(port) is already in use on \(host). "
                 + "Please choose a different port or ensure no other service is using this port."
         case EACCES:
             errorMessage = "Permission denied to bind to port \(port). This port may require elevated privileges."

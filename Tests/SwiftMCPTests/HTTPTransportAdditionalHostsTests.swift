@@ -48,15 +48,23 @@ struct HTTPTransportAdditionalHostsTests {
         }
     }
 
-    @Test("A shadowing listener that bound first fails start()")
+    @Test("A shadowing listener that bound first fails start() and releases the port")
     func earlierShadowFailsStart() async throws {
         let shadow = try #require(ShadowListener(host: "127.0.0.1"))
-        defer { close(shadow.descriptor) }
         let transport = makeTransport(port: shadow.port)
-        await #expect(throws: TransportError.self) {
+        do {
             try await transport.start()
+            Issue.record("start() succeeded beside a shadowing listener")
+        } catch let TransportError.bindingFailed(message) {
+            // The wildcard bound; the held loopback address is what failed.
+            #expect(message.contains("in use on 127.0.0.1"), "\(message)")
         }
-        // The primary bind it made is released again.
+        close(shadow.descriptor)
+
+        // Every listener the failed start bound is closed again: a leaked
+        // `[::]` or `::1` socket would make this restart fail with EADDRINUSE.
+        try await transport.start()
+        #expect(transport.port == shadow.port)
         try await transport.stop()
     }
 }
