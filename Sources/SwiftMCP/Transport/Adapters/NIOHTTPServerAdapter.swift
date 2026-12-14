@@ -31,6 +31,8 @@ final class NIOHTTPServerAdapter: @unchecked Sendable {
     private let logger: Logger
     private let group: EventLoopGroup
     private var channel: Channel?
+    /// The listeners on the engine's `additionalHosts`, closed with `channel`.
+    private var additionalChannels: [Channel] = []
     /// Completes once the listener has closed; see `start()` for why it is not
     /// the listener's `closeFuture` itself. A task, not the stream it drains:
     /// awaiting a task's value neither ends on the awaiter's cancellation nor
@@ -93,6 +95,7 @@ final class NIOHTTPServerAdapter: @unchecked Sendable {
             self.channel = channel
             let boundPort = channel.localAddress?.port ?? engine.configuredPort
             logger.info("Server started and listening on \(engine.configuredHost):\(boundPort)")
+            try await bindAdditionalHosts(with: bootstrap, port: boundPort)
 
             // Attached now, while the listener's loop is up: attaching to a
             // future from off its loop schedules onto that loop, which
@@ -118,10 +121,26 @@ final class NIOHTTPServerAdapter: @unchecked Sendable {
             switch error {
             case let ioError as IOError:
                 throw bindingError(for: ioError, host: engine.configuredHost, port: engine.configuredPort)
+            case let transportError as TransportError:
+                throw transportError
             default:
                 logger.error("Server error: \(error)")
                 throw TransportError.bindingFailed(error.localizedDescription)
             }
+        }
+    }
+
+    /// Binds the engine's `additionalHosts` on the primary listener's port, so
+    /// each is held by this server rather than left for another process to
+    /// bind more specifically than the primary host.
+    private func bindAdditionalHosts(with bootstrap: ServerBootstrap, port: Int) async throws {
+        for host in engine.additionalHosts {
+            do {
+                additionalChannels.append(try await bootstrap.bind(host: host, port: port).get())
+            } catch let ioError as IOError {
+                throw bindingError(for: ioError, host: host, port: port)
+            }
+            logger.info("Server also listening on \(host):\(port)")
         }
     }
 
@@ -178,6 +197,10 @@ final class NIOHTTPServerAdapter: @unchecked Sendable {
         let shutdown = lock.withLock { () -> Task<Void, Error> in
             if let shutdownTask { return shutdownTask }
             let task = Task { [self] in
+                for listener in additionalChannels {
+                    listener.close(promise: nil)
+                    try? await listener.closeFuture.get()
+                }
                 channel?.close(promise: nil)
                 try? await channel?.closeFuture.get()
                 await settleInFlightAccepts()
@@ -226,7 +249,7 @@ final class NIOHTTPServerAdapter: @unchecked Sendable {
         let errorMessage: String
         switch error.errnoCode {
         case EADDRINUSE:
-            errorMessage = "Port \(port) is already in use. "
+            errorMessage = "Port \(port) is already in use on \(host). "
                 + "Please choose a different port or ensure no other service is using this port."
         case EACCES:
             errorMessage = "Permission denied to bind to port \(port). This port may require elevated privileges."

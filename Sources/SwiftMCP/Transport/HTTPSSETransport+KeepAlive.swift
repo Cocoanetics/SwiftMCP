@@ -2,6 +2,13 @@
 import Foundation
 
 extension HTTPSSETransport {
+    /// Defines the available keep-alive modes for maintaining connections.
+    public enum KeepAliveMode: Sendable {
+        case none
+        case sse
+        case ping
+    }
+
     /// Start the keep-alive timer that sends messages every 60 seconds.
     internal func startKeepAliveTimer() {
         // A resumed DispatchSourceTimer must be cancelled, not just overwritten.
