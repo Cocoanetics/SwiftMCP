@@ -54,7 +54,10 @@ extension MCPServerProxy {
                 )
             }
         } catch {
-            throw Self.communicationFailure(error)
+            if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled {
+                throw CancellationError()
+            }
+            throw error
         }
     }
 
