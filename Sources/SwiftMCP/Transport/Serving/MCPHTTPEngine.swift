@@ -96,6 +96,20 @@ public protocol MCPHTTPEngine: AnyObject, Sendable {
     /// The port the adapter should bind to (`0` selects an ephemeral port).
     var configuredPort: Int { get }
 
+    /// Further hosts the adapter binds on the same port once `configuredHost`
+    /// is bound, serving them identically. Empty by default.
+    ///
+    /// On Darwin a dual-stack wildcard listener (`::`) does not stop another
+    /// local process from binding a more specific address on the same port —
+    /// `127.0.0.1` with `SO_REUSEADDR` — and then receiving every connection
+    /// to that address. Listing the loopback addresses here makes the server
+    /// hold them itself, so such a later bind fails with `EADDRINUSE`. Starting
+    /// fails when one cannot be bound: a listener that took the address first
+    /// stops the start instead of silently receiving clients. Linux already
+    /// refuses a specific bind beside a listening wildcard on the same port,
+    /// so these binds fail there too.
+    var additionalHosts: [String] { get }
+
     /// The maximum request-body size for the route matching `head`, in bytes.
     /// The adapter enforces it while reading the body.
     func maxBodySize(for head: HTTPRequest) -> Int
@@ -112,6 +126,10 @@ public protocol MCPHTTPEngine: AnyObject, Sendable {
     /// Report that an SSE connection's socket has closed, so the engine can retain
     /// the stream for resume.
     func connectionDisconnected(_ token: SSEConnectionToken) async
+}
+
+extension MCPHTTPEngine {
+    public var additionalHosts: [String] { [] }
 }
 
 /// HTTP response-shaping shared by every adapter, so a buffered reply gets the

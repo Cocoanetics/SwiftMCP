@@ -50,6 +50,10 @@ public final class HTTPSSETransport: Transport, MCPTransport, Service, MCPHTTPEn
     /// via this property after ``start()`` completes.
     public internal(set) var port: Int
 
+    /// Further addresses served on ``port`` beside ``host``; set before
+    /// ``start()``. See ``MCPHTTPEngine/additionalHosts``.
+    public var additionalHosts: [String] = []
+
     /// Logger for logging transport events and errors.
     public let logger = Logger(label: "com.cocoanetics.SwiftMCP.HTTPSSETransport")
 
@@ -111,13 +115,6 @@ public final class HTTPSSETransport: Transport, MCPTransport, Service, MCPHTTPEn
     /// header is not in the set is rejected with `403`; requests *without* an
     /// `Origin` header (curl, native clients) always pass.
     public var allowedOrigins: Set<String>?
-
-    /// Defines the available keep-alive modes for maintaining connections.
-    public enum KeepAliveMode: Sendable {
-        case none
-        case sse
-        case ping
-    }
 
     /// The current keep-alive mode for the transport.
     public var keepAliveMode: KeepAliveMode = .ping {
