@@ -84,7 +84,7 @@ extension MCPServerProxy {
         }
         failListenAcknowledgements(
             upTo: listenGeneration,
-            with: .communicationError("subscriptions/listen was cancelled")
+            with: CancellationError()
         )
     }
 
@@ -96,13 +96,18 @@ extension MCPServerProxy {
         while true {
             try Task.checkCancellation()
             guard initialGeneration > listenCancellationGeneration else {
-                throw MCPServerProxyError.communicationError("subscriptions/listen was cancelled")
+                throw CancellationError()
             }
             let generation = listenGeneration
-            let acknowledgement = try await listenAcknowledgement(for: generation)
+            let acknowledgement: ListenAcknowledgement
+            do {
+                acknowledgement = try await listenAcknowledgement(for: generation)
+            } catch {
+                throw Self.communicationFailure(error)
+            }
             try Task.checkCancellation()
             guard initialGeneration > listenCancellationGeneration else {
-                throw MCPServerProxyError.communicationError("subscriptions/listen was cancelled")
+                throw CancellationError()
             }
             // A filter can be superseded after its acknowledgement resumed us
             // but before this actor task runs again.
@@ -125,7 +130,9 @@ extension MCPServerProxy {
             try? await Task.sleep(nanoseconds: timeout)
             await self?.completeListenAcknowledgement(
                 generation: generation,
-                result: .failure(.communicationError("Timed out waiting for subscriptions/listen acknowledgement"))
+                result: .failure(MCPServerProxyError.communicationError(
+                    "Timed out waiting for subscriptions/listen acknowledgement"
+                ))
             )
         }
         return try await withCheckedThrowingContinuation { continuation in
@@ -149,7 +156,7 @@ extension MCPServerProxy {
         guard let honored = SubscriptionFilter(notification.params?["notifications"]) else {
             completeListenAcknowledgement(
                 generation: generation,
-                result: .failure(.communicationError("Invalid subscriptions/listen acknowledgement"))
+                result: .failure(MCPServerProxyError.communicationError("Invalid subscriptions/listen acknowledgement"))
             )
             return
         }
@@ -158,7 +165,7 @@ extension MCPServerProxy {
 
     private func completeListenAcknowledgement(
         generation: Int,
-        result: Result<ListenAcknowledgement, MCPServerProxyError>
+        result: Result<ListenAcknowledgement, Error>
     ) {
         guard generation == listenGeneration, listenAcknowledgementResults[generation] == nil else { return }
         listenAcknowledgementResults = [generation: result]
@@ -175,7 +182,7 @@ extension MCPServerProxy {
         }
     }
 
-    private func failListenAcknowledgements(upTo generation: Int, with error: MCPServerProxyError) {
+    private func failListenAcknowledgements(upTo generation: Int, with error: Error) {
         for waiting in listenAcknowledgementWaiters.keys where waiting <= generation {
             for continuation in listenAcknowledgementWaiters.removeValue(forKey: waiting) ?? [] {
                 continuation.resume(throwing: error)
@@ -235,7 +242,7 @@ extension MCPServerProxy {
                 completeListenAcknowledgement(
                     generation: generation,
                     result: .failure(typedModernError(error.error)
-                        ?? .communicationError(error.error.message))
+                        ?? MCPServerProxyError.communicationError(error.error.message))
                 )
                 return .stop
             }
@@ -244,8 +251,7 @@ extension MCPServerProxy {
         } catch {
             completeListenAcknowledgement(
                 generation: generation,
-                result: .failure(error as? MCPServerProxyError
-                    ?? .communicationError(error.localizedDescription))
+                result: .failure(Self.communicationFailure(error))
             )
             guard case .sse = config, isCurrentListen(generation) else { return .stop }
             if case MCPServerProxyError.httpStatus(let status, _) = error, [404, 405].contains(status) {
@@ -277,7 +283,9 @@ extension MCPServerProxy {
         releaseLineListenTurn(heldBy: generation)
         completeListenAcknowledgement(
             generation: generation,
-            result: .failure(.communicationError("subscriptions/listen ended before acknowledgement"))
+            result: .failure(MCPServerProxyError.communicationError(
+                "subscriptions/listen ended before acknowledgement"
+            ))
         )
     }
 

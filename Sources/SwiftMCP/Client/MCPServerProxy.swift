@@ -206,7 +206,7 @@ public final actor MCPServerProxy {
     /// An acknowledgement that arrived before its caller began waiting. Kept
     /// per generation so the caller still observes the honored filter or error.
     internal var listenAcknowledgementResults: [
-        Int: Result<ListenAcknowledgement, MCPServerProxyError>
+        Int: Result<ListenAcknowledgement, Error>
     ] = [:]
 
     /// The in-flight `events/stream` attempts, by the string form of their

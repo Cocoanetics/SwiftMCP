@@ -360,7 +360,7 @@ extension ModernSubscriptionsListenTests {
         try #require(firstHeld, "The pending listen reached the server before disconnect")
 
         await proxy.disconnect()
-        await #expect(throws: MCPServerProxyError.self) {
+        await #expect(throws: CancellationError.self) {
             try await subscription.value
         }
         #expect(await proxy.subscribedResourceURIs.isEmpty)

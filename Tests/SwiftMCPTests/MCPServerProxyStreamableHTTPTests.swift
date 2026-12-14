@@ -184,7 +184,7 @@ struct MCPServerProxyStreamableHTTPTests {
         #expect(reachedServer)
 
         await proxy.disconnect()
-        await #expect(throws: (any Error).self) {
+        await #expect(throws: CancellationError.self) {
             _ = try await call.value
         }
     }
@@ -344,6 +344,30 @@ struct MCPServerProxyStreamableHTTPTests {
             try? await Task.sleep(nanoseconds: pollNanoseconds)
         }
         return await condition()
+    }
+}
+
+extension MCPServerProxyStreamableHTTPTests {
+    @Test("Cancelling an in-flight HTTP tool call throws CancellationError", .timeLimit(.minutes(1)))
+    func cancellationTerminatesInFlightRequest() async throws {
+        let server = HeldToolServer()
+        let (transport, url) = try await startTransport(server: server)
+        defer { LoopbackTeardown.run { try? await transport.stop() } }
+        defer { LoopbackTeardown.run { await server.release() } }
+
+        let proxy = MCPServerProxy(config: .sse(config: MCPServerSseConfig(url: url)))
+        defer { LoopbackTeardown.run { await proxy.disconnect() } }
+        try await proxy.connect()
+
+        let call = Task { try await proxy.callToolResult("waitForRelease") }
+        let reachedServer = await waitForCondition { await server.pendingCount > 0 }
+        #expect(reachedServer)
+        call.cancel()
+        await #expect(throws: CancellationError.self) {
+            _ = try await call.value
+        }
+        // Cancelling one caller must leave the connection usable.
+        try await proxy.ping()
     }
 }
 
