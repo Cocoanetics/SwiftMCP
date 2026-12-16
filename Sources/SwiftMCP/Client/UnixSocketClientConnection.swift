@@ -87,17 +87,16 @@ final class UnixSocketClientConnection: StdioConnection, @unchecked Sendable {
     }
 
     func stop() async {
-        let target: Int32? = stateLock.withLock {
-            guard !isStopped, descriptor >= 0 else {
-                isStopped = true
-                return nil
-            }
-            isStopped = true
-            return descriptor
+        let wasOpen: Bool = stateLock.withLock {
+            defer { isStopped = true }
+            guard !isStopped, descriptor >= 0 else { return false }
+            // Wakes a blocked read (EOF) and a blocked write (EPIPE). Done under the
+            // lock so the reader's `closeIfIdle()` cannot close the descriptor — and
+            // free its number for reuse — before this shuts it down.
+            _ = shutdown(descriptor, Int32(SHUT_RDWR))
+            return true
         }
-        guard let target else { return }
-        // Wakes a blocked read (EOF) and a blocked write (EPIPE).
-        _ = shutdown(target, Int32(SHUT_RDWR))
+        guard wasOpen else { return }
         closeIfIdle()
     }
 
