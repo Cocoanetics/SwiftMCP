@@ -122,6 +122,7 @@ final class UnixSocketServerConnection: @unchecked Sendable {
     }
 
     /// The session is open: handle what arrived before it, and everything after.
+    /// On the event loop, serialized with ``received(_:)`` and ``inputClosed()``.
     func attach(_ session: Session) {
         let (lines, sawEOF): ([String], Bool) = lock.withLock {
             self.session = session
@@ -279,7 +280,14 @@ extension UnixSocketTransport {
             await sessionManager.removeSession(id: connection.id)
             return
         }
-        connection.attach(session)
+        // On the event loop, so no read or EOF can slip in between publishing the
+        // session and tracking the pending lines' dispatch: an EOF drain must see it.
+        do {
+            try await connection.channel.eventLoop.submit { connection.attach(session) }.get()
+        } catch {
+            await cleanupConnection(id: connection.id)
+            return
+        }
         logger.info("Unix socket client connected (\(connection.id), \(credentials))")
         do {
             try await connection.channel.setOption(ChannelOptions.autoRead, value: true).get()
