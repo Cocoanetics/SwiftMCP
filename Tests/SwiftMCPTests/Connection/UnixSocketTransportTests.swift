@@ -68,14 +68,18 @@ private actor UnixNotificationCapture: MCPServerProxyLogNotificationHandling,
 }
 
 /// A short temporary directory: `sun_path` leaves little room, and the system's
-/// per-user temporary directory on macOS already takes half of it.
+/// per-user temporary directory on macOS already takes half of it. Android has no
+/// `/tmp`, so there the system's temporary directory (`$TMPDIR`) is used instead.
 private struct SocketDirectory {
     let path: String
 
     init() throws {
-        var template = Array("/tmp/smcp.XXXXXX".utf8CString)
+        let base = access("/tmp", W_OK) == 0
+            ? "/tmp"
+            : FileManager.default.temporaryDirectory.path
+        var template = Array((base + "/smcp.XXXXXX").utf8CString)
         guard let created = template.withUnsafeMutableBufferPointer({ mkdtemp($0.baseAddress!) }) else {
-            throw UnixSocketError.operationFailed(operation: "mkdtemp()", path: "/tmp", errno: errno)
+            throw UnixSocketError.operationFailed(operation: "mkdtemp()", path: base, errno: errno)
         }
         path = String(cString: created)
     }
