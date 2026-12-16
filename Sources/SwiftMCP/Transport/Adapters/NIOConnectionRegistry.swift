@@ -47,6 +47,23 @@ final class NIOConnectionRegistry: @unchecked Sendable {
     var taskCount: Int { lock.withLock { tasks.count } }
     var connectionCount: Int { lock.withLock { channels.count } }
 
+    /// Accepted sockets grouped by remote host, without the port. A channel
+    /// whose address is not known yet counts as unnamed.
+    func connectionPeers() -> (named: [String: Int], unnamed: Int) {
+        lock.withLock {
+            var named: [String: Int] = [:]
+            var unnamed = 0
+            for channel in channels.values {
+                if let peer = channel.remoteAddress?.ipAddress {
+                    named[peer, default: 0] += 1
+                } else {
+                    unnamed += 1
+                }
+            }
+            return (named, unnamed)
+        }
+    }
+
     /// Track `channel` until it closes. `false` once the quiesce has begun:
     /// the caller closes the channel instead of serving it.
     func register(_ channel: Channel) -> Bool {

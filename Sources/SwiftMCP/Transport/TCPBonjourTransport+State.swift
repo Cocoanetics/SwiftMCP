@@ -34,6 +34,11 @@ extension TCPBonjourTransport {
         private var listener: NWListener?
         private var connections: [UUID: TCPConnectionEntry] = [:]
         var connectionCount: Int { connections.count }
+
+        /// Each accepted connection with its remote host, if the endpoint names one.
+        func connectionPeers() -> [(id: UUID, peer: String?)] {
+            connections.map { id, entry in (id, tcpPeerHost(entry.connection.endpoint)) }
+        }
         private var runContinuation: CheckedContinuation<Void, Never>?
         private var retryTask: Task<Void, Never>?
         private var watchdogTask: Task<Void, Never>?
@@ -297,5 +302,21 @@ extension TCPBonjourTransport {
         }
     }
 }
+
+/// The remote host of a TCP endpoint, without its port. Service, URL and opaque
+/// endpoints have no host an operator can group sockets by.
+func tcpPeerHost(_ endpoint: NWEndpoint) -> String? {
+    switch endpoint {
+    case .hostPort(let host, _):
+        return "\(host)"
+    case .unix(let path):
+        return path
+    case .service, .url, .opaque:
+        return nil
+    @unknown default:
+        return nil
+    }
+}
+
 #endif
 #endif

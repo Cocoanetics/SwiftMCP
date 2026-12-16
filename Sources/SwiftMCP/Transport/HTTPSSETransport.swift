@@ -65,6 +65,9 @@ public final class HTTPSSETransport: Transport, MCPTransport, Service, MCPHTTPEn
     private var _adapter: NIOHTTPServerAdapter?
     private let adapterLock = NSLock()
     internal var adapterConnectionCount: Int { adapter?.connectionCount ?? 0 }
+    internal var adapterConnectionPeers: (named: [String: Int], unnamed: Int) {
+        adapter?.connectionPeers() ?? (named: [:], unnamed: 0)
+    }
 
     public var streamRetentionInterval: TimeInterval = 5 * 60
     /// Optional idle-session lifetime override, configured before `start()`.

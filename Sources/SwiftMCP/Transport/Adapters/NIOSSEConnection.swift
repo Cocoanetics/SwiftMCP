@@ -11,10 +11,11 @@
 @preconcurrency import NIOCore
 
 /// An ``SSEConnection`` backed by a live NIO `Channel`.
-final class NIOSSEConnection: SSEConnection {
+final class NIOSSEConnection: SSEConnection, PeerIdentified {
     private let channel: Channel
     init(channel: Channel) { self.channel = channel }
     var isConnected: Bool { channel.isActive }
+    var peerDescription: String? { channel.remoteAddress?.ipAddress }
     /// Closing schedules onto the channel's loop, and the engine may terminate
     /// a stream's connection (expiry, a stale registration) after the adapter
     /// has shut that loop down. The adapter closes every channel before its

@@ -56,6 +56,9 @@ actor SessionManager {
     internal let hub: SSEStreamHub
     internal var streamMeta: [UUID: StreamMeta] = [:]
     internal var sessionStreams: [UUID: Set<UUID>] = [:]
+    /// Remote host recorded when a stream's connection was attached, so a later
+    /// socket snapshot can tell which connections already belong to a session.
+    internal var streamPeers: [UUID: String] = [:]
     internal var primaryGeneralStreamIDs: [UUID: UUID] = [:]
     /// Modern `subscriptions/listen` streams, by stream id.
     internal var listenSubscriptions: [UUID: ListenSubscription] = [:]

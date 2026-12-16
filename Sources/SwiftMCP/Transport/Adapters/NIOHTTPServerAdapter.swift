@@ -41,6 +41,7 @@ final class NIOHTTPServerAdapter: @unchecked Sendable {
     /// The accepted connections and their handler tasks, quiesced by `shutdown()`.
     private let connections: NIOConnectionRegistry
     var connectionCount: Int { connections.connectionCount }
+    func connectionPeers() -> (named: [String: Int], unnamed: Int) { connections.connectionPeers() }
     /// The shutdown in progress once `shutdown()` ran; `waitUntilClosed()` joins it.
     private var shutdownTask: Task<Void, Error>?
     private let lock = NIOLock()

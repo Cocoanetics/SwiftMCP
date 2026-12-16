@@ -181,7 +181,9 @@ extension SessionManager {
         }
 
         // Before the next suspension, so a stream that finishes immediately
-        // cannot log its removal before this registration.
+        // cannot log its removal before this registration. The peer is the
+        // socket's host at attach time; a reconnect overwrites it.
+        noteStreamPeer(streamID, connection: connection)
         let announced = announceConnection(streamID)
 
         if let session = sessions[sessionID] {
@@ -201,6 +203,7 @@ extension SessionManager {
         guard hub.markDisconnected(streamID: streamID, connectionToken: connectionToken) else {
             return
         }
+        forgetStreamPeer(streamID)
 
         // A listen stream is not resumable: its client leaving ends the subscription.
         // Removal is logged from `removeStream`, which drops the sink's bookkeeping.
@@ -278,6 +281,7 @@ extension SessionManager {
         guard let meta = streamMeta.removeValue(forKey: streamID) else {
             return
         }
+        forgetStreamPeer(streamID)
         listenSubscriptions.removeValue(forKey: streamID)
         eventPushStreamIDs.remove(streamID)
 
