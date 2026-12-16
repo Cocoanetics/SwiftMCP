@@ -54,6 +54,10 @@ let transport = UnixSocketTransport(server: server, path: "/run/postd/postd.sock
   107 on Linux. A longer path fails with
   ``UnixSocketError/pathTooLong(path:length:limit:)``. Keep sockets in a short
   directory: the per-user temporary directory on macOS uses half the budget.
+- **Android** builds the transport, but its SELinux policy decides which
+  processes may create socket files and where. A process without that right
+  gets ``UnixSocketError/operationFailed(operation:path:errno:)`` from `bind()`
+  with `EACCES`.
 
 ## Authorizing on the caller
 
