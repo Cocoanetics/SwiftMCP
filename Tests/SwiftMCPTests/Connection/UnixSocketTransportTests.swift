@@ -108,9 +108,24 @@ private func expectedPeer() -> String {
     PeerCredentials(uid: geteuid(), gid: getegid(), pid: getpid()).description
 }
 
+/// Whether this test process may create socket files. Android's SELinux policy
+/// denies `bind()` on a filesystem socket to the emulator's test process (EACCES),
+/// so the tests that need a live socket are skipped there; the ones that fail
+/// before binding still run.
+#if os(Android)
+private let bindsSocketFiles = false
+#else
+private let bindsSocketFiles = true
+#endif
+
+private let needsSocketFiles: ConditionTrait = .enabled(
+    if: bindsSocketFiles,
+    "Android's SELinux policy denies bind() on socket files to the test process"
+)
+
 @Suite("Unix socket transport", .serialized, .timeLimit(.minutes(1)))
 struct UnixSocketTransportTests {
-    @Test("A tool call, a notification and the peer's uid travel over a real socket")
+    @Test("A tool call, a notification and the peer's uid travel over a real socket", needsSocketFiles)
     func roundTrip() async throws {
         let directory = try SocketDirectory()
         defer { directory.remove() }
@@ -150,7 +165,7 @@ struct UnixSocketTransportTests {
         try await transport.stop()
     }
 
-    @Test("A legacy-era client initializes its session with its access token")
+    @Test("A legacy-era client initializes its session with its access token", needsSocketFiles)
     func legacyEra() async throws {
         let directory = try SocketDirectory()
         defer { directory.remove() }
@@ -174,7 +189,7 @@ struct UnixSocketTransportTests {
         try await transport.stop()
     }
 
-    @Test("A one-shot client that half-closes still gets every reply")
+    @Test("A one-shot client that half-closes still gets every reply", needsSocketFiles)
     func halfCloseDrains() async throws {
         let directory = try SocketDirectory()
         defer { directory.remove() }
@@ -220,7 +235,7 @@ struct UnixSocketTransportTests {
         await proxy.disconnect()
     }
 
-    @Test("The socket file is 0600 by default")
+    @Test("The socket file is 0600 by default", needsSocketFiles)
     func defaultMode() async throws {
         let directory = try SocketDirectory()
         defer { directory.remove() }
@@ -233,7 +248,7 @@ struct UnixSocketTransportTests {
         try await transport.stop()
     }
 
-    @Test("Mode and group are configurable for a service group")
+    @Test("Mode and group are configurable for a service group", needsSocketFiles)
     func modeAndGroup() async throws {
         let directory = try SocketDirectory()
         defer { directory.remove() }
@@ -246,7 +261,7 @@ struct UnixSocketTransportTests {
         try await transport.stop()
     }
 
-    @Test("Stopping removes the socket file, and the transport can start again")
+    @Test("Stopping removes the socket file, and the transport can start again", needsSocketFiles)
     func stopUnlinks() async throws {
         let directory = try SocketDirectory()
         defer { directory.remove() }
@@ -266,7 +281,7 @@ struct UnixSocketTransportTests {
         #expect(fileInfo(directory.socket) == nil)
     }
 
-    @Test("A stale socket file nobody listens on is replaced")
+    @Test("A stale socket file nobody listens on is replaced", needsSocketFiles)
     func staleSocketIsRemoved() async throws {
         let directory = try SocketDirectory()
         defer { directory.remove() }
@@ -286,7 +301,7 @@ struct UnixSocketTransportTests {
         try await transport.stop()
     }
 
-    @Test("A second server refuses a path another one listens on, and leaves it alone")
+    @Test("A second server refuses a path another one listens on, and leaves it alone", needsSocketFiles)
     func refusesPathInUse() async throws {
         let directory = try SocketDirectory()
         defer { directory.remove() }
@@ -354,7 +369,7 @@ struct UnixSocketTransportTests {
         }
     }
 
-    @Test("serve(over:) runs a decoupled transport and removes its socket when cancelled")
+    @Test("serve(over:) runs a decoupled transport and removes its socket when cancelled", needsSocketFiles)
     func decoupledServe() async throws {
         let directory = try SocketDirectory()
         defer { directory.remove() }
