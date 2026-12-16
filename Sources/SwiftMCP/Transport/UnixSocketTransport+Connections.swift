@@ -89,6 +89,11 @@ final class UnixSocketConnectionRegistry: @unchecked Sendable {
 
 /// One accepted connection: its session once opened, and the line framer its
 /// reads go through.
+///
+/// Reading is off until the session is open, but that does not hold everything
+/// back: NIO on Linux still reads a socket whose peer has already half-closed, to
+/// find the EOF. Lines and an EOF that arrive before the session are therefore
+/// kept, and handled as soon as it is attached.
 final class UnixSocketServerConnection: @unchecked Sendable {
     let id: UUID
     let channel: Channel
@@ -100,6 +105,8 @@ final class UnixSocketServerConnection: @unchecked Sendable {
 
     private let lock = NSLock()
     private var session: Session?
+    private var pendingLines: [String] = []
+    private var pendingEOF = false
 
     init(id: UUID, channel: Channel, tasks: ConnectionTaskTracker, transport: UnixSocketTransport) {
         self.id = id
@@ -108,21 +115,31 @@ final class UnixSocketServerConnection: @unchecked Sendable {
         self.transport = transport
     }
 
-    /// Reading starts only once the session is set, so every line has one.
-    func attach(_ session: Session) {
-        lock.withLock { self.session = session }
-    }
-
     /// The channel went active: read the peer's credentials, open the session, then read.
     func activate() {
         guard let transport else { return }
         Task { await transport.open(self) }
     }
 
+    /// The session is open: handle what arrived before it, and everything after.
+    func attach(_ session: Session) {
+        let (lines, sawEOF): ([String], Bool) = lock.withLock {
+            self.session = session
+            defer { pendingLines = [] }
+            return (pendingLines, pendingEOF)
+        }
+        dispatch(lines, session: session)
+        if sawEOF {
+            drainAndClose()
+        }
+    }
+
     /// Bytes from the client, on the event loop.
     func received(_ data: Data) {
         framer.append(data)
-        dispatch(framer.extractLines())
+        let lines = framer.extractLines()
+        guard !lines.isEmpty, let session = sessionOrPending(lines, eof: false) else { return }
+        dispatch(lines, session: session)
     }
 
     /// The client closed its sending side, on the event loop.
@@ -132,9 +149,23 @@ final class UnixSocketServerConnection: @unchecked Sendable {
     /// every other, the tracked handlers drain (bounded), and only then is the
     /// connection torn down.
     func inputClosed() {
-        if let remainder = framer.remainder() {
-            dispatch([remainder])
+        let lines = framer.remainder().map { [$0] } ?? []
+        guard let session = sessionOrPending(lines, eof: true) else { return }
+        dispatch(lines, session: session)
+        drainAndClose()
+    }
+
+    /// The session, or `nil` after keeping `lines` (and the EOF) for ``attach(_:)``.
+    private func sessionOrPending(_ lines: [String], eof: Bool) -> Session? {
+        lock.withLock {
+            if let session { return session }
+            pendingLines += lines
+            pendingEOF = pendingEOF || eof
+            return nil
         }
+    }
+
+    private func drainAndClose() {
         guard let transport else { return }
         let (tasks, id, timeout) = (self.tasks, self.id, transport.eofDrainTimeout)
         Task {
@@ -145,12 +176,8 @@ final class UnixSocketServerConnection: @unchecked Sendable {
 
     /// Dispatches lines on a task the connection tracks, so teardown can cancel
     /// whatever they started; cancellations first, as on TCP.
-    private func dispatch(_ lines: [String]) {
+    private func dispatch(_ lines: [String], session: Session) {
         guard !lines.isEmpty, let transport else { return }
-        guard let session = lock.withLock({ session }) else {
-            transport.logger.error("Unix socket lines arrived before the session opened (\(id)); dropped")
-            return
-        }
         let route = transport.lineRoute
         tasks.spawn {
             let (cancellations, rest) = LineDispatch.partitionCancellations(lines)
@@ -238,7 +265,9 @@ extension UnixSocketTransport {
         do {
             credentials = try await Self.peerCredentials(of: connection.channel)
         } catch {
-            logger.error("Could not read the peer credentials of a Unix socket client; closing it: \(error)")
+            // A client that is already gone, typically: a liveness probe that
+            // connects and closes at once.
+            logger.notice("Could not read the peer credentials of a Unix socket client; closing it: \(error)")
             connection.channel.close(promise: nil)
             return
         }
