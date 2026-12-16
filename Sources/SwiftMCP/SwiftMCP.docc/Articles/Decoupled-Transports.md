@@ -184,10 +184,10 @@ final class MyTransport: Transport, MCPTransport, @unchecked Sendable {
 }
 ```
 
-All three bundled transports support both modes: construct them with a server
+All four bundled transports support both modes: construct them with a server
 (`init(server:)`) to run them yourself, or server-less
-(`StdioTransport()` / `TCPBonjourTransport(instanceName:)` / `HTTPSSETransport(host:port:)`)
-to hand them to `serve`:
+(`StdioTransport()` / `TCPBonjourTransport(instanceName:)` / `UnixSocketTransport(path:)` /
+`HTTPSSETransport(host:port:)`) to hand them to `serve`:
 
 ```swift
 let http = HTTPSSETransport(host: "0.0.0.0", port: 8080)   // no server
@@ -234,4 +234,5 @@ observes the replies.
 
 - ``StdioTransport``
 - ``TCPBonjourTransport``
+- ``UnixSocketTransport`` (see <doc:Unix-Socket-Transport>)
 - ``HTTPSSETransport``

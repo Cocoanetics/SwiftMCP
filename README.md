@@ -8,6 +8,7 @@ A Swift implementation of the MCP (Model Context Protocol) for JSON-RPC over var
   - Standard I/O (stdio) for command-line usage
   - HTTP+SSE (Server-Sent Events) for web applications
   - TCP+Bonjour for local discovery over raw TCP
+  - Unix-domain sockets for a local daemon and its CLI, with the caller's user ID from the kernel
 - JSON-RPC 2.0 compliant with OpenAPI generation
 - Built-in authorization and optional OAuth validation
 - Transparent OAuth proxy mode for MCP and OpenAPI
@@ -49,7 +50,7 @@ SwiftMCP exposes its optional feature areas as [SwiftPM package traits](https://
 
 | Trait | Enables | Extra dependencies |
 | --- | --- | --- |
-| `Server` | HTTP/SSE + TCP server transports | swift-nio, swift-crypto, swift-certificates |
+| `Server` | HTTP/SSE, TCP and Unix-socket server transports | swift-nio, swift-crypto, swift-certificates |
 | `Client` | The MCP client (`MCPServerProxy`) | — |
 | `OpenAPI` | OpenAPI / AI-plugin manifest models and routes | — |
 
@@ -256,6 +257,24 @@ let tcpTransport = TCPBonjourTransport(server: server)
 try await tcpTransport.run()
 ```
 
+Or a Unix-domain socket, for a daemon and its command-line tool on one machine
+(macOS and Linux). The socket file is created with mode `0600` (pass `mode:` and
+`groupID:` for a service group), a stale one is replaced, a live one is refused,
+and stopping removes it. Each session carries the kernel-reported identity of the
+process that connected:
+
+```swift
+let unixTransport = UnixSocketTransport(server: server, path: socketPath)
+try await unixTransport.run()
+
+// in a tool:
+guard let peer = await Session.current?.peerCredentials, peer.uid == getuid() else {
+    throw PermissionDenied()   // nil for every other transport
+}
+```
+
+See the *Unix-Domain Sockets* article in the documentation for details.
+
 ## Typed Client Proxy
 
 SwiftMCP can generate a typed client proxy for any server. This proxy mirrors the
@@ -329,6 +348,12 @@ When discovery isn't an option, connect directly and skip it:
 
 ```swift
 let config = MCPServerTcpConfig(host: "127.0.0.1", port: 8181)
+```
+
+To a server on a Unix-domain socket (POSIX sockets, no `Server` trait needed):
+
+```swift
+let config = MCPServerConfig.unix(config: MCPServerUnixConfig(path: socketPath))
 ```
 
 Notes:
