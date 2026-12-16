@@ -159,27 +159,12 @@ extension TCPBonjourTransport {
         }
     }
 
-    /// Splits out `notifications/cancelled` lines, preserving relative order
-    /// within each partition. The substring test is only a cheap pre-filter;
-    /// a line moves only when it actually decodes to that lone notification.
+    /// Splits out `notifications/cancelled` lines; see
+    /// ``LineDispatch/partitionCancellations(_:)``.
     internal static func partitionCancellations(
         _ lines: [String]
     ) -> (cancellations: [String], rest: [String]) {
-        var cancellations: [String] = []
-        var rest: [String] = []
-        for line in lines {
-            if line.contains("notifications/cancelled"),
-               let data = line.data(using: .utf8),
-               let messages = try? JSONRPCMessage.decodeMessages(from: data),
-               messages.count == 1,
-               case .notification(let notification) = messages[0],
-               notification.method == "notifications/cancelled" {
-                cancellations.append(line)
-            } else {
-                rest.append(line)
-            }
-        }
-        return (cancellations, rest)
+        LineDispatch.partitionCancellations(lines)
     }
 
     /// Escalates descriptor exhaustion to a terminal transport failure.
@@ -211,69 +196,11 @@ extension TCPBonjourTransport {
     /// notifications, mid-call `sampling`/`elicitation` requests) flows back over
     /// this connection.
     internal func handleLine(_ line: String, session: Session) async {
-        let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty,
-              let data = line.data(using: .utf8) else {
-            return
-        }
-
-        logger.trace("TCP IN:\n\n\(line)")
-
-        await session.work { _ in
-            do {
-                let messages = try JSONRPCMessage.decodeMessages(from: data)
-                if let dispatcher = self.dispatcher {
-                    try await self.dispatch(messages, through: dispatcher)
-                } else {
-                    try await self.dispatchCoupled(messages, data: data, session: session)
-                }
-            } catch {
-                self.logger.error("Error decoding TCP message: \(error)")
-            }
-        }
-    }
-
-    /// Decoupled dispatch: the gate and dispatch live behind the
-    /// ``MCPDispatcher``. Calls `handle` for a single message or a batch, then
-    /// writes any reply back over the socket.
-    private func dispatch(_ messages: [JSONRPCMessage], through dispatcher: any MCPDispatcher) async throws {
-        let replies: [JSONRPCMessage]
-        if messages.count == 1 {
-            if let reply = await dispatcher.handle(messages[0]) {
-                replies = [reply]
-            } else {
-                replies = []
-            }
-        } else {
-            replies = await dispatcher.handle(messages)
-        }
-        guard !replies.isEmpty else { return }
-        try await send(replies)
-    }
-
-    /// Server-coupled dispatch: apply the inline gate, then process through the
-    /// transport's own server.
-    private func dispatchCoupled(_ messages: [JSONRPCMessage], data: Data, session: Session) async throws {
-        if await SessionInitializationGate.shouldReject(messages, for: session) {
-            logger.warning("Rejected TCP request before initialize (\(session.id))")
-            let rejections = SessionInitializationGate.rejectionResponses(for: messages)
-            if !rejections.isEmpty {
-                try await send(rejections)
-            }
-            return
-        }
-
-        let batchVersion = await JSONRPCMessage.batchingVersion(for: messages, session: session)
-        if JSONRPCMessage.batchingRejected(body: data, version: batchVersion) {
-            logger.warning("Rejected TCP batch on protocol version \(batchVersion) (\(session.id))")
-            try await send([JSONRPCMessage.batchingRejectionResponse(version: batchVersion)])
-            return
-        }
-
-        guard let server = self.server else { return }
-        let responses = await server.processBatch(messages)
-        guard !responses.isEmpty else { return }
-        try await send(responses)
+        let route = LineDispatch.Route(
+            dispatcher: dispatcher, server: server, logger: logger, label: "TCP",
+            reply: { [weak self] replies in try await self?.send(replies) }
+        )
+        await LineDispatch.handle(line, session: session, route: route)
     }
 }
 #endif

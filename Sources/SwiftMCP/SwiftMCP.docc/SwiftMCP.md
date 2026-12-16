@@ -20,7 +20,7 @@ The framework automatically:
 - Extracts documentation from your Swift comments to describe tools
 - Validates and converts parameters to the correct types
 - Generates OpenAPI specifications for AI integration
-- Provides multiple transport options (HTTP+SSE, stdio)
+- Provides multiple transport options (HTTP+SSE, stdio, TCP+Bonjour, Unix-domain sockets)
 
 ### Key Features
 
@@ -67,6 +67,7 @@ Start with <doc:GettingStarted> to create your first MCP server, then explore <d
 ### Serving & Transports
 
 - <doc:Decoupled-Transports>
+- <doc:Unix-Socket-Transport>
 - ``MCPTransport``
 - ``MCPDispatcher``
 - ``MCPServer/serve(over:gracefulShutdownSignals:logger:)``
@@ -78,6 +79,8 @@ Start with <doc:GettingStarted> to create your first MCP server, then explore <d
 - ``HTTPSSETransport``
 - ``StdioTransport``
 - ``TCPBonjourTransport``
+- ``UnixSocketTransport``
+- ``PeerCredentials``
 
 ```swift
 @MCPServer(version: "1.0.0")
