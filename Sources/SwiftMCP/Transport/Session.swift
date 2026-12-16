@@ -54,6 +54,15 @@ public actor Session {
     /// User information fetched from the OAuth provider (if any).
     public var userInfo: UserInfo?
 
+    /// The kernel-reported identity of the client process, for a session that
+    /// came over a ``UnixSocketTransport``; `nil` for every other transport.
+    ///
+    /// Read once when the connection was accepted and never changed after, so
+    /// server code can authorize on it inside a tool call:
+    /// `await Session.current?.peerCredentials?.uid`. A client cannot set it:
+    /// only the transport does. See ``PeerCredentials``.
+    public internal(set) var peerCredentials: PeerCredentials?
+
     /// Convenience accessors for common user info fields
     public var userID: String? { userInfo?.sub }
     public var email: String? { userInfo?.email }
@@ -381,19 +390,5 @@ public actor Session {
         // guarantees anyway.
         guard pendingCancellations.count < 128 else { return }
         pendingCancellations.insert(id)
-    }
-}
-
-/// Whether a session's client was disconnected: set once, read from anywhere.
-final class DisconnectMark: @unchecked Sendable {
-    private let lock = NSLock()
-    private var marked = false
-
-    var isMarked: Bool {
-        lock.withLock { marked }
-    }
-
-    func mark() {
-        lock.withLock { marked = true }
     }
 }

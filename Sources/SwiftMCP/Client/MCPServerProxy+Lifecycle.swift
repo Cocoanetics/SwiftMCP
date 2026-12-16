@@ -2,7 +2,7 @@
 import SwiftCross
 
 extension MCPServerProxy {
-    /// Connects to the MCP server over SSE, TCP, or stdio. Legacy streamable HTTP
+    /// Connects to the MCP server over SSE, TCP, a Unix-domain socket, or stdio. Legacy streamable HTTP
     /// waits up to 10 seconds for the general notification GET response; unsupported
     /// GETs and initial transport errors allow connecting while the stream retries.
     /// - Parameters:
@@ -73,18 +73,13 @@ extension MCPServerProxy {
             try await establishConnection(clientName: clientName, clientVersion: clientVersion)
 
         case .tcp(let tcpConfig):
-            try await connectTCP(
-                tcpConfig: tcpConfig,
-                clientName: clientName,
-                clientVersion: clientVersion
-            )
+            try await connectTCP(tcpConfig: tcpConfig, clientName: clientName, clientVersion: clientVersion)
+
+        case .unix(let unixConfig):
+            try await connectUnix(unixConfig, clientName: clientName, clientVersion: clientVersion)
 
         case .sse(let sseConfig):
-            try await connectSSE(
-                sseConfig: sseConfig,
-                clientName: clientName,
-                clientVersion: clientVersion
-            )
+            try await connectSSE(sseConfig: sseConfig, clientName: clientName, clientVersion: clientVersion)
         }
     }
 
@@ -163,7 +158,7 @@ extension MCPServerProxy {
         endpointURL = nil
 
         switch config {
-        case .stdio, .stdioHandles, .tcp:
+        case .stdio, .stdioHandles, .tcp, .unix:
             // Closing the peer fails its in-flight requests and tears down the
             // transport it owns (which stops the underlying connection).
             await linePeer?.close()
@@ -330,7 +325,7 @@ extension MCPServerProxy {
             modernHeaders = try await modernRequestHeaders(for: message)
         }
         switch config {
-        case .stdio, .stdioHandles, .tcp:
+        case .stdio, .stdioHandles, .tcp, .unix:
             guard let linePeer else {
                 throw MCPServerProxyError.communicationError("Not connected to line-based server")
             }

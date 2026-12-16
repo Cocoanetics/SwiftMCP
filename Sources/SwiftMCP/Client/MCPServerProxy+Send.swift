@@ -15,7 +15,7 @@ extension MCPServerProxy {
         }
         let messageId = message.id
         switch config {
-        case .stdio, .stdioHandles, .tcp:
+        case .stdio, .stdioHandles, .tcp, .unix:
             return try await sendLineMessage(message)
 
         case .sse(let sseConfig):
@@ -36,7 +36,7 @@ extension MCPServerProxy {
     /// for what a dual-era server still answers outside a session (`ping`).
     internal func sendLegacyShaped(_ message: JSONRPCMessage, version: String) async throws -> JSONRPCMessage {
         switch config {
-        case .stdio, .stdioHandles, .tcp:
+        case .stdio, .stdioHandles, .tcp, .unix:
             return try await sendLineMessage(message)
         case .sse(let sseConfig):
             var headers: [String: String] = [:]

@@ -37,6 +37,12 @@ final class ConnectionTaskTracker: @unchecked Sendable {
     }
 
     func cancelAll() {
+        _ = cancelAllReturningTasks()
+    }
+
+    /// As ``cancelAll()``, handing back the cancelled tasks so a shutdown can
+    /// wait for them to finish before it takes their event loop down.
+    func cancelAllReturningTasks() -> [Task<Void, Never>] {
         lock.lock()
         isCancelled = true
         let pending = tasks
@@ -45,6 +51,7 @@ final class ConnectionTaskTracker: @unchecked Sendable {
         for task in pending.values {
             task.cancel()
         }
+        return Array(pending.values)
     }
 
     var isEmpty: Bool {
