@@ -203,3 +203,29 @@ jobs:
           version="$("$SWIFT_INSTALLATION/bin/swift" --version 2>&1)"
           echo "$version"
           echo "$version" | grep -qE 'Swift version 6\.4(\.[0-9]+)?([[:space:]]|$)' || { echo "::error::Expected Swift 6.4.x"; exit 1; }
+
+  # musl is the only platform whose `SOCK_STREAM` is an Int32 rather than
+  # Glibc's enum, and none of the jobs above compile it. SwiftMCP #356 shipped
+  # that break with every check green. This job cross-compiles the default
+  # trait set (Server, Client, OpenAPI) with the Static Linux SDK, so the
+  # `Client` trait's JSONRPCTCP dependency is in the graph. It is a compile
+  # gate: the SDK has no musl test runner here.
+  build-musl:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    container:
+      image: swift:6.4.2-jammy
+    steps:
+      - uses: actions/checkout@v6
+      - name: Verify Swift version
+        run: |
+          version="$(swift --version 2>&1)"
+          echo "$version"
+          echo "$version" | grep -qE 'Swift version 6\.4(\.[0-9]+)?([[:space:]]|$)' || { echo "::error::Expected Swift 6.4.x"; exit 1; }
+      - name: Install the Static Linux SDK
+        run: |
+          swift sdk install \
+            https://download.swift.org/swift-6.4.2-release/static-sdk/swift-6.4.2-RELEASE/swift-6.4.2-RELEASE_static-linux-0.1.0.artifactbundle.tar.gz \
+            --checksum 3786b179936d9cc9e266dd506bd1654176358d7b25288e243359f4d17cc4dc5a
+      - name: Build (Static Linux SDK, musl)
+        run: swift build --swift-sdk x86_64-swift-linux-musl
