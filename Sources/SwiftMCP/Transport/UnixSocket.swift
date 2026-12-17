@@ -62,7 +62,8 @@ enum UnixSocket {
     /// A new, unconnected stream socket that is closed on `exec` and, on Apple
     /// platforms, raises no `SIGPIPE` on a write to a closed peer.
     static func makeStreamSocket(path: String) throws -> Int32 {
-        #if canImport(Glibc) || canImport(Musl)
+        // On Glibc `SOCK_STREAM` is an enum; on Darwin, Bionic and Musl it is an Int32.
+        #if canImport(Glibc)
         let descriptor = socket(AF_UNIX, Int32(SOCK_STREAM.rawValue), 0)
         #else
         let descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
