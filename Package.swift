@@ -134,9 +134,13 @@ let package = Package(
 		//
 		// 2.4.0 adds `JSONRPCSSEServer` (the SSE stream registry the HTTP/SSE
 		// transport delegates to) and `RequestCorrelator` (JSONRPCPeer).
+		// 3.2.2 is the floor, not 3.1.0: JSONRPCTCP in 3.2.1 still reads
+		// `SOCK_STREAM.rawValue` under `canImport(Musl)`, which does not compile
+		// for the Static Linux SDK. The default `Client` trait links that
+		// module, and a lower floor lets an existing resolved file stay on 3.2.1.
 		.package(
 			url: "https://github.com/Cocoanetics/JSONFoundation.git",
-			from: "3.1.0",
+			from: "3.2.2",
 			traits: ["Subprocess"]
 		)
     ],
