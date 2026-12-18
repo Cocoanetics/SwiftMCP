@@ -22,10 +22,17 @@ import Musl
 
 @Suite("NIO HTTP keepalive")
 struct NIOHTTPKeepAliveTests {
-    @Test("Accepted connections carry the TCP keepalive options", .loopbackShared)
+    @Test("Accepted connections carry the TCP keepalive options", .loopbackShared, .timeLimit(.minutes(1)))
     func acceptedConnectionsCarryKeepAlive() async throws {
         let group = MultiThreadedEventLoopGroup(numberOfThreads: 1)
-        let accepted = group.next().makePromise(of: Channel.self)
+        let loop = group.next()
+        let accepted = loop.makePromise(of: Channel.self)
+        // Bounds the wait for the accept: a child channel whose options fail
+        // to apply is closed before the initializer runs, so nothing else
+        // would ever complete the promise.
+        let acceptTimeout = loop.scheduleTask(in: .seconds(10)) {
+            accepted.fail(ChannelError.connectTimeout(.seconds(10)))
+        }
         let bootstrap = NIOHTTPServerAdapter.withKeepAlive(
             ServerBootstrap(group: group)
                 .childChannelInitializer { channel in
@@ -35,12 +42,16 @@ struct NIOHTTPKeepAliveTests {
         )
         var server: Channel?
         var client: Channel?
+        var child: Channel?
         do {
             let listener = try await bootstrap.bind(host: "127.0.0.1", port: 0).get()
             server = listener
             let port = try #require(listener.localAddress?.port)
-            client = try await ClientBootstrap(group: group).connect(host: "127.0.0.1", port: port).get()
+            client = try await ClientBootstrap(group: group)
+                .connectTimeout(.seconds(10))
+                .connect(host: "127.0.0.1", port: port).get()
             let channel = try await accepted.futureResult.get()
+            child = channel
 
             for (name, expected) in Self.expectedOptions {
                 let value = try await channel.getOption(
@@ -49,15 +60,22 @@ struct NIOHTTPKeepAliveTests {
                 #expect(value == expected, "TCP option \(name) should be \(expected), was \(value)")
             }
         } catch {
-            accepted.fail(error)
-            try? await client?.close().get()
-            try? await server?.close().get()
-            try? await group.shutdownGracefully()
+            await Self.tearDown(group, acceptTimeout, accepted, [child, client, server])
             throw error
         }
-        try? await client?.close().get()
-        try? await server?.close().get()
-        try await group.shutdownGracefully()
+        await Self.tearDown(group, acceptTimeout, accepted, [child, client, server])
+    }
+
+    /// Completes the accept promise and closes every channel before the loop
+    /// goes away, so neither a pending future nor an open socket outlives it.
+    private static func tearDown(_ group: MultiThreadedEventLoopGroup, _ acceptTimeout: Scheduled<Void>,
+                                 _ accepted: EventLoopPromise<Channel>, _ channels: [Channel?]) async {
+        acceptTimeout.cancel()
+        accepted.fail(ChannelError.ioOnClosedChannel)
+        for channel in channels.compactMap({ $0 }) {
+            try? await channel.close().get()
+        }
+        try? await group.shutdownGracefully()
     }
 
     private static var expectedOptions: [(CInt, CInt)] {
