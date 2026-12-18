@@ -12,3 +12,4 @@ DerivedData/
 !.env.example
 Package.resolved
 .swiftpm
+/Tests/Fixtures/*/.build

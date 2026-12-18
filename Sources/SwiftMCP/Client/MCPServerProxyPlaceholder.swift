@@ -9,6 +9,9 @@ import Foundation
 /// that generated code compile in a server-only build. It has no initializer,
 /// so no instance can exist and none of these methods can be reached; enable
 /// the `Client` trait for the real proxy.
+///
+/// Keep the methods in step with the `proxy.` calls the macro generates; the
+/// `Tests/Fixtures/ServerOnlyConsumer` package, built in CI, catches a gap.
 public final actor MCPServerProxy {
     private init() {}
 
