@@ -47,7 +47,7 @@ extension HTTPSSETransport {
 		}
 
 		// Check authorization
-		if let authError = await authorizeRequest(token: request.bearerToken, authSessionID: sessionID) {
+		if let authError = await authorizeRequest(request, token: request.bearerToken, authSessionID: sessionID) {
 			return authError
 		}
 

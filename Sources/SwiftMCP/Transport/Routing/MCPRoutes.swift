@@ -100,7 +100,7 @@ extension HTTPSSETransport {
 				return batchError
 			}
 
-			if let authError = await authorizeRequest(token: token, authSessionID: context.authSessionID) {
+			if let authError = await authorizeRequest(request, token: token, authSessionID: context.authSessionID) {
 				return authError
 			}
 

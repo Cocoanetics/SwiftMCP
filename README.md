@@ -119,11 +119,35 @@ issuer-bound client credentials that force re-registration when the issuer chang
 Documents. Dynamic client registration is deprecated in favor of CIMD; it remains available as a fallback.
 
 When `HTTPSSETransport` is configured with ``OAuthConfiguration``, the transport
-validates incoming bearer tokens through the configured OAuth provider.
-Validation can use an introspection endpoint or by checking JWT claims against
-the provider's JWKS when introspection is not available. The transport also
-serves metadata at `/.well-known/oauth-authorization-server` and
-`/.well-known/oauth-protected-resource` for discovery by clients.
+is an OAuth protected resource as the MCP authorization specification describes,
+and validates incoming bearer tokens through the configured OAuth provider.
+Validation can use an introspection endpoint or, when introspection is not
+available, check JWTs against the provider's JWKS (`jwks_uri`, else
+`{issuer}/.well-known/jwks.json`). The transport serves metadata at
+`/.well-known/oauth-authorization-server` and, per RFC 9728,
+`/.well-known/oauth-protected-resource` (also under the resource's path, e.g.
+`/.well-known/oauth-protected-resource/mcp`), naming the issuer in
+`authorization_servers`. Requests without a valid token are answered `401` with
+`WWW-Authenticate: Bearer resource_metadata="…"`, which leads clients to that
+metadata and on to the provider.
+
+```swift
+transport.oauthConfiguration = OAuthConfiguration(
+    issuer: URL(string: "https://auth.example.com")!,
+    authorizationEndpoint: URL(string: "https://auth.example.com/oauth/authorize")!,
+    tokenEndpoint: URL(string: "https://auth.example.com/oauth/token")!,
+    resource: URL(string: "https://mcp.example.com/mcp")!,  // tokens must be issued for it
+    scopesSupported: ["mcp"]
+)
+```
+
+`resource` is the server's canonical URL; tokens must carry it as their audience
+(or `audience`, when set), so a token issued for another server is refused.
+Without either, JWT validation denies every token. With
+`fallsBackToAuthorizationHandler: true`, a token the provider does not vouch for
+may still be accepted by `authorizationHandler`, for servers that keep their own
+credentials next to OAuth. Enable it only together with a handler that checks
+those credentials: the default handler authorizes every request.
 
 ## Progress, Logging, Roots and Sampling
 

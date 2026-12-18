@@ -117,7 +117,7 @@ extension HTTPSSETransport {
 
 		let token = request.bearerToken
 
-		if let authError = await authorizeSSE(token: token, authSessionID: context.authSessionID) {
+		if let authError = await authorizeSSE(request, token: token, authSessionID: context.authSessionID) {
 			return authError
 		}
 
@@ -136,11 +136,15 @@ extension HTTPSSETransport {
 	}
 
 	/// Authorize an SSE request and return an error response if authorization fails.
-	fileprivate func authorizeSSE(token: String?, authSessionID: UUID?) async -> RouteResponse? {
+	fileprivate func authorizeSSE(
+		_ request: HTTPRouteRequest<Data?>,
+		token: String?,
+		authSessionID: UUID?
+	) async -> RouteResponse? {
 		switch await authorize(token, sessionID: authSessionID) {
 		case .unauthorized(let message):
 			logger.warning("Unauthorized SSE connect: \(message)")
-			return RouteResponse(status: .unauthorized)
+			return withBearerChallenge(RouteResponse(status: .unauthorized), request: request, token: token)
 		case .jweNotSupported(let message):
 			logger.warning("JWE token not supported for SSE connect: \(message)")
 			return RouteResponse(status: .forbidden)

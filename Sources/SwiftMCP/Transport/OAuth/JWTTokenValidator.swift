@@ -15,6 +15,9 @@ public struct JWTTokenValidator: Sendable {
     /// The JWKS cache used for signature verification
     internal let jwksCache: JWKSCache
 
+    /// Where the issuer publishes its keys; `nil` reads `{issuer}/.well-known/jwks.json`.
+    internal let jwksURL: URL?
+
     /// Initialize a JWT token validator
     /// 
     /// This initializer creates a validator with the specified validation criteria.
@@ -27,12 +30,15 @@ public struct JWTTokenValidator: Sendable {
     ///     (e.g., "https://dev-8ygj6eppnvjz8bm6.us.auth0.com/api/v2/")
     ///   - expectedAuthorizedParty: The expected authorized party / client ID
     ///     (e.g., "n4vmrjiAhmoE1P1JvjvF1iU8m1RTq3yi")
+    ///   - jwksURL: Where the issuer publishes its keys, its `jwks_uri`
+    ///     (default: `{expectedIssuer}/.well-known/jwks.json`)
     ///   - allowedClockSkew: Clock skew tolerance in seconds (default: 60)
     ///   - cacheValidityDuration: How long to cache JWKS (default: 1 hour)
     public init(
         expectedIssuer: String? = nil,
         expectedAudience: String? = nil,
         expectedAuthorizedParty: String? = nil,
+        jwksURL: URL? = nil,
         allowedClockSkew: TimeInterval = 60,
         cacheValidityDuration: TimeInterval = 3600
     ) {
@@ -43,6 +49,7 @@ public struct JWTTokenValidator: Sendable {
             allowedClockSkew: allowedClockSkew
         )
         self.jwksCache = JWKSCache(cacheValidityDuration: cacheValidityDuration)
+        self.jwksURL = jwksURL
     }
 
     /// Validate a JWT token string (for use with OAuthConfiguration)
@@ -66,8 +73,12 @@ public struct JWTTokenValidator: Sendable {
             // Then verify signature if we have an expected issuer
             if let expectedIssuer = options.expectedIssuer,
                let issuerURL = URL(string: expectedIssuer) {
-                let jwks = try await jwksCache.getJWKS(for: issuerURL)
-                return try jwt.verifySignature(using: jwks)
+                do {
+                    return try jwt.verifySignature(using: try await keySet(issuer: issuerURL, forceRefresh: false))
+                } catch JWTError.keyNotFound {
+                    // The issuer may have rotated its keys since they were cached.
+                    return try jwt.verifySignature(using: try await keySet(issuer: issuerURL, forceRefresh: true))
+                }
             }
 
             // If no issuer expected, just claims validation is sufficient
@@ -75,6 +86,13 @@ public struct JWTTokenValidator: Sendable {
         } catch {
             return false
         }
+    }
+
+    private func keySet(issuer: URL, forceRefresh: Bool) async throws -> JSONWebKeySet {
+        if let jwksURL {
+            return try await jwksCache.getJWKS(at: jwksURL, forceRefresh: forceRefresh)
+        }
+        return try await jwksCache.getJWKS(for: issuer, forceRefresh: forceRefresh)
     }
 }
 #endif

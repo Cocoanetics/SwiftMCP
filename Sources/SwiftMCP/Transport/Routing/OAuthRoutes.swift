@@ -17,6 +17,9 @@ extension HTTPSSETransport {
 			// GET /.well-known/oauth-protected-resource
 			HTTPRoute(.get, "/.well-known/oauth-protected-resource", calling: HTTPSSETransport.handleOAuthProtectedResource),
 
+			// GET /.well-known/oauth-protected-resource/<resource path> (RFC 9728 §3.1)
+			HTTPRoute(.get, "/.well-known/oauth-protected-resource/*", calling: HTTPSSETransport.handleOAuthProtectedResource),
+
 			// GET /.well-known/openid-configuration — local or proxy
 			HTTPRoute(method: .get, pathPattern: "/.well-known/openid-configuration",
 				handler: { transport, request in
@@ -141,6 +144,59 @@ extension HTTPSSETransport {
 			}
 		}
 		return resourceBaseURL
+	}
+
+	// MARK: - Challenge
+
+	/// The URL of this server's protected resource metadata: under the configured
+	/// ``OAuthConfiguration/resource``'s origin, with its path appended (RFC 9728 §3.1),
+	/// else under the base URL the request reached.
+	internal func protectedResourceMetadataURL(from request: HTTPRouteRequest<Data?>) -> String {
+		let wellKnown = "/.well-known/oauth-protected-resource"
+		guard let resource = oauthConfiguration?.resource,
+		      var origin = URLComponents(url: resource, resolvingAgainstBaseURL: false) else {
+			return protectedResourceBaseURL(from: request) + wellKnown
+		}
+		let path = origin.path == "/" ? "" : origin.path
+		origin.path = ""
+		origin.query = nil
+		origin.fragment = nil
+		return (origin.string ?? "") + wellKnown + path
+	}
+
+	/// The `WWW-Authenticate` challenge for a request refused for want of a valid token
+	/// (RFC 6750 §3, RFC 9728 §5.1), naming the protected resource metadata. `nil`
+	/// when OAuth is not configured.
+	internal func bearerChallenge(for request: HTTPRouteRequest<Data?>, tokenPresented: Bool) -> String? {
+		guard let oauthConfiguration else {
+			return nil
+		}
+		var parameters = [#"resource_metadata="\#(protectedResourceMetadataURL(from: request))""#]
+		if let scopes = oauthConfiguration.scopesSupported, !scopes.isEmpty {
+			parameters.append(#"scope="\#(scopes.joined(separator: " "))""#)
+		}
+		if tokenPresented {
+			parameters.append(#"error="invalid_token""#)
+		}
+		return "Bearer " + parameters.joined(separator: ", ")
+	}
+
+	/// Adds the bearer challenge to a `401` response when OAuth is configured, readable
+	/// by browser clients.
+	internal func withBearerChallenge(
+		_ response: RouteResponse,
+		request: HTTPRouteRequest<Data?>,
+		token: String?
+	) -> RouteResponse {
+		guard response.status == .unauthorized,
+		      let challenge = bearerChallenge(for: request, tokenPresented: token?.isEmpty == false) else {
+			return response
+		}
+		var response = response
+		response.headerFields[.wwwAuthenticate] = challenge
+		// Browser clients must be able to read the challenge to find the metadata.
+		response.headerFields[.accessControlExposeHeaders] = HTTPField.Name.corsExposedResponseHeaders
+		return response
 	}
 
 	// MARK: - Helpers

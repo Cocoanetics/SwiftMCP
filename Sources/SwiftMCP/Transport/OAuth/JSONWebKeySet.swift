@@ -47,18 +47,66 @@ public actor JWKSCache {
     /// let cache = JWKSCache(cacheValidityDuration: 1800) // 30 minutes
     /// let jwks = try await cache.getJWKS(for: issuerURL)
     /// ```
-    func getJWKS(for issuer: URL) async throws -> JSONWebKeySet {
+    func getJWKS(for issuer: URL, forceRefresh: Bool = false) async throws -> JSONWebKeySet {
+        try await cachedKeySet(for: issuer, forceRefresh: forceRefresh) {
+            try await JSONWebKeySet(fromIssuer: issuer)
+        }
+    }
+
+    /// Get the key set published at a JWKS URL (an authorization server's `jwks_uri`),
+    /// using the cache if available and valid.
+    ///
+    /// - Parameters:
+    ///   - jwksURL: The URL of the key set
+    ///   - forceRefresh: Refetch even if the cached entry is still valid, as after the
+    ///     issuer rotated its keys. Entries fetched within the last minute are kept, so
+    ///     tokens naming unknown keys cannot make every request fetch.
+    /// - Returns: Cached JWKS or a freshly fetched one
+    /// - Throws: JWTError if the fetch fails
+    func getJWKS(at jwksURL: URL, forceRefresh: Bool = false) async throws -> JSONWebKeySet {
+        try await cachedKeySet(for: jwksURL, forceRefresh: forceRefresh) {
+            try await JSONWebKeySet(fromURL: jwksURL)
+        }
+    }
+
+    /// The shortest time between two fetches of one key set that a forced refresh allows.
+    private static let minimumRefreshInterval: TimeInterval = 60
+
+    /// When each key set was last fetched or attempted, successful or not.
+    private var lastFetchAttempt: [URL: Date] = [:]
+
+    /// Fetches under way, which concurrent requests for the same key set join.
+    private var inFlightFetches: [URL: Task<JSONWebKeySet, Error>] = [:]
+
+    private func cachedKeySet(
+        for key: URL,
+        forceRefresh: Bool,
+        fetch: @escaping @Sendable () async throws -> JSONWebKeySet
+    ) async throws -> JSONWebKeySet {
         let now = Date()
 
-        // Check if we have a valid cached entry
-        if let (jwks, cachedAt) = cache[issuer],
-           now.timeIntervalSince(cachedAt) < cacheValidityDuration {
-            return jwks
+        if let (jwks, cachedAt) = cache[key], now.timeIntervalSince(cachedAt) < cacheValidityDuration {
+            guard forceRefresh else { return jwks }
+            // A failed refresh counts too, so unknown key IDs cannot make every request
+            // fetch while the authorization server is down or slow.
+            let lastFetch = max(cachedAt, lastFetchAttempt[key] ?? cachedAt)
+            if now.timeIntervalSince(lastFetch) < Self.minimumRefreshInterval {
+                return jwks
+            }
         }
 
-        // Fetch new JWKS
-        let jwks = try await JSONWebKeySet(fromIssuer: issuer)
-        cache[issuer] = (jwks, now)
+        if let inFlight = inFlightFetches[key] {
+            return try await inFlight.value
+        }
+
+        lastFetchAttempt[key] = now
+        let task = Task { try await fetch() }
+        inFlightFetches[key] = task
+        defer { inFlightFetches[key] = nil }
+
+        // On failure the last usable key set stays cached.
+        let jwks = try await task.value
+        cache[key] = (jwks, Date())
         return jwks
     }
 
@@ -84,6 +132,7 @@ public actor JWKSCache {
     /// Use this method to force fresh JWKS fetches on the next request.
     func clearCache() {
         cache.removeAll()
+        lastFetchAttempt.removeAll()
     }
 
     /// Remove a specific issuer from cache
@@ -94,6 +143,7 @@ public actor JWKSCache {
     /// - Parameter issuer: The issuer to remove from cache
     func removeFromCache(issuer: URL) {
         cache.removeValue(forKey: issuer)
+        lastFetchAttempt.removeValue(forKey: issuer)
     }
 }
 
@@ -137,8 +187,15 @@ public struct JSONWebKeySet: Codable, Sendable {
     /// - Parameter issuer: The JWT issuer URL
     /// - Throws: JWTError if fetch fails
     public init(fromIssuer issuer: URL) async throws {
-        let url = issuer.appendingPathComponent(".well-known/jwks.json")
+        try await self.init(fromURL: issuer.appendingPathComponent(".well-known/jwks.json"))
+    }
 
+    /// Initialize JSONWebKeySet by fetching it from a JWKS URL, such as an
+    /// authorization server's `jwks_uri`.
+    ///
+    /// - Parameter url: The URL of the key set
+    /// - Throws: JWTError if fetch fails
+    public init(fromURL url: URL) async throws {
         let (data, response) = try await URLSession.shared.data(from: url)
 
         guard let httpResponse = response as? HTTPURLResponse,

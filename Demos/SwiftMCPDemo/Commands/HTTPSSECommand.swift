@@ -61,10 +61,13 @@ final class HTTPSSECommand: AsyncParsableCommand {
     "client_id": "client", // optional
     "client_secret": "secret", // optional
     "registration_endpoint": "https://example.com/oauth/register", // optional
-    "transparent_proxy": true // optional, defaults to false
+    "transparent_proxy": true, // optional, defaults to false
+    "resource": "https://mcp.example.com/mcp", // optional, this server's canonical URL
+    "scopes_supported": ["mcp"] // optional, defaults to openid profile email
   }
 
   Note: If no introspection_endpoint is provided, JWT validation will be automatically enabled.
+  Tokens must then be issued for "audience", else for "resource"; without either, every token is denied.
 
   Examples:
     # Basic usage
@@ -180,8 +183,13 @@ final class HTTPSSECommand: AsyncParsableCommand {
         } else {
             print("  Token introspection: enabled")
         }
-        if let audience = jsonConfig.audience {
+        if let resource = jsonConfig.resource {
+            print("  Protected resource: \(resource)")
+        }
+        if let audience = jsonConfig.audience ?? jsonConfig.resource {
             print("  Expected audience: \(audience)")
+        } else if jsonConfig.introspectionEndpoint == nil {
+            print("  Warning: no audience or resource configured, so every JWT is denied")
         }
         if let clientID = jsonConfig.clientID {
             print("  Expected client ID: \(clientID)")
