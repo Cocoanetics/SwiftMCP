@@ -118,12 +118,12 @@ struct StdioConcurrentDispatchTests {
         harness.start()
         harness.send(StdioHarness.modernRequest(id: "first", method: "fast"))
         await waitUntil("the first reply") { harness.output.replies(to: .string("first")) == 1 }
-        harness.send(
-            StdioHarness.modernRequest(id: "slow", method: "slow"),
-            StdioHarness.modernRequest(id: "fast", method: "fast")
-        )
+        harness.send(StdioHarness.modernRequest(id: "slow", method: "slow"))
+        await waitUntil("the slow request to be held") { harness.dispatcher.barrier.held == [.string("slow")] }
+
+        harness.send(StdioHarness.modernRequest(id: "fast", method: "fast"))
         await waitUntil("the fast reply") { harness.output.replies(to: .string("fast")) == 1 }
-        #expect(harness.dispatcher.barrier.held == [.string("slow")])
+        #expect(harness.output.replies(to: .string("slow")) == 0)
 
         harness.dispatcher.barrier.release(.string("slow"))
         await waitUntil("the slow reply") { harness.output.replies(to: .string("slow")) == 1 }
