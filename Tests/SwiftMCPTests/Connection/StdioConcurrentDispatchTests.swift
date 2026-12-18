@@ -94,6 +94,59 @@ struct StdioConcurrentDispatchTests {
         #expect(harness.output.replyIDs == [.integer(1), .string("early"), .string("next"), .string("after")])
     }
 
+    @Test("A discover-first modern host goes concurrent after server/discover")
+    func discoverFirstGoesConcurrent() async {
+        let harness = StdioHarness(policy: .concurrentAfterInitialization())
+        harness.start()
+        harness.send(StdioHarness.request(id: "discover", method: "server/discover"))
+        await waitUntil("the discover reply") { harness.output.replies(to: .string("discover")) == 1 }
+        harness.send(StdioHarness.request(id: "slow", method: "slow"))
+        await waitUntil("the slow request to be held") { harness.dispatcher.barrier.held == [.string("slow")] }
+
+        harness.send(StdioHarness.request(id: "fast", method: "fast"))
+        await waitUntil("the fast reply") { harness.output.replies(to: .string("fast")) == 1 }
+        #expect(harness.output.replies(to: .string("slow")) == 0)
+
+        harness.dispatcher.barrier.release(.string("slow"))
+        await waitUntil("the slow reply") { harness.output.replies(to: .string("slow")) == 1 }
+        await harness.finish()
+    }
+
+    @Test("A modern request carrying _meta.protocolVersion opens concurrent dispatch")
+    func modernRequestGoesConcurrent() async {
+        let harness = StdioHarness(policy: .concurrentAfterInitialization())
+        harness.start()
+        harness.send(StdioHarness.modernRequest(id: "first", method: "fast"))
+        await waitUntil("the first reply") { harness.output.replies(to: .string("first")) == 1 }
+        harness.send(
+            StdioHarness.modernRequest(id: "slow", method: "slow"),
+            StdioHarness.modernRequest(id: "fast", method: "fast")
+        )
+        await waitUntil("the fast reply") { harness.output.replies(to: .string("fast")) == 1 }
+        #expect(harness.dispatcher.barrier.held == [.string("slow")])
+
+        harness.dispatcher.barrier.release(.string("slow"))
+        await waitUntil("the slow reply") { harness.output.replies(to: .string("slow")) == 1 }
+        await harness.finish()
+    }
+
+    @Test("A legacy ping or failed request does not open concurrent dispatch")
+    func unversionedRequestsStaySequential() {
+        var handshake = StdioHandshake()
+        let ping = JSONRPCMessage.request(id: 1, method: "ping")
+        handshake.observe([ping], replies: [.response(id: .integer(1), result: .object([:]))])
+        #expect(!handshake.isReady)
+
+        let discover = JSONRPCMessage.request(id: 2, method: "server/discover")
+        handshake.observe([discover], replies: [
+            .errorResponse(.init(id: .integer(2), error: .init(code: -32601, message: "Method not found")))
+        ])
+        #expect(!handshake.isReady)
+
+        handshake.observe([discover], replies: [.response(id: .integer(2), result: .object([:]))])
+        #expect(handshake.isReady)
+    }
+
     @Test("A cancellation reaches its held request without waiting behind it")
     func cancellationIsolatesOneRequest() async {
         let harness = StdioHarness(policy: .concurrentAfterInitialization())

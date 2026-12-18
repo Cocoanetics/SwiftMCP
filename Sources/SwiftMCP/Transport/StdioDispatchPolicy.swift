@@ -14,9 +14,11 @@ public enum StdioDispatchPolicy: Sendable, Equatable {
     case sequential
 
     /// Payloads are handled in order until the session is ready — `initialize`
-    /// answered with a result, then `notifications/initialized` received — and
-    /// from then on each payload carrying a request runs as its own tracked task
-    /// while the loop goes on reading.
+    /// answered with a result, then `notifications/initialized` received; or,
+    /// for a modern (`2026-07-28`) host that skips `initialize`, a
+    /// `server/discover` or `_meta`-versioned modern request answered with a
+    /// result — and from then on each payload carrying a request runs as its
+    /// own tracked task while the loop goes on reading.
     ///
     /// Notifications (including `notifications/cancelled`) and the client's
     /// replies to server-initiated requests stay in order on the read loop, so a
@@ -116,8 +118,11 @@ final class StdioRequestTracker: @unchecked Sendable {
     }
 }
 
-/// Follows the legacy `initialize` → `notifications/initialized` handshake as the
-/// read loop dispatches it in order, to tell when concurrent dispatch may begin.
+/// Follows the session's opening as the read loop dispatches it in order, to
+/// tell when concurrent dispatch may begin: the legacy `initialize` →
+/// `notifications/initialized` handshake, or — for a modern (`2026-07-28`) host,
+/// which may never send `initialize` — the first successful `server/discover`
+/// or `_meta`-versioned modern request.
 struct StdioHandshake {
     private var initializeSucceeded = false
 
@@ -126,14 +131,14 @@ struct StdioHandshake {
 
     /// Records one in-order dispatched payload and the replies it produced.
     mutating func observe(_ messages: [JSONRPCMessage], replies: [JSONRPCMessage]) {
+        let isModern = SessionInitializationGate.batchIsModern(messages)
         for message in messages {
             switch message {
             case .request(let request) where request.method == "initialize":
-                initializeSucceeded = replies.contains { reply in
-                    if case .response(let response) = reply {
-                        return response.id == request.id
-                    }
-                    return false
+                initializeSucceeded = Self.succeeded(request.id, in: replies)
+            case .request(let request) where request.method == "server/discover" || isModern:
+                if Self.succeeded(request.id, in: replies) {
+                    isReady = true
                 }
             case .notification(let notification) where notification.method == "notifications/initialized":
                 if initializeSucceeded {
@@ -142,6 +147,16 @@ struct StdioHandshake {
             default:
                 break
             }
+        }
+    }
+
+    /// Whether `replies` answer request `id` with a result rather than an error.
+    private static func succeeded(_ id: JSONRPCID, in replies: [JSONRPCMessage]) -> Bool {
+        replies.contains { reply in
+            if case .response(let response) = reply {
+                return response.id == id
+            }
+            return false
         }
     }
 

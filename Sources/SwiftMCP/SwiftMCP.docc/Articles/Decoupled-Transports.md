@@ -151,7 +151,9 @@ not the boundary, determines its concurrency:
 
 Stdio can opt into both: `StdioTransport(dispatchPolicy: .concurrentAfterInitialization())`
 keeps reading and the handshake in order, and once `initialize` succeeded and
-`notifications/initialized` arrived, runs each request as its own tracked task.
+`notifications/initialized` arrived — or, for a modern (`2026-07-28`) host that
+skips `initialize`, once a `server/discover` or `_meta`-versioned request
+succeeded — runs each request as its own tracked task.
 Notifications — `notifications/cancelled` included — stay in order on the read
 loop, so a cancellation reaches the request it names without waiting behind it.
 At end-of-file in-flight requests get a bounded drain before they are cancelled;
