@@ -112,6 +112,12 @@ public final class HTTPSSETransport: Transport, MCPTransport, Service, MCPHTTPEn
     /// served with the corresponding metadata.
     public var oauthConfiguration: OAuthConfiguration?
 
+    /// Chooses the `WWW-Authenticate` challenge of each `401` for want of a valid token,
+    /// given the request and whether it presented a token; `nil` sends none. When set it
+    /// replaces the challenge ``oauthConfiguration`` derives and works without it, so a
+    /// server can, for example, challenge only requests that reached its public host.
+    public var bearerChallengeProvider: (@Sendable (HTTPRouteRequest<Data?>, Bool) -> String?)?
+
     /// Opt-in `Origin` allowlist (DNS-rebinding protection, per the MCP
     /// streamable-HTTP spec). `nil` (the default) disables validation. When set,
     /// any request on any route — including CORS preflights — whose `Origin`
