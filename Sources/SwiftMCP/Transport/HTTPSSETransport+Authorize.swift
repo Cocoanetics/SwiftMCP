@@ -2,6 +2,16 @@
 import Foundation
 
 extension HTTPSSETransport {
+    /// Result of an authorization check.
+    public enum AuthorizationResult: Sendable {
+        case authorized
+        case unauthorized(String)
+        case jweNotSupported(String)
+    }
+
+    /// A function type that handles authorization of requests.
+    public typealias AuthorizationHandler = @Sendable (String?) -> AuthorizationResult
+
     /// Perform authorization using either the OAuth configuration or the
     /// synchronous ``authorizationHandler`` closure.
     func authorize(_ token: String?, sessionID: UUID?) async -> AuthorizationResult {

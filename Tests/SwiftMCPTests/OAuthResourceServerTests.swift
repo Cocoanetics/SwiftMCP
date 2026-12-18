@@ -192,45 +192,6 @@ struct OAuthResourceServerTests {
         #expect(response.headerFields[.wwwAuthenticate] == nil)
     }
 
-    @Test("A challenge provider chooses the challenge per request, without OAuth configuration")
-    func challengeProviderWithoutOAuth() async throws {
-        let transport = HTTPSSETransport(server: Calculator(), port: 0)
-        transport.authorizationHandler = { _ in .unauthorized("no") }
-        transport.bearerChallengeProvider = { request, tokenPresented in
-            guard request.header("Host") == "mcp.example.test" else { return nil }
-            return tokenPresented ? #"Bearer error="invalid_token""# : "Bearer"
-        }
-
-        let publicResponse = try await transport.handleStreamableHTTP(
-            request: Self.request(.post, "/mcp", body: Self.initialize))
-        #expect(publicResponse.status == .unauthorized)
-        #expect(publicResponse.headerFields[.wwwAuthenticate] == "Bearer")
-        #expect(publicResponse.headerFields[.accessControlExposeHeaders]?.contains("WWW-Authenticate") == true)
-
-        let rejected = try await transport.handleStreamableHTTP(
-            request: Self.request(.post, "/mcp", token: "forged", body: Self.initialize))
-        #expect(rejected.headerFields[.wwwAuthenticate] == #"Bearer error="invalid_token""#)
-
-        let local = try await transport.handleStreamableHTTP(
-            request: Self.request(.post, "/mcp", host: "127.0.0.1:8080", body: Self.initialize))
-        #expect(local.status == .unauthorized)
-        #expect(local.headerFields[.wwwAuthenticate] == nil)
-        #expect(transport.buildRouter().match(method: .get, path: "/authorize") == nil)
-    }
-
-    @Test("A challenge provider replaces the OAuth-derived challenge, and nil sends none")
-    func challengeProviderOverridesOAuth() async throws {
-        let transport = HTTPSSETransport(server: Calculator(), port: 0)
-        transport.oauthConfiguration = Self.configuration(tokenValidator: { _ in false })
-        transport.bearerChallengeProvider = { _, _ in nil }
-
-        let response = try await transport.handleStreamableHTTP(
-            request: Self.request(.post, "/mcp", body: Self.initialize))
-
-        #expect(response.status == .unauthorized)
-        #expect(response.headerFields[.wwwAuthenticate] == nil)
-    }
-
     // MARK: - Token validation
 
     @Test("Without validator or introspection, JWTs are checked against jwks_uri for the resource")

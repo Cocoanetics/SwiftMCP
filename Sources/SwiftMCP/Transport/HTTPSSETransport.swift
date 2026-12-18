@@ -94,16 +94,6 @@ public final class HTTPSSETransport: Transport, MCPTransport, Service, MCPHTTPEn
     /// Maximum allowed HTTP message size in bytes (defaults to 4 MB).
     public var maxMessageSize: Int = 4 * 1024 * 1024
 
-    /// Result of an authorization check.
-    public enum AuthorizationResult: Sendable {
-        case authorized
-        case unauthorized(String)
-        case jweNotSupported(String)
-    }
-
-    /// A function type that handles authorization of requests.
-    public typealias AuthorizationHandler = @Sendable (String?) -> AuthorizationResult
-
     /// Authorization handler for bearer tokens.
     public var authorizationHandler: AuthorizationHandler = { _ in return .authorized }
 
