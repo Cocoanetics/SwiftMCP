@@ -5,6 +5,8 @@ import NIOPosix
 import Darwin
 #elseif canImport(Glibc)
 import Glibc
+#elseif canImport(Musl)
+import Musl
 #endif
 
 extension NIOHTTPServerAdapter {
@@ -17,7 +19,9 @@ extension NIOHTTPServerAdapter {
             .childChannelOption(tcp(TCP_KEEPINTVL), value: 15)
             .childChannelOption(tcp(TCP_KEEPCNT), value: 4)
             .childChannelOption(tcp(TCP_RXT_CONNDROPTIME), value: 120)
-        #elseif canImport(Glibc)
+        #elseif canImport(Glibc) || canImport(Musl)
+        // The TCP_* option names are plain Int32 macros on both glibc and the
+        // Static Linux SDK's musl, so one spelling compiles on either.
         return bootstrap
             .childChannelOption(tcp(TCP_KEEPIDLE), value: 60)
             .childChannelOption(tcp(TCP_KEEPINTVL), value: 15)
