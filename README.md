@@ -137,16 +137,17 @@ transport.oauthConfiguration = OAuthConfiguration(
     authorizationEndpoint: URL(string: "https://auth.example.com/oauth/authorize")!,
     tokenEndpoint: URL(string: "https://auth.example.com/oauth/token")!,
     resource: URL(string: "https://mcp.example.com/mcp")!,  // tokens must be issued for it
-    scopesSupported: ["mcp"],
-    fallsBackToAuthorizationHandler: true  // keep the server's own keys working too
+    scopesSupported: ["mcp"]
 )
 ```
 
 `resource` is the server's canonical URL; tokens must carry it as their audience
-(or `audience`, when set), so a token issued for another server is refused. With
-`fallsBackToAuthorizationHandler`, a token the provider does not vouch for may
-still be accepted by `authorizationHandler`, for servers that keep their own
-credentials next to OAuth.
+(or `audience`, when set), so a token issued for another server is refused.
+Without either, JWT validation denies every token. With
+`fallsBackToAuthorizationHandler: true`, a token the provider does not vouch for
+may still be accepted by `authorizationHandler`, for servers that keep their own
+credentials next to OAuth. Enable it only together with a handler that checks
+those credentials: the default handler authorizes every request.
 
 ## Progress, Logging, Roots and Sampling
 

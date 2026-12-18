@@ -213,7 +213,16 @@ struct OAuthResourceServerTests {
         #expect(await configuration.validate(token: otherKey) == false, "a token signed by another key is refused")
     }
 
-    @Test("A forced key refresh keeps a set fetched within the last minute")
+    @Test("Without an audience or resource, default JWT validation denies every token")
+    func defaultJWTValidationNeedsAudience() async throws {
+        let configuration = Self.configuration(resource: nil)
+
+        #expect(configuration.expectedAudience == nil)
+        #expect(configuration.jwtValidator == nil)
+        #expect(await configuration.validate(token: try Signer().token()) == false)
+    }
+
+    @Test("A forced key refresh keeps a set fetched or attempted within the last minute")
     func forcedRefreshIsRateLimited() async throws {
         let cache = JWKSCache()
         let url = URL(string: "https://keys.invalid/jwks.json")!
@@ -228,6 +237,8 @@ struct OAuthResourceServerTests {
         await #expect(throws: (any Error).self, "an older entry is refetched when forced") {
             _ = try await cache.getJWKS(at: url, forceRefresh: true)
         }
+        let afterFailure = try await cache.getJWKS(at: url, forceRefresh: true)
+        #expect(afterFailure.keys.map(\.kid) == keySet.keys.map(\.kid), "a failed refresh also waits a minute")
     }
 
     @Test("The JSON configuration reads resource and scopes, and binds the audience to the resource")

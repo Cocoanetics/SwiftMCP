@@ -72,21 +72,40 @@ public actor JWKSCache {
     /// The shortest time between two fetches of one key set that a forced refresh allows.
     private static let minimumRefreshInterval: TimeInterval = 60
 
+    /// When each key set was last fetched or attempted, successful or not.
+    private var lastFetchAttempt: [URL: Date] = [:]
+
+    /// Fetches under way, which concurrent requests for the same key set join.
+    private var inFlightFetches: [URL: Task<JSONWebKeySet, Error>] = [:]
+
     private func cachedKeySet(
         for key: URL,
         forceRefresh: Bool,
-        fetch: () async throws -> JSONWebKeySet
+        fetch: @escaping @Sendable () async throws -> JSONWebKeySet
     ) async throws -> JSONWebKeySet {
         let now = Date()
 
-        if let (jwks, cachedAt) = cache[key] {
-            let age = now.timeIntervalSince(cachedAt)
-            if age < cacheValidityDuration, !forceRefresh || age < Self.minimumRefreshInterval {
+        if let (jwks, cachedAt) = cache[key], now.timeIntervalSince(cachedAt) < cacheValidityDuration {
+            guard forceRefresh else { return jwks }
+            // A failed refresh counts too, so unknown key IDs cannot make every request
+            // fetch while the authorization server is down or slow.
+            let lastFetch = max(cachedAt, lastFetchAttempt[key] ?? cachedAt)
+            if now.timeIntervalSince(lastFetch) < Self.minimumRefreshInterval {
                 return jwks
             }
         }
 
-        let jwks = try await fetch()
+        if let inFlight = inFlightFetches[key] {
+            return try await inFlight.value
+        }
+
+        lastFetchAttempt[key] = now
+        let task = Task { try await fetch() }
+        inFlightFetches[key] = task
+        defer { inFlightFetches[key] = nil }
+
+        // On failure the last usable key set stays cached.
+        let jwks = try await task.value
         cache[key] = (jwks, Date())
         return jwks
     }
@@ -113,6 +132,7 @@ public actor JWKSCache {
     /// Use this method to force fresh JWKS fetches on the next request.
     func clearCache() {
         cache.removeAll()
+        lastFetchAttempt.removeAll()
     }
 
     /// Remove a specific issuer from cache
@@ -123,6 +143,7 @@ public actor JWKSCache {
     /// - Parameter issuer: The issuer to remove from cache
     func removeFromCache(issuer: URL) {
         cache.removeValue(forKey: issuer)
+        lastFetchAttempt.removeValue(forKey: issuer)
     }
 }
 

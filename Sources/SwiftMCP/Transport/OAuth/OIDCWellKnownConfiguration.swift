@@ -47,7 +47,9 @@ public struct OAuthConfiguration: Sendable {
     /// Off by default: the default handler authorizes everything.
     public let fallsBackToAuthorizationHandler: Bool
     /// The JWT validator used when there is neither a custom validator nor an
-    /// introspection endpoint.
+    /// introspection endpoint. It needs an audience (``audience`` or ``resource``):
+    /// without one every token is denied, since a token issued by ``issuer`` for any
+    /// other API would otherwise be accepted.
     internal let jwtValidator: JWTTokenValidator?
 
     public init(
@@ -80,10 +82,11 @@ public struct OAuthConfiguration: Sendable {
         self.scopesSupported = scopesSupported
         self.fallsBackToAuthorizationHandler = fallsBackToAuthorizationHandler
         self.tokenValidator = tokenValidator
-        if tokenValidator == nil, introspectionEndpoint == nil {
+        if tokenValidator == nil, introspectionEndpoint == nil,
+           let expectedAudience = audience ?? resource?.absoluteString {
             self.jwtValidator = JWTTokenValidator(
                 expectedIssuer: issuer.absoluteString,
-                expectedAudience: audience ?? resource?.absoluteString,
+                expectedAudience: expectedAudience,
                 jwksURL: jwksEndpoint
             )
         } else {
@@ -124,7 +127,8 @@ public struct OAuthConfiguration: Sendable {
             }
         }
 
-        // No introspection and no custom validator: check the JWT against the issuer's keys.
+        // No introspection and no custom validator: check the JWT against the issuer's keys,
+        // or deny it when no audience is configured to bind it to this server.
         return await jwtValidator?.validate(token) ?? false
     }
 

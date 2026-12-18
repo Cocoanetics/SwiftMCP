@@ -67,7 +67,7 @@ final class HTTPSSECommand: AsyncParsableCommand {
   }
 
   Note: If no introspection_endpoint is provided, JWT validation will be automatically enabled.
-  Tokens must then be issued for "audience", else for "resource".
+  Tokens must then be issued for "audience", else for "resource"; without either, every token is denied.
 
   Examples:
     # Basic usage
@@ -188,6 +188,8 @@ final class HTTPSSECommand: AsyncParsableCommand {
         }
         if let audience = jsonConfig.audience ?? jsonConfig.resource {
             print("  Expected audience: \(audience)")
+        } else if jsonConfig.introspectionEndpoint == nil {
+            print("  Warning: no audience or resource configured, so every JWT is denied")
         }
         if let clientID = jsonConfig.clientID {
             print("  Expected client ID: \(clientID)")
