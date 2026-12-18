@@ -152,6 +152,25 @@ jobs:
       - name: Test — non-server suite (Client + OpenAPI, no swift-nio)
         run: swift test --build-system swiftbuild --traits "Client,OpenAPI"
 
+  # A downstream package that depends on SwiftMCP with only the `Server` trait
+  # (#360). `@MCPServer` always emits a nested `Client`, which then binds to the
+  # `MCPServerProxy` placeholder; the fixture exercises every kind of call that
+  # client makes, so a placeholder that drifts from the macro fails here.
+  build-server-only:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    container:
+      image: swift:6.4.2-jammy
+    steps:
+      - uses: actions/checkout@v6
+      - name: Verify Swift version
+        run: |
+          version="$(swift --version 2>&1)"
+          echo "$version"
+          echo "$version" | grep -qE 'Swift version 6\.4(\.[0-9]+)?([[:space:]]|$)' || { echo "::error::Expected Swift 6.4.x"; exit 1; }
+      - name: Build @MCPServer consumer — Server trait only
+        run: swift build --build-system swiftbuild --package-path Tests/Fixtures/ServerOnlyConsumer
+
   # A normal Android run (build + emulator boot + test) finishes in ~8 min. But
   # when a test FAILS, swift-android-action's emulator teardown can hang
   # (`adb emu kill` → "stop: Not implemented"), so a fast test failure would
