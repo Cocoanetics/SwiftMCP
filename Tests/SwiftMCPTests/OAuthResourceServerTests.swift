@@ -256,6 +256,21 @@ struct OAuthResourceServerTests {
         #expect(configuration.scopesSupported == ["mcp"])
         #expect(configuration.expectedAudience == Self.resource.absoluteString)
         #expect(configuration.jwksEndpoint == Self.jwksURL)
+        #expect(configuration.jwtValidator != nil)
+    }
+
+    @Test("A JSON configuration without audience or resource denies every token")
+    func jsonConfigurationNeedsAudience() async throws {
+        let json = """
+            {"issuer":"https://issuer.example.test","authorization_endpoint":"https://issuer.example.test/authorize",
+             "token_endpoint":"https://issuer.example.test/token",
+             "jwks_uri":"https://issuer.example.test/keys/jwks.json"}
+            """
+        let configuration = try JSONDecoder().decode(JSONOAuthConfiguration.self, from: Data(json.utf8))
+            .toOAuthConfiguration()
+
+        #expect(configuration.jwtValidator == nil)
+        #expect(await configuration.validate(token: try Signer().token()) == false)
     }
 
     // MARK: - Sessions and own credentials

@@ -55,18 +55,8 @@ public struct JSONOAuthConfiguration: Codable, Sendable {
         let registrationURL = try parseOptionalURL(registrationEndpoint, label: "registration_endpoint")
         let resourceURL = try parseOptionalURL(resource, label: "resource")
 
-        // Use JWT validation if no introspection endpoint is provided
-        let tokenValidator: (@Sendable (String?) async -> Bool)? = if introspectionURL == nil {
-            JWTTokenValidator(
-                expectedIssuer: issuer,
-                expectedAudience: audience ?? resource,
-                jwksURL: jwksURL,
-                cacheValidityDuration: 3600 // 1 hour cache
-            ).validate
-        } else {
-            nil
-        }
-
+        // Without an introspection endpoint OAuthConfiguration validates JWTs itself,
+        // and denies every token when neither audience nor resource is set.
         return OAuthConfiguration(
             issuer: issuerURL,
             authorizationEndpoint: authURL,
@@ -79,8 +69,7 @@ public struct JSONOAuthConfiguration: Codable, Sendable {
             registrationEndpoint: registrationURL,
             transparentProxy: transparentProxy ?? false,
             resource: resourceURL,
-            scopesSupported: scopesSupported,
-            tokenValidator: tokenValidator
+            scopesSupported: scopesSupported
         )
     }
 
