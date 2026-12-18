@@ -304,6 +304,12 @@ final class StdioHarness: @unchecked Sendable {
         #"{"jsonrpc":"2.0","id":"\#(id)","method":"\#(method)"}"#
     }
 
+    /// A modern (`2026-07-28`) request: no handshake, its revision in `_meta`.
+    static func modernRequest(id: String, method: String) -> String {
+        #"{"jsonrpc":"2.0","id":"\#(id)","method":"\#(method)","#
+            + #""params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}}}"#
+    }
+
     static func cancel(_ id: String) -> String {
         #"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"\#(id)"}}"#
     }
