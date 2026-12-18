@@ -23,6 +23,11 @@ public struct JSONOAuthConfiguration: Codable, Sendable {
     public let registrationEndpoint: String?
     /// Whether to enable transparent proxy mode (server acts as OAuth provider)
     public let transparentProxy: Bool?
+    /// The canonical URI of this MCP server as a protected resource; also the
+    /// expected audience when `audience` is not set.
+    public let resource: String?
+    /// The scopes the protected resource advertises.
+    public let scopesSupported: [String]?
 
     internal enum CodingKeys: String, CodingKey {
         case issuer
@@ -35,6 +40,8 @@ public struct JSONOAuthConfiguration: Codable, Sendable {
         case clientSecret = "client_secret"
         case registrationEndpoint = "registration_endpoint"
         case transparentProxy = "transparent_proxy"
+        case resource
+        case scopesSupported = "scopes_supported"
     }
 
     /// Convert to OAuthConfiguration
@@ -46,12 +53,14 @@ public struct JSONOAuthConfiguration: Codable, Sendable {
         let introspectionURL = try parseOptionalURL(introspectionEndpoint, label: "introspection_endpoint")
         let jwksURL = try parseOptionalURL(jwksEndpoint, label: "jwks_uri")
         let registrationURL = try parseOptionalURL(registrationEndpoint, label: "registration_endpoint")
+        let resourceURL = try parseOptionalURL(resource, label: "resource")
 
         // Use JWT validation if no introspection endpoint is provided
         let tokenValidator: (@Sendable (String?) async -> Bool)? = if introspectionURL == nil {
             JWTTokenValidator(
                 expectedIssuer: issuer,
-                expectedAudience: audience,
+                expectedAudience: audience ?? resource,
+                jwksURL: jwksURL,
                 cacheValidityDuration: 3600 // 1 hour cache
             ).validate
         } else {
@@ -69,6 +78,8 @@ public struct JSONOAuthConfiguration: Codable, Sendable {
             clientSecret: clientSecret,
             registrationEndpoint: registrationURL,
             transparentProxy: transparentProxy ?? false,
+            resource: resourceURL,
+            scopesSupported: scopesSupported,
             tokenValidator: tokenValidator
         )
     }

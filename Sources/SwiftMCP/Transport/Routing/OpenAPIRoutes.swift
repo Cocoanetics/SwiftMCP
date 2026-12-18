@@ -118,7 +118,11 @@ extension HTTPSSETransport {
 		if case .unauthorized(let message) = await authorize(token, sessionID: sessionID) {
 			let err = JSONRPCMessage.errorResponse(id: nil, error: .init(code: -32000, message: "Unauthorized: \(message)"))
 			let data = (try? JSONEncoder().encode(err)) ?? Data()
-			return RouteResponse(status: .unauthorized, headerFields: [.contentType: "application/json"], body: data)
+			return withBearerChallenge(
+				RouteResponse(status: .unauthorized, headerFields: [.contentType: "application/json"], body: data),
+				request: request,
+				token: token
+			)
 		}
 
 		guard let body = request.body else {

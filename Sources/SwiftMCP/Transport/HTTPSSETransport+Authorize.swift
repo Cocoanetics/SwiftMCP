@@ -79,8 +79,7 @@ extension HTTPSSETransport {
             let isValid = await validateNewToken(token)
             if isValid {
                 await session.setAccessToken(token)
-                // Without expires_in we can't know exact lifetime; fall back to 24 h.
-                await session.setAccessTokenExpiry(Date().addingTimeInterval(24 * 60 * 60))
+                await session.setAccessTokenExpiry(sessionTokenExpiry(for: token))
 
                 // Fetch and store user info if we have OAuth configuration
                 if let oauthConfiguration {
@@ -102,6 +101,15 @@ extension HTTPSSETransport {
         return authorizationHandler(token)
     }
 
+    /// How long a session may keep using a token it validated: until the token's own
+    /// `exp` when it is a JWT that names one, else for 24 hours.
+    internal func sessionTokenExpiry(for token: String, now: Date = Date()) -> Date {
+        if let jwt = try? JSONWebToken(token: token), let expiry = jwt.payload.exp {
+            return expiry
+        }
+        return now.addingTimeInterval(24 * 60 * 60)
+    }
+
     /// Validate a new token using OAuth configuration or authorization handler
     internal func validateNewToken(_ token: String) async -> Bool {
         // If we have OAuth configuration, use its validation
@@ -118,6 +126,12 @@ extension HTTPSSETransport {
             // Try OAuth validation for non-proxy mode
             let oauthValid = await oauthConfiguration.validate(token: token)
             if oauthValid {
+                return true
+            }
+
+            // The server's own credentials, when it keeps them next to OAuth.
+            if oauthConfiguration.fallsBackToAuthorizationHandler,
+               case .authorized = authorizationHandler(token) {
                 return true
             }
 

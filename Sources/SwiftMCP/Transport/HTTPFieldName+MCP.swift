@@ -46,6 +46,7 @@ extension HTTPField.Name {
 		"Content-Type, Content-Disposition, Authorization, Accept, MCP-Protocol-Version, "
 		+ "Mcp-Session-Id, Mcp-Method, Mcp-Name, Last-Event-ID, *"
 
-	/// The response headers a browser client must be able to read.
-	public static let corsExposedResponseHeaders = "Mcp-Session-Id, MCP-Protocol-Version"
+	/// The response headers a browser client must be able to read: `WWW-Authenticate`
+	/// carries the OAuth challenge that leads a client to the protected resource metadata.
+	public static let corsExposedResponseHeaders = "Mcp-Session-Id, MCP-Protocol-Version, WWW-Authenticate"
 }

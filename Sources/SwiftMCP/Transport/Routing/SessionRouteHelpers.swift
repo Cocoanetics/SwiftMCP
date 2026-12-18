@@ -45,7 +45,11 @@ extension HTTPSSETransport {
     }
 
     /// Run authorization for an inbound request and return an error response (if any).
-    func authorizeRequest(token: String?, authSessionID: UUID?) async -> RouteResponse? {
+    func authorizeRequest(
+        _ request: HTTPRouteRequest<Data?>,
+        token: String?,
+        authSessionID: UUID?
+    ) async -> RouteResponse? {
         let authResult = await authorize(token, sessionID: authSessionID)
         switch authResult {
         case .unauthorized(let message):
@@ -53,7 +57,11 @@ extension HTTPSSETransport {
                 id: nil,
                 error: .init(code: -32000, message: "Unauthorized: \(message)")
             )
-            return .json(errorMessage, status: .unauthorized, sessionId: authSessionID?.uuidString)
+            return withBearerChallenge(
+                .json(errorMessage, status: .unauthorized, sessionId: authSessionID?.uuidString),
+                request: request,
+                token: token
+            )
         case .jweNotSupported(let message):
             let errorMessage = JSONRPCMessage.errorResponse(id: nil, error: .init(code: -32000, message: message))
             return .json(errorMessage, status: .forbidden, sessionId: authSessionID?.uuidString)
@@ -173,7 +181,7 @@ extension HTTPSSETransport {
         }
 
         await session.setAccessToken(token)
-        await session.setAccessTokenExpiry(Date().addingTimeInterval(24 * 60 * 60))
+        await session.setAccessTokenExpiry(sessionTokenExpiry(for: token))
 
         if let oauthConfiguration {
             await sessionManager.fetchAndStoreUserInfo(for: sessionID, oauthConfiguration: oauthConfiguration)

@@ -2,6 +2,12 @@
 import SwiftCross
 
 /// Configuration for enabling OAuth validation on ``HTTPSSETransport``.
+///
+/// With it the transport is an OAuth 2.1 protected resource as the MCP
+/// authorization specification describes: it serves protected resource metadata
+/// (RFC 9728) naming ``issuer`` as its authorization server, answers requests
+/// without a valid token with `401` and a `WWW-Authenticate` challenge that points
+/// clients to that metadata, and accepts only tokens issued for it.
 public struct OAuthConfiguration: Sendable {
     /// The issuer identifier for the authorization server.
     public let issuer: URL
@@ -12,8 +18,9 @@ public struct OAuthConfiguration: Sendable {
     /// Optional token introspection endpoint.
     public let introspectionEndpoint: URL?
     /// Optional JWKS endpoint for validating JWTs when no introspection endpoint is available.
+    /// Without it the keys are read from `{issuer}/.well-known/jwks.json`.
     public let jwksEndpoint: URL?
-    /// Expected audience ("aud" claim) for JWT validation.
+    /// Expected audience ("aud" claim) for JWT validation. Defaults to ``resource``.
     public let audience: String?
     /// Optional client identifier for introspection requests.
     public let clientID: String?
@@ -25,6 +32,23 @@ public struct OAuthConfiguration: Sendable {
     public let registrationEndpoint: URL?
     /// Whether to enable transparent proxy mode (server acts as OAuth provider)
     public let transparentProxy: Bool
+    /// The canonical URI of this MCP server as a protected resource (RFC 8707), for
+    /// example `https://mcp.example.com/mcp`. Clients request tokens for it, so it is
+    /// the `resource` of the protected resource metadata and the audience tokens must
+    /// carry. Without it the metadata names the server's base URL as seen by the request.
+    public let resource: URL?
+    /// The scopes this resource understands, advertised in its metadata and in the
+    /// `WWW-Authenticate` challenge. Without them the metadata keeps the OpenID
+    /// Connect scopes `openid profile email`, and the challenge names none.
+    public let scopesSupported: [String]?
+    /// Whether a token that OAuth validation rejects may still be accepted by the
+    /// transport's ``HTTPSSETransport/authorizationHandler``, so that a server can keep
+    /// its own credentials (API keys, per-client tokens) working next to OAuth.
+    /// Off by default: the default handler authorizes everything.
+    public let fallsBackToAuthorizationHandler: Bool
+    /// The JWT validator used when there is neither a custom validator nor an
+    /// introspection endpoint.
+    internal let jwtValidator: JWTTokenValidator?
 
     public init(
         issuer: URL,
@@ -37,6 +61,9 @@ public struct OAuthConfiguration: Sendable {
         clientSecret: String? = nil,
         registrationEndpoint: URL? = nil,
         transparentProxy: Bool = false,
+        resource: URL? = nil,
+        scopesSupported: [String]? = nil,
+        fallsBackToAuthorizationHandler: Bool = false,
         tokenValidator: (@Sendable (String?) async -> Bool)? = nil
     ) {
         self.issuer = issuer
@@ -49,7 +76,24 @@ public struct OAuthConfiguration: Sendable {
         self.clientSecret = clientSecret
         self.registrationEndpoint = registrationEndpoint
         self.transparentProxy = transparentProxy
+        self.resource = resource
+        self.scopesSupported = scopesSupported
+        self.fallsBackToAuthorizationHandler = fallsBackToAuthorizationHandler
         self.tokenValidator = tokenValidator
+        if tokenValidator == nil, introspectionEndpoint == nil {
+            self.jwtValidator = JWTTokenValidator(
+                expectedIssuer: issuer.absoluteString,
+                expectedAudience: audience ?? resource?.absoluteString,
+                jwksURL: jwksEndpoint
+            )
+        } else {
+            self.jwtValidator = nil
+        }
+    }
+
+    /// The audience tokens must carry: ``audience``, else ``resource``.
+    public var expectedAudience: String? {
+        audience ?? resource?.absoluteString
     }
 
     /// Validate the provided bearer token either using the custom validator,
@@ -80,8 +124,8 @@ public struct OAuthConfiguration: Sendable {
             }
         }
 
-        // No introspection and no custom validator – deny by default.
-        return false
+        // No introspection and no custom validator: check the JWT against the issuer's keys.
+        return await jwtValidator?.validate(token) ?? false
     }
 
     /// Fetch user information from the OAuth provider using the access token.
@@ -143,9 +187,14 @@ public struct OAuthConfiguration: Sendable {
         public let code_challenge_methods_supported: [String]?
     }
 
-    /// Metadata for the `/.well-known/oauth-protected-resource` endpoint.
+    /// Metadata for the `/.well-known/oauth-protected-resource` endpoint (RFC 9728).
+    ///
+    /// `issuer`, `token_endpoint` and `jwks_uri` are not RFC 9728 fields; they stay for
+    /// clients that read them from here.
     public struct ProtectedResourceMetadata: Encodable {
         public let resource: String
+        public let authorization_servers: [String]
+        public let bearer_methods_supported: [String]
         public let issuer: String
         public let token_endpoint: String
         public let jwks_uri: String?
@@ -156,7 +205,6 @@ public struct OAuthConfiguration: Sendable {
 
     public func authorizationServerMetadata() -> AuthorizationServerMetadata {
         let regEndpoint = registrationEndpoint?.absoluteString
-        print("[OAuthConfiguration] registration_endpoint: \(String(describing: regEndpoint))")
         // Ensure authorization_endpoint ends with /authorize
         let authEndpoint: String
         if authorizationEndpoint.path.hasSuffix("/authorize") {
@@ -172,21 +220,29 @@ public struct OAuthConfiguration: Sendable {
             jwks_uri: (jwksEndpoint ?? issuer.appendingPathComponent(".well-known/jwks.json")).absoluteString,
             response_types_supported: ["code", "token"],
             grant_types_supported: ["authorization_code", "client_credentials", "refresh_token"],
-            scopes_supported: ["openid", "profile", "email"],
+            scopes_supported: advertisedScopes,
             registration_endpoint: regEndpoint,
             code_challenge_methods_supported: ["S256"]
         )
-        print("[OAuthConfiguration] authorizationServerMetadata: \(meta)")
         return meta
     }
 
+    /// The scopes the metadata advertises: ``scopesSupported``, else the OpenID Connect ones.
+    internal var advertisedScopes: [String] {
+        scopesSupported ?? ["openid", "profile", "email"]
+    }
+
+    /// The protected resource metadata. `resourceBaseURL` is the server's base URL as the
+    /// request saw it; it names the resource when ``resource`` is not configured.
     public func protectedResourceMetadata(resourceBaseURL: String? = nil) -> ProtectedResourceMetadata {
         ProtectedResourceMetadata(
-            resource: resourceBaseURL ?? issuer.absoluteString,
+            resource: resource?.absoluteString ?? resourceBaseURL ?? issuer.absoluteString,
+            authorization_servers: [issuer.absoluteString],
+            bearer_methods_supported: ["header"],
             issuer: issuer.absoluteString,
             token_endpoint: tokenEndpoint.absoluteString,
             jwks_uri: (jwksEndpoint ?? issuer.appendingPathComponent(".well-known/jwks.json")).absoluteString,
-            scopes_supported: ["openid", "profile", "email"]
+            scopes_supported: advertisedScopes
         )
     }
 
@@ -202,7 +258,7 @@ public struct OAuthConfiguration: Sendable {
             jwks_uri: "\(serverBaseURL)/.well-known/jwks.json",
             response_types_supported: ["code", "token"],
             grant_types_supported: ["authorization_code", "client_credentials", "refresh_token"],
-            scopes_supported: ["openid", "profile", "email"],
+            scopes_supported: advertisedScopes,
             registration_endpoint: "\(serverBaseURL)/oauth/register", // Proxy dynamic client registration
             code_challenge_methods_supported: ["S256"]
         )
@@ -211,11 +267,13 @@ public struct OAuthConfiguration: Sendable {
     /// Generate metadata for transparent proxy mode where the server acts as the OAuth provider
     public func proxyProtectedResourceMetadata(serverBaseURL: String) -> ProtectedResourceMetadata {
         ProtectedResourceMetadata(
-            resource: serverBaseURL,
+            resource: resource?.absoluteString ?? serverBaseURL,
+            authorization_servers: [serverBaseURL],
+            bearer_methods_supported: ["header"],
             issuer: serverBaseURL,
             token_endpoint: "\(serverBaseURL)/oauth/token",
             jwks_uri: "\(serverBaseURL)/.well-known/jwks.json",
-            scopes_supported: ["openid", "profile", "email"]
+            scopes_supported: advertisedScopes
         )
     }
 }
