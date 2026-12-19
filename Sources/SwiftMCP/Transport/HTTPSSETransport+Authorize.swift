@@ -79,9 +79,19 @@ extension HTTPSSETransport {
         if let stored = await session.accessToken {
             if stored == token, (await session.accessTokenExpiry ?? Date.distantFuture) > Date() {
                 return .authorized
-            } else {
+            }
+
+            // A client that refreshed its token keeps its session: validate the new
+            // token like a first one and rebind it, as long as the principal is unchanged.
+            guard let token,
+                  keepsPrincipal(stored: stored, presented: token),
+                  await validateNewToken(token) else {
                 return .unauthorized("Invalid or expired token")
             }
+
+            await session.setAccessToken(token)
+            await session.setAccessTokenExpiry(sessionTokenExpiry(for: token))
+            return .authorized
         }
 
         if let token {
@@ -109,6 +119,17 @@ extension HTTPSSETransport {
         }
         // Otherwise use legacy handler (for unauthenticated mode)
         return authorizationHandler(token)
+    }
+
+    /// Whether a token presented on a session belongs to the same principal as the token
+    /// the session holds: when both are JWTs naming a `sub`, the subjects must match.
+    /// Opaque tokens carry no subject to compare and are left to validation alone.
+    internal func keepsPrincipal(stored: String, presented: String) -> Bool {
+        guard let storedSubject = (try? JSONWebToken(token: stored))?.payload.sub,
+              let presentedSubject = (try? JSONWebToken(token: presented))?.payload.sub else {
+            return true
+        }
+        return storedSubject == presentedSubject
     }
 
     /// How long a session may keep using a token it validated: until the token's own

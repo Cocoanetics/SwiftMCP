@@ -81,13 +81,14 @@ struct OAuthResourceServerTests {
         func token(
             issuer: String = OAuthResourceServerTests.issuer.absoluteString,
             audience: String = OAuthResourceServerTests.resource.absoluteString,
+            subject: String = "owner",
             expires: Date = Date().addingTimeInterval(3600),
             kid: String = OAuthResourceServerTests.kid
         ) throws -> String {
             let header = #"{"alg":"RS256","typ":"at+jwt","kid":"\#(kid)"}"#
             let now = Int(Date().timeIntervalSince1970)
             let claims = """
-                {"iss":"\(issuer)","sub":"owner","aud":"\(audience)","client_id":"test-client",\
+                {"iss":"\(issuer)","sub":"\(subject)","aud":"\(audience)","client_id":"test-client",\
                 "scope":"mcp","iat":\(now),"nbf":\(now),"exp":\(Int(expires.timeIntervalSince1970))}
                 """
             let signingInput = Data(header.utf8).base64URLEncodedString()

@@ -170,9 +170,14 @@ extension HTTPSSETransport {
             return
         }
 
-        if let storedToken = await session.accessToken,
+        let storedToken = await session.accessToken
+        if let storedToken,
            storedToken == token,
            (await session.accessTokenExpiry ?? Date.distantFuture) > Date() {
+            return
+        }
+
+        if let storedToken, !keepsPrincipal(stored: storedToken, presented: token) {
             return
         }
 
