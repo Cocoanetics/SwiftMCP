@@ -50,6 +50,18 @@ public enum JWTError: Error, Sendable {
     ///   - actual: The actual authorized party value from the JWT
     case invalidAuthorizedParty(expected: String, actual: String?)
 
+    /// The JWT type (`typ` header) validation failed
+    /// - Parameters:
+    ///   - expected: The expected token type
+    ///   - actual: The actual `typ` header value from the JWT
+    case invalidType(expected: String, actual: String)
+
+    /// The JWT does not grant every required scope
+    /// - Parameters:
+    ///   - required: The scopes the validation required
+    ///   - actual: The scopes granted by the JWT's `scope` claim
+    case missingScopes(required: [String], actual: [String])
+
     /// Encrypted JWT (JWE) tokens are not supported
     case jweNotSupported
 }
