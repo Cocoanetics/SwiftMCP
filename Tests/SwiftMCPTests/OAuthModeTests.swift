@@ -222,6 +222,24 @@ struct OAuthModeTests {
         #expect(refused.headerFields[.wwwAuthenticate] == #"Bearer realm="custom""#)
     }
 
+    @Test("External mode never sends local credentials to an implicit userinfo endpoint")
+    func externalDoesNotFetchUserInfo() async throws {
+        let issuer = HTTPSSETransport(host: "127.0.0.1", port: 0)
+        issuer.addRoute(.get, "/userinfo", handler: { _ in
+            HTTPRouteResponse<Data?>(status: .ok, headerFields: [.contentType: "application/json"],
+                                     body: Data(#"{"sub":"unexpected-userinfo-request"}"#.utf8))
+        })
+        try await issuer.start()
+        do {
+            let configuration = Self.external(issuer: URL(string: "http://127.0.0.1:\(issuer.port)")!)
+            #expect(await configuration.fetchUserInfo(token: "local-test-credential") == nil)
+            try await issuer.stop()
+        } catch {
+            try? await issuer.stop()
+            throw error
+        }
+    }
+
     @Test("The JSON configuration reads the mode, the mirror and the token checks")
     func jsonConfiguration() throws {
         let json = """

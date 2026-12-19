@@ -191,6 +191,9 @@ public struct OAuthConfiguration: Sendable {
     /// - Parameter token: The access token to use for the request
     /// - Returns: User information as a UserInfo struct, or nil if the request fails
     public func fetchUserInfo(token: String) async -> UserInfo? {
+        // A pure OAuth resource server does not assume an OIDC userinfo endpoint.
+        // Its fallback credentials belong to the resource server, not the issuer.
+        guard mode == .proxy else { return nil }
         // Construct the userinfo endpoint URL (standard OIDC endpoint)
         let userinfoURL = issuer.appendingPathComponent("userinfo")
 
