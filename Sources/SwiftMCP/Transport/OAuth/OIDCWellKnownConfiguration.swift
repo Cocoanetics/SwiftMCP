@@ -42,7 +42,8 @@ public struct OAuthConfiguration: Sendable {
     /// Connect scopes `openid profile email`, and the challenge names none.
     public let scopesSupported: [String]?
     /// Whether a token that OAuth validation rejects may still be accepted by the
-    /// transport's ``HTTPSSETransport/authorizationHandler``, so that a server can keep
+    /// transport's ``HTTPSSETransport/asyncAuthorizationHandler`` (when set) or
+    /// ``HTTPSSETransport/authorizationHandler``, so that a server can keep
     /// its own credentials (API keys, per-client tokens) working next to OAuth.
     /// Off by default: the default handler authorizes everything.
     public let fallsBackToAuthorizationHandler: Bool
