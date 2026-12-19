@@ -27,6 +27,10 @@ extension JWTError: LocalizedError {
             return "JWT audience validation failed. Expected: \(expected), Actual: \(actual)"
         case .invalidAuthorizedParty(let expected, let actual):
             return "JWT authorized party validation failed. Expected: \(expected), Actual: \(actual ?? "nil")"
+        case .invalidType(let expected, let actual):
+            return "JWT type validation failed. Expected: \(expected), Actual: \(actual)"
+        case .missingScopes(let required, let actual):
+            return "JWT scope validation failed. Required: \(required), Actual: \(actual)"
         case .jweNotSupported:
             return "Encrypted (JWE) tokens are not supported. Use a signed JWT (JWS)"
         }

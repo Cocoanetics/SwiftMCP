@@ -131,6 +131,69 @@ struct JSONWebTokenTests {
         }
     }
 
+    @Test("Expected type accepts at+jwt access tokens and rejects ID tokens")
+    func testValidateExpectedType() throws {
+        let validDate = Date(timeIntervalSince1970: 1751206127) // iat time
+        let accessToken = try JSONWebToken(token: Self.accessToken)
+
+        for expectedType in ["at+jwt", "AT+JWT", "application/at+jwt", "Application/At+JWT"] {
+            try accessToken.validateClaims(at: validDate, options: JWTValidationOptions(expectedType: expectedType))
+        }
+
+        let idToken = try JSONWebToken(token: Self.idToken)
+        try idToken.validateClaims(at: validDate)
+
+        do {
+            try idToken.validateClaims(at: validDate, options: JWTValidationOptions(expectedType: "at+jwt"))
+            #expect(Bool(false), "Expected validation to fail for an ID token")
+        } catch let error as JWTError {
+            guard case .invalidType(let expected, let actual) = error else {
+                #expect(Bool(false), "Expected invalidType error, got \(error)")
+                return
+            }
+            #expect(expected == "at+jwt")
+            #expect(actual == "JWT")
+        }
+
+        #expect(throws: JWTError.invalidType(expected: "at+jwt", actual: "JWT")) {
+            try idToken.validateClaims(at: validDate, options: JWTValidationOptions(expectedType: "at+jwt"))
+        }
+    }
+
+    @Test("Required scopes must all be granted")
+    func testValidateRequiredScopes() throws {
+        let validDate = Date(timeIntervalSince1970: 1751206127) // iat time
+        let accessToken = try JSONWebToken(token: Self.accessToken)
+
+        let grantedOptions = JWTValidationOptions(requiredScopes: ["openid", "email"])
+        try accessToken.validateClaims(at: validDate, options: grantedOptions)
+
+        do {
+            let missingOptions = JWTValidationOptions(requiredScopes: ["openid", "mcp"])
+            try accessToken.validateClaims(at: validDate, options: missingOptions)
+            #expect(Bool(false), "Expected validation to fail for a missing scope")
+        } catch let error as JWTError {
+            guard case .missingScopes(let required, let actual) = error else {
+                #expect(Bool(false), "Expected missingScopes error, got \(error)")
+                return
+            }
+            #expect(required == ["openid", "mcp"])
+            #expect(actual == ["openid", "profile", "email"])
+        }
+
+        let missingError = JWTError.missingScopes(required: ["openid", "mcp"], actual: ["openid", "profile", "email"])
+        let missingOptions = JWTValidationOptions(requiredScopes: ["openid", "mcp"])
+        #expect(throws: missingError) {
+            try accessToken.validateClaims(at: validDate, options: missingOptions)
+        }
+
+        // The ID token carries no scope claim at all.
+        let idToken = try JSONWebToken(token: Self.idToken)
+        #expect(throws: JWTError.self) {
+            try idToken.validateClaims(at: validDate, options: JWTValidationOptions(requiredScopes: ["openid"]))
+        }
+    }
+
     @Test("Verify signature using JWKS")
     func testVerifySignatureUsingJWKS() async throws {
         let jwt = try JSONWebToken(token: Self.accessToken)

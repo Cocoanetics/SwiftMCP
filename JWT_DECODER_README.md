@@ -59,7 +59,9 @@ do {
 ```swift
 let validator = JWTTokenValidator(
     expectedIssuer: "https://dev-8ygj6eppnvjz8bm6.us.auth0.com/",
-    expectedAudience: "https://dev-8ygj6eppnvjz8bm6.us.auth0.com/api/v2/"
+    expectedAudience: "https://dev-8ygj6eppnvjz8bm6.us.auth0.com/api/v2/",
+    expectedType: "at+jwt",     // reject ID tokens presented as access tokens (RFC 9068)
+    requiredScopes: ["mcp"]     // every scope listed must be in the `scope` claim
 )
 
 // Simple validation

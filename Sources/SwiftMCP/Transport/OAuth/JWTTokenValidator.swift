@@ -30,6 +30,9 @@ public struct JWTTokenValidator: Sendable {
     ///     (e.g., "https://dev-8ygj6eppnvjz8bm6.us.auth0.com/api/v2/")
     ///   - expectedAuthorizedParty: The expected authorized party / client ID
     ///     (e.g., "n4vmrjiAhmoE1P1JvjvF1iU8m1RTq3yi")
+    ///   - expectedType: The expected `typ` header; pass `"at+jwt"` to reject ID tokens
+    ///     presented as access tokens (RFC 9068 §4) (default: not checked)
+    ///   - requiredScopes: Scopes the `scope` claim must contain, e.g. `["mcp"]` (default: none)
     ///   - jwksURL: Where the issuer publishes its keys, its `jwks_uri`
     ///     (default: `{expectedIssuer}/.well-known/jwks.json`)
     ///   - allowedClockSkew: Clock skew tolerance in seconds (default: 60)
@@ -38,6 +41,8 @@ public struct JWTTokenValidator: Sendable {
         expectedIssuer: String? = nil,
         expectedAudience: String? = nil,
         expectedAuthorizedParty: String? = nil,
+        expectedType: String? = nil,
+        requiredScopes: [String] = [],
         jwksURL: URL? = nil,
         allowedClockSkew: TimeInterval = 60,
         cacheValidityDuration: TimeInterval = 3600
@@ -46,7 +51,9 @@ public struct JWTTokenValidator: Sendable {
             expectedIssuer: expectedIssuer,
             expectedAudience: expectedAudience,
             expectedAuthorizedParty: expectedAuthorizedParty,
-            allowedClockSkew: allowedClockSkew
+            allowedClockSkew: allowedClockSkew,
+            expectedType: expectedType,
+            requiredScopes: requiredScopes
         )
         self.jwksCache = JWKSCache(cacheValidityDuration: cacheValidityDuration)
         self.jwksURL = jwksURL
@@ -55,7 +62,7 @@ public struct JWTTokenValidator: Sendable {
     /// Validate a JWT token string (for use with OAuthConfiguration)
     /// 
     /// This method performs comprehensive JWT validation including:
-    /// 1. Claims validation (issuer, audience, timing, etc.)
+    /// 1. Claims validation (issuer, audience, timing, token type, scopes, etc.)
     /// 2. Signature verification using JWKS (if issuer is specified)
     /// 
     /// The validation uses cached JWKS when possible to improve performance.

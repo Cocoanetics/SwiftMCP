@@ -243,6 +243,29 @@ public struct JSONWebToken: Sendable {
                 throw JWTError.invalidAuthorizedParty(expected: expectedAzp, actual: payload.azp)
             }
         }
+
+        try validateTypeAndScopes(options: options)
+    }
+
+    /// Validate the `typ` header and the `scope` claim against the options
+    /// - Parameter options: The validation options
+    /// - Throws: JWTError if validation fails
+    private func validateTypeAndScopes(options: JWTValidationOptions) throws {
+        // Check token type
+        if let expectedType = options.expectedType {
+            guard JWTValidationOptions.type(header.typ, matches: expectedType) else {
+                throw JWTError.invalidType(expected: expectedType, actual: header.typ)
+            }
+        }
+
+        // Check scopes
+        if !options.requiredScopes.isEmpty {
+            let grantedScopes = (payload.scope ?? "").split(separator: " ").map(String.init)
+            let missingScopes = options.requiredScopes.filter { !grantedScopes.contains($0) }
+            guard missingScopes.isEmpty else {
+                throw JWTError.missingScopes(required: options.requiredScopes, actual: grantedScopes)
+            }
+        }
     }
 
     // MARK: - Signature Verification
