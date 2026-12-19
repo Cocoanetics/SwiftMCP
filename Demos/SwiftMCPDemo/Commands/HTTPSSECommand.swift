@@ -63,7 +63,11 @@ final class HTTPSSECommand: AsyncParsableCommand {
     "registration_endpoint": "https://example.com/oauth/register", // optional
     "transparent_proxy": true, // optional, defaults to false
     "resource": "https://mcp.example.com/mcp", // optional, this server's canonical URL
-    "scopes_supported": ["mcp"] // optional, defaults to openid profile email
+    "scopes_supported": ["mcp"], // optional, defaults to openid profile email
+    "mode": "proxy", // optional, or "external_authorization_server" for a pure protected resource
+    "mirror_authorization_server_metadata": true, // optional, external mode: serve the issuer's metadata here
+    "expected_token_type": "at+jwt", // optional, the typ JWT access tokens must carry
+    "required_scopes": ["mcp"] // optional, scopes an access token must grant
   }
 
   Note: If no introspection_endpoint is provided, JWT validation will be automatically enabled.
@@ -175,7 +179,12 @@ final class HTTPSSECommand: AsyncParsableCommand {
 
     private static func logOAuthConfiguration(_ jsonConfig: JSONOAuthConfiguration) {
         print("OAuth validation enabled with issuer: \(jsonConfig.issuer)")
-        if jsonConfig.transparentProxy == true {
+        if jsonConfig.mode == .externalAuthorizationServer {
+            print("  External authorization server: no proxy routes")
+            if jsonConfig.mirrorsAuthorizationServerMetadata == true {
+                print("  Mirroring the issuer's authorization server metadata")
+            }
+        } else if jsonConfig.transparentProxy == true {
             print("  Transparent proxy mode: enabled (server acts as OAuth provider)")
         }
         if jsonConfig.introspectionEndpoint == nil {

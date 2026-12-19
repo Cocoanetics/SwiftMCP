@@ -8,7 +8,32 @@ import SwiftCross
 /// (RFC 9728) naming ``issuer`` as its authorization server, answers requests
 /// without a valid token with `401` and a `WWW-Authenticate` challenge that points
 /// clients to that metadata, and accepts only tokens issued for it.
+///
+/// What else the transport serves depends on its ``mode``: with ``Mode/proxy`` it
+/// also fronts the authorization server, with ``Mode/externalAuthorizationServer``
+/// it leaves every authorization server endpoint to ``issuer``.
 public struct OAuthConfiguration: Sendable {
+    /// How the transport relates to the authorization server.
+    public enum Mode: String, Codable, Sendable {
+        /// The transport fronts the authorization server (an Auth0 tenant, typically):
+        /// besides the protected resource metadata it serves authorization server
+        /// metadata and forwards `/authorize`, `/oauth/*` (token and dynamic client
+        /// registration), `/userinfo`, `/u/*`, `/.well-known/jwks.json` and
+        /// `/.well-known/openid-configuration` to ``OAuthConfiguration/issuer``.
+        /// With ``OAuthConfiguration/transparentProxy`` the metadata names the
+        /// transport itself as the authorization server.
+        case proxy
+
+        /// Any RFC 8414 / OAuth 2.1 authorization server, which clients talk to
+        /// directly. The transport is a pure protected resource: it serves only its
+        /// protected resource metadata (RFC 9728) naming ``OAuthConfiguration/issuer``,
+        /// answers `401` with the bearer challenge, and validates tokens against the
+        /// issuer's keys or introspection endpoint. It forwards nothing, unless
+        /// ``OAuthConfiguration/mirrorsAuthorizationServerMetadata`` asks it to serve
+        /// a copy of the issuer's authorization server metadata.
+        case externalAuthorizationServer = "external_authorization_server"
+    }
+
     /// The issuer identifier for the authorization server.
     public let issuer: URL
     /// The OAuth authorization endpoint.
@@ -30,8 +55,26 @@ public struct OAuthConfiguration: Sendable {
     internal let tokenValidator: (@Sendable (String?) async -> Bool)?
     /// The OAuth dynamic client registration endpoint (optional)
     public let registrationEndpoint: URL?
-    /// Whether to enable transparent proxy mode (server acts as OAuth provider)
+    /// Whether to enable transparent proxy mode (server acts as OAuth provider).
+    /// Only with ``Mode/proxy``; always `false` with ``Mode/externalAuthorizationServer``.
     public let transparentProxy: Bool
+    /// Whether the transport fronts the authorization server or leaves it to clients.
+    /// Defaults to ``Mode/proxy``, the behaviour of earlier versions.
+    public let mode: Mode
+    /// With ``Mode/externalAuthorizationServer``, whether the transport also serves the
+    /// issuer's authorization server metadata (RFC 8414) at its own
+    /// `/.well-known/oauth-authorization-server`, for clients of the 2025-03-26 MCP
+    /// authorization spec, which look for it on the MCP host. The copy is the issuer's
+    /// own document, so it keeps naming the issuer's endpoints, including its
+    /// `registration_endpoint`. ``Mode/proxy`` always serves its metadata.
+    public let mirrorsAuthorizationServerMetadata: Bool
+    /// The `typ` header JWT access tokens must carry; `"at+jwt"` rejects ID tokens
+    /// presented as access tokens (RFC 9068 §4). Applies to the built-in JWT validation;
+    /// `nil` (the default) does not check it.
+    public let expectedTokenType: String?
+    /// Scopes an access token must grant, read from a JWT's `scope` claim or from the
+    /// introspection response. Empty (the default) requires none.
+    public let requiredScopes: [String]
     /// The canonical URI of this MCP server as a protected resource (RFC 8707), for
     /// example `https://mcp.example.com/mcp`. Clients request tokens for it, so it is
     /// the `resource` of the protected resource metadata and the audience tokens must
@@ -67,6 +110,10 @@ public struct OAuthConfiguration: Sendable {
         resource: URL? = nil,
         scopesSupported: [String]? = nil,
         fallsBackToAuthorizationHandler: Bool = false,
+        mode: Mode = .proxy,
+        mirrorsAuthorizationServerMetadata: Bool = false,
+        expectedTokenType: String? = nil,
+        requiredScopes: [String] = [],
         tokenValidator: (@Sendable (String?) async -> Bool)? = nil
     ) {
         self.issuer = issuer
@@ -78,7 +125,11 @@ public struct OAuthConfiguration: Sendable {
         self.clientID = clientID
         self.clientSecret = clientSecret
         self.registrationEndpoint = registrationEndpoint
-        self.transparentProxy = transparentProxy
+        self.transparentProxy = mode == .proxy && transparentProxy
+        self.mode = mode
+        self.mirrorsAuthorizationServerMetadata = mirrorsAuthorizationServerMetadata
+        self.expectedTokenType = expectedTokenType
+        self.requiredScopes = requiredScopes
         self.resource = resource
         self.scopesSupported = scopesSupported
         self.fallsBackToAuthorizationHandler = fallsBackToAuthorizationHandler
@@ -88,6 +139,8 @@ public struct OAuthConfiguration: Sendable {
             self.jwtValidator = JWTTokenValidator(
                 expectedIssuer: issuer.absoluteString,
                 expectedAudience: expectedAudience,
+                expectedType: expectedTokenType,
+                requiredScopes: requiredScopes,
                 jwksURL: jwksEndpoint
             )
         } else {
@@ -118,11 +171,12 @@ public struct OAuthConfiguration: Sendable {
             do {
                 let (data, response) = try await URLSession.shared.data(for: request)
                 guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { return false }
-                if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                   let active = json["active"] as? Bool {
-                    return active
+                guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let active = json["active"] as? Bool else {
+                    return false
                 }
-                return false
+                let granted = Set(((json["scope"] as? String) ?? "").split(separator: " ").map(String.init))
+                return active && granted.isSuperset(of: requiredScopes)
             } catch {
                 return false
             }
@@ -230,6 +284,19 @@ public struct OAuthConfiguration: Sendable {
             code_challenge_methods_supported: ["S256"]
         )
         return meta
+    }
+
+    /// Where ``issuer`` publishes its authorization server metadata (RFC 8414 §3.1): the
+    /// well-known path inserted between the issuer's origin and its path.
+    internal var authorizationServerMetadataURL: URL? {
+        guard var components = URLComponents(url: issuer, resolvingAgainstBaseURL: false) else {
+            return nil
+        }
+        let path = components.path.hasSuffix("/") ? String(components.path.dropLast()) : components.path
+        components.path = "/.well-known/oauth-authorization-server" + path
+        components.query = nil
+        components.fragment = nil
+        return components.url
     }
 
     /// The scopes the metadata advertises: ``scopesSupported``, else the OpenID Connect ones.

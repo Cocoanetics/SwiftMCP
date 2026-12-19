@@ -2,24 +2,46 @@
 import SwiftCross
 import HTTPTypes
 
-/// OAuth route handlers: authorization server metadata, protected resource metadata,
-/// and transparent proxy to Auth0 endpoints.
+/// OAuth route handlers: protected resource metadata, and per ``OAuthConfiguration/Mode``
+/// either authorization server metadata and the transparent proxy to Auth0 endpoints, or
+/// at most a mirror of an external issuer's metadata.
 extension HTTPSSETransport {
 
-	/// Returns the OAuth routes if `oauthConfiguration` is set, otherwise an empty array.
+	/// Returns the OAuth routes for the configured ``OAuthConfiguration/mode`` if
+	/// `oauthConfiguration` is set, otherwise an empty array.
 	func oauthRoutes() -> [HTTPRoute] {
-		guard oauthConfiguration != nil else { return [] }
+		guard let config = oauthConfiguration else { return [] }
 
-		return [
-			// GET /.well-known/oauth-authorization-server
-			HTTPRoute(.get, "/.well-known/oauth-authorization-server", calling: HTTPSSETransport.handleOAuthAuthorizationServer),
-
+		let protectedResourceRoutes = [
 			// GET /.well-known/oauth-protected-resource
 			HTTPRoute(.get, "/.well-known/oauth-protected-resource", calling: HTTPSSETransport.handleOAuthProtectedResource),
 
 			// GET /.well-known/oauth-protected-resource/<resource path> (RFC 9728 §3.1)
-			HTTPRoute(.get, "/.well-known/oauth-protected-resource/*", calling: HTTPSSETransport.handleOAuthProtectedResource),
+			HTTPRoute(.get, "/.well-known/oauth-protected-resource/*", calling: HTTPSSETransport.handleOAuthProtectedResource)
+		]
 
+		switch config.mode {
+		case .externalAuthorizationServer:
+			guard config.mirrorsAuthorizationServerMetadata else {
+				return protectedResourceRoutes
+			}
+			// GET /.well-known/oauth-authorization-server — the issuer's own document
+			return protectedResourceRoutes + [
+				HTTPRoute(.get, "/.well-known/oauth-authorization-server",
+					calling: HTTPSSETransport.handleMirroredAuthorizationServerMetadata)
+			]
+		case .proxy:
+			return proxyRoutes(protectedResourceRoutes: protectedResourceRoutes)
+		}
+	}
+
+	/// The routes of ``OAuthConfiguration/Mode/proxy``: metadata, and the authorization
+	/// server's endpoints forwarded to the issuer.
+	private func proxyRoutes(protectedResourceRoutes: [HTTPRoute]) -> [HTTPRoute] {
+		return [
+			// GET /.well-known/oauth-authorization-server
+			HTTPRoute(.get, "/.well-known/oauth-authorization-server", calling: HTTPSSETransport.handleOAuthAuthorizationServer)
+		] + protectedResourceRoutes + [
 			// GET /.well-known/openid-configuration — local or proxy
 			HTTPRoute(method: .get, pathPattern: "/.well-known/openid-configuration",
 				handler: { transport, request in
@@ -84,6 +106,34 @@ extension HTTPSSETransport {
 		} catch {
 			logger.error("Failed to encode OAuth metadata: \(error)")
 			return RouteResponse(status: .internalServerError)
+		}
+	}
+
+	/// Serve a copy of the issuer's authorization server metadata (RFC 8414 §3), fetched
+	/// from `{issuer origin}/.well-known/oauth-authorization-server{issuer path}`.
+	func handleMirroredAuthorizationServerMetadata(request: HTTPRouteRequest<Data?>) async throws -> RouteResponse {
+
+		guard let config = oauthConfiguration,
+		      let metadataURL = config.authorizationServerMetadataURL else {
+			return RouteResponse(status: .notFound)
+		}
+
+		var upstreamRequest = URLRequest(url: metadataURL)
+		upstreamRequest.setValue("application/json", forHTTPHeaderField: "Accept")
+
+		do {
+			// libcurl's sigpipe_restore writes back the disposition it saved.
+			// Set SIG_IGN first. This does not block SIGPIPE on this thread.
+			POSIXSignalShield.ignoreSIGPIPE()
+			let (data, response) = try await URLSession.shared.data(for: upstreamRequest)
+			guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
+				logger.error("Issuer metadata at \(metadataURL.absoluteString) was not available")
+				return RouteResponse(status: .badGateway)
+			}
+			return RouteResponse(status: .ok, headerFields: [.contentType: "application/json"], body: data)
+		} catch {
+			logger.error("Failed to fetch issuer metadata from \(metadataURL.absoluteString): \(error)")
+			return RouteResponse(status: .badGateway)
 		}
 	}
 
