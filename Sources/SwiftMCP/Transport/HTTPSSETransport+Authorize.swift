@@ -12,8 +12,13 @@ extension HTTPSSETransport {
     /// A function type that handles authorization of requests.
     public typealias AuthorizationHandler = @Sendable (String?) -> AuthorizationResult
 
+    /// An asynchronous ``AuthorizationHandler``, for checks that need to await, such as
+    /// validating a JWT against its issuer's key set with ``JWTTokenValidator``.
+    public typealias AsyncAuthorizationHandler = @Sendable (String?) async -> AuthorizationResult
+
     /// Perform authorization using either the OAuth configuration or the
-    /// synchronous ``authorizationHandler`` closure.
+    /// server's own handler: ``asyncAuthorizationHandler`` when set, else
+    /// ``authorizationHandler``.
     func authorize(_ token: String?, sessionID: UUID?) async -> AuthorizationResult {
         // Check for JWE tokens first (5 segments: header.encrypted_key.iv.ciphertext.tag)
         if let jweResult = checkJWERejection(token: token) {
@@ -47,7 +52,7 @@ extension HTTPSSETransport {
         }
 
         // 5. Otherwise use legacy handler (for unauthenticated mode)
-        return authorizationHandler(token)
+        return await runAuthorizationHandler(token)
     }
 
     /// Checks for JWE tokens (5 segments) and returns rejection result if not in proxy mode.
@@ -118,7 +123,7 @@ extension HTTPSSETransport {
             return .unauthorized("Authentication required")
         }
         // Otherwise use legacy handler (for unauthenticated mode)
-        return authorizationHandler(token)
+        return await runAuthorizationHandler(token)
     }
 
     /// Whether a token presented on a session speaks for the same subject as the token the
@@ -160,6 +165,15 @@ extension HTTPSSETransport {
         return now.addingTimeInterval(24 * 60 * 60)
     }
 
+    /// The server's own verdict on a token: ``asyncAuthorizationHandler`` when set,
+    /// else ``authorizationHandler``.
+    internal func runAuthorizationHandler(_ token: String?) async -> AuthorizationResult {
+        if let asyncAuthorizationHandler {
+            return await asyncAuthorizationHandler(token)
+        }
+        return authorizationHandler(token)
+    }
+
     /// Validate a new token using OAuth configuration or authorization handler
     internal func validateNewToken(_ token: String) async -> Bool {
         // If we have OAuth configuration, use its validation
@@ -181,7 +195,7 @@ extension HTTPSSETransport {
 
             // The server's own credentials, when it keeps them next to OAuth.
             if oauthConfiguration.fallsBackToAuthorizationHandler,
-               case .authorized = authorizationHandler(token) {
+               case .authorized = await runAuthorizationHandler(token) {
                 return true
             }
 
@@ -189,7 +203,7 @@ extension HTTPSSETransport {
         }
 
         // Fallback to authorization handler
-        switch authorizationHandler(token) {
+        switch await runAuthorizationHandler(token) {
         case .authorized:
             return true
         case .unauthorized:

@@ -145,7 +145,8 @@ transport.oauthConfiguration = OAuthConfiguration(
 (or `audience`, when set), so a token issued for another server is refused.
 Without either, JWT validation denies every token. With
 `fallsBackToAuthorizationHandler: true`, a token the provider does not vouch for
-may still be accepted by `authorizationHandler`, for servers that keep their own
+may still be accepted by `authorizationHandler` (or `asyncAuthorizationHandler`,
+when set), for servers that keep their own
 credentials next to OAuth. Enable it only together with a handler that checks
 those credentials: the default handler authorizes every request.
 
@@ -256,6 +257,17 @@ transport.authorizationHandler = { token in
         return .unauthorized("Invalid token")
     }
     return .authorized
+}
+
+// Or authorize asynchronously, e.g. to verify JWTs against the issuer's keys
+// without the OAuth routes; when set, it replaces `authorizationHandler`
+let validator = JWTTokenValidator(
+    expectedIssuer: "https://example.com",
+    expectedAudience: "https://mcp.example.com/mcp",
+    expectedType: "at+jwt"
+)
+transport.asyncAuthorizationHandler = { token in
+    await validator.validate(token) ? .authorized : .unauthorized("Invalid token")
 }
 
 // Or configure OAuth validation
