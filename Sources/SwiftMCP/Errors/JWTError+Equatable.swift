@@ -20,6 +20,10 @@ extension JWTError: Equatable {
             return lExpected == rExpected && lActual == rActual
         case (.invalidAuthorizedParty(let lExpected, let lActual), .invalidAuthorizedParty(let rExpected, let rActual)):
             return lExpected == rExpected && lActual == rActual
+        case (.invalidType(let lExpected, let lActual), .invalidType(let rExpected, let rActual)):
+            return lExpected == rExpected && lActual == rActual
+        case (.missingScopes(let lRequired, let lActual), .missingScopes(let rRequired, let rActual)):
+            return lRequired == rRequired && lActual == rActual
         default:
             return false
         }

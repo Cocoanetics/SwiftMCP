@@ -154,6 +154,10 @@ struct JSONWebTokenTests {
             #expect(expected == "at+jwt")
             #expect(actual == "JWT")
         }
+
+        #expect(throws: JWTError.invalidType(expected: "at+jwt", actual: "JWT")) {
+            try idToken.validateClaims(at: validDate, options: JWTValidationOptions(expectedType: "at+jwt"))
+        }
     }
 
     @Test("Required scopes must all be granted")
@@ -175,6 +179,12 @@ struct JSONWebTokenTests {
             }
             #expect(required == ["openid", "mcp"])
             #expect(actual == ["openid", "profile", "email"])
+        }
+
+        let missingError = JWTError.missingScopes(required: ["openid", "mcp"], actual: ["openid", "profile", "email"])
+        let missingOptions = JWTValidationOptions(requiredScopes: ["openid", "mcp"])
+        #expect(throws: missingError) {
+            try accessToken.validateClaims(at: validDate, options: missingOptions)
         }
 
         // The ID token carries no scope claim at all.
