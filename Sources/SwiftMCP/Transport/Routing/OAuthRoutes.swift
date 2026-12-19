@@ -181,15 +181,23 @@ extension HTTPSSETransport {
 		return "Bearer " + parameters.joined(separator: ", ")
 	}
 
-	/// Adds the bearer challenge to a `401` response when OAuth is configured, readable
-	/// by browser clients.
+	/// Adds the bearer challenge to a `401` response — the ``bearerChallengeProvider``'s,
+	/// else the one OAuth configuration derives — readable by browser clients.
 	internal func withBearerChallenge(
 		_ response: RouteResponse,
 		request: HTTPRouteRequest<Data?>,
 		token: String?
 	) -> RouteResponse {
-		guard response.status == .unauthorized,
-		      let challenge = bearerChallenge(for: request, tokenPresented: token?.isEmpty == false) else {
+		guard response.status == .unauthorized else {
+			return response
+		}
+		let tokenPresented = token?.isEmpty == false
+		let challenge = if let bearerChallengeProvider {
+			bearerChallengeProvider(request, tokenPresented)
+		} else {
+			bearerChallenge(for: request, tokenPresented: tokenPresented)
+		}
+		guard let challenge else {
 			return response
 		}
 		var response = response

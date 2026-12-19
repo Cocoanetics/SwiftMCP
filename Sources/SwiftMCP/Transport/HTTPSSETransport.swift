@@ -94,16 +94,6 @@ public final class HTTPSSETransport: Transport, MCPTransport, Service, MCPHTTPEn
     /// Maximum allowed HTTP message size in bytes (defaults to 4 MB).
     public var maxMessageSize: Int = 4 * 1024 * 1024
 
-    /// Result of an authorization check.
-    public enum AuthorizationResult: Sendable {
-        case authorized
-        case unauthorized(String)
-        case jweNotSupported(String)
-    }
-
-    /// A function type that handles authorization of requests.
-    public typealias AuthorizationHandler = @Sendable (String?) -> AuthorizationResult
-
     /// Authorization handler for bearer tokens.
     public var authorizationHandler: AuthorizationHandler = { _ in return .authorized }
 
@@ -111,6 +101,12 @@ public final class HTTPSSETransport: Transport, MCPTransport, Service, MCPHTTPEn
     /// validated using the provided settings and `.well-known` endpoints are
     /// served with the corresponding metadata.
     public var oauthConfiguration: OAuthConfiguration?
+
+    /// Chooses the `WWW-Authenticate` challenge of each `401` for want of a valid token,
+    /// given the request and whether it presented a token; `nil` sends none. When set it
+    /// replaces the challenge ``oauthConfiguration`` derives and works without it, so a
+    /// server can, for example, challenge only requests that reached its public host.
+    public var bearerChallengeProvider: (@Sendable (HTTPRouteRequest<Data?>, Bool) -> String?)?
 
     /// Opt-in `Origin` allowlist (DNS-rebinding protection, per the MCP
     /// streamable-HTTP spec). `nil` (the default) disables validation. When set,
