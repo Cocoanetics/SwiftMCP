@@ -124,8 +124,12 @@ extension HTTPSSETransport {
     /// Whether a token presented on a session speaks for the same subject as the token the
     /// session holds. The stored subject is its JWT `sub`, else the session's user info; the
     /// presented one is its JWT `sub`, else what the issuer's userinfo endpoint returns for it.
-    /// When either subject cannot be established the replacement is refused.
+    /// When either subject cannot be established the replacement is refused. The same token
+    /// presented again, after its binding expired, keeps the principal by definition.
     internal func keepsPrincipal(of session: Session, stored: String, presented: String) async -> Bool {
+        if stored == presented {
+            return true
+        }
         guard let storedSubject = await storedSubject(of: session, token: stored),
               let presentedSubject = await subject(of: presented) else {
             return false

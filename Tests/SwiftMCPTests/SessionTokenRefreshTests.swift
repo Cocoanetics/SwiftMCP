@@ -61,6 +61,14 @@ struct SessionTokenRefreshTests {
         }
         #expect(await session.accessToken == "first")
 
+        // The same key, still valid after its binding expired, is rebound with a fresh expiry.
+        await session.setAccessTokenExpiry(Date().addingTimeInterval(-1))
+        guard case .authorized = await transport.authorize("first", sessionID: sessionID) else {
+            Issue.record("the session's own token must be rebound after its binding expires")
+            return
+        }
+        #expect((await session.accessTokenExpiry ?? .distantPast) > Date())
+
         // The session's user info names the subject of its opaque token.
         await session.setUserInfo(try JSONDecoder().decode(UserInfo.self, from: Data(#"{"sub":"owner"}"#.utf8)))
         let signer = try OAuthResourceServerTests.Signer()
