@@ -97,6 +97,10 @@ public final class HTTPSSETransport: Transport, MCPTransport, Service, MCPHTTPEn
     /// Authorization handler for bearer tokens.
     public var authorizationHandler: AuthorizationHandler = { _ in return .authorized }
 
+    /// Asynchronous authorization handler for bearer tokens. When set it replaces ``authorizationHandler``,
+    /// so a server can await its checks, e.g. ``JWTTokenValidator``, without ``oauthConfiguration``.
+    public var asyncAuthorizationHandler: AsyncAuthorizationHandler?
+
     /// Optional OAuth configuration. When set, incoming bearer tokens are
     /// validated using the provided settings and `.well-known` endpoints are
     /// served with the corresponding metadata.
