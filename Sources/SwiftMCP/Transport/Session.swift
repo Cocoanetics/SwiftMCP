@@ -54,6 +54,9 @@ public actor Session {
     /// User information fetched from the OAuth provider (if any).
     public var userInfo: UserInfo?
 
+    /// The subject OAuth validation named for `accessToken`, such as an introspected opaque token's `sub`.
+    internal var accessTokenSubject: String?
+
     /// The kernel-reported identity of the client process, for a session that
     /// came over a ``UnixSocketTransport``; `nil` for every other transport.
     ///
@@ -229,6 +232,9 @@ public actor Session {
     public func setAccessTokenExpiry(_ date: Date?) {
         self.accessTokenExpiry = date
     }
+
+    /// Update the subject OAuth validation named for the stored access token.
+    internal func setAccessTokenSubject(_ subject: String?) { self.accessTokenSubject = subject }
 
     /// Update the associated transport (weak reference) for this session.
     public func setTransport(_ transport: (any Transport)?) {

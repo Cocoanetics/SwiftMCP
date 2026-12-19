@@ -156,10 +156,25 @@ public struct OAuthConfiguration: Sendable {
     /// Validate the provided bearer token either using the custom validator,
     /// introspection, or by checking JWT claims against the issuer's JWKS.
     public func validate(token: String?) async -> Bool {
-        guard let token else { return false }
+        await validation(of: token).isValid
+    }
+
+    /// The outcome of ``validate(token:)``, with the token's subject when validation
+    /// learnt it: the `sub` of an introspection response.
+    internal struct TokenValidation: Sendable {
+        let isValid: Bool
+        let subject: String?
+
+        static let invalid = TokenValidation(isValid: false, subject: nil)
+    }
+
+    /// Validates a token like ``validate(token:)``, keeping the subject an introspection
+    /// response names, since an opaque token has no other subject the server can read.
+    internal func validation(of token: String?) async -> TokenValidation {
+        guard let token else { return .invalid }
 
         if let tokenValidator {
-            return await tokenValidator(token)
+            return TokenValidation(isValid: await tokenValidator(token), subject: nil)
         }
 
         if let introspectionEndpoint {
@@ -170,27 +185,34 @@ public struct OAuthConfiguration: Sendable {
 
             do {
                 let (data, response) = try await URLSession.shared.data(for: request)
-                guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { return false }
+                guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { return .invalid }
                 guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                       let active = json["active"] as? Bool else {
-                    return false
+                    return .invalid
                 }
                 let granted = Set(((json["scope"] as? String) ?? "").split(separator: " ").map(String.init))
-                return active && granted.isSuperset(of: requiredScopes)
+                guard active && granted.isSuperset(of: requiredScopes) else { return .invalid }
+                return TokenValidation(isValid: true, subject: json["sub"] as? String)
             } catch {
-                return false
+                return .invalid
             }
         }
 
         // No introspection and no custom validator: check the JWT against the issuer's keys,
         // or deny it when no audience is configured to bind it to this server.
-        return await jwtValidator?.validate(token) ?? false
+        return TokenValidation(isValid: await jwtValidator?.validate(token) ?? false, subject: nil)
     }
 
     /// Fetch user information from the OAuth provider using the access token.
+    ///
+    /// Only with ``Mode/proxy``, whose issuer is an OpenID Connect provider serving
+    /// `{issuer}/userinfo`. With ``Mode/externalAuthorizationServer`` the issuer may be a
+    /// pure OAuth authorization server without one, so this returns `nil` without a request.
     /// - Parameter token: The access token to use for the request
-    /// - Returns: User information as a UserInfo struct, or nil if the request fails
+    /// - Returns: User information as a UserInfo struct, or nil in external mode or if the request fails
     public func fetchUserInfo(token: String) async -> UserInfo? {
+        // A pure OAuth resource server does not assume an OIDC userinfo endpoint.
+        guard mode == .proxy else { return nil }
         // Construct the userinfo endpoint URL (standard OIDC endpoint)
         let userinfoURL = issuer.appendingPathComponent("userinfo")
 
