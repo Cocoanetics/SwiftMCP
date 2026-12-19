@@ -150,6 +150,33 @@ when set), for servers that keep their own
 credentials next to OAuth. Enable it only together with a handler that checks
 those credentials: the default handler authorizes every request.
 
+`mode` decides what else the transport serves. `.proxy`, the default, keeps the
+behaviour of earlier versions: the transport fronts the provider (Auth0) and
+forwards `/authorize`, `/oauth/*` (token and dynamic client registration),
+`/userinfo`, `/u/*`, `/.well-known/jwks.json` and
+`/.well-known/openid-configuration` to it. With `.externalAuthorizationServer`,
+for any RFC 8414 / OAuth 2.1 provider, the transport is a pure protected
+resource: it serves only the protected resource metadata and forwards nothing.
+`mirrorsAuthorizationServerMetadata: true` additionally serves a copy of the
+issuer's `/.well-known/oauth-authorization-server` document on the MCP host, for
+clients of the 2025-03-26 spec; it keeps naming the issuer's own endpoints.
+`expectedTokenType: "at+jwt"` and `requiredScopes` tighten token validation in
+either mode.
+
+```swift
+transport.oauthConfiguration = OAuthConfiguration(
+    issuer: URL(string: "https://auth.example.com")!,
+    authorizationEndpoint: URL(string: "https://auth.example.com/authorize")!,
+    tokenEndpoint: URL(string: "https://auth.example.com/token")!,
+    resource: URL(string: "https://mcp.example.com/mcp")!,
+    scopesSupported: ["mcp"],
+    mode: .externalAuthorizationServer,
+    mirrorsAuthorizationServerMetadata: true,
+    expectedTokenType: "at+jwt",
+    requiredScopes: ["mcp"]
+)
+```
+
 ## Progress, Logging, Roots and Sampling
 
 SwiftMCP can send progress updates while a tool is running, stream structured

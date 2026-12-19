@@ -28,6 +28,14 @@ public struct JSONOAuthConfiguration: Codable, Sendable {
     public let resource: String?
     /// The scopes the protected resource advertises.
     public let scopesSupported: [String]?
+    /// `"proxy"` (the default) or `"external_authorization_server"`; see ``OAuthConfiguration/Mode``.
+    public let mode: OAuthConfiguration.Mode?
+    /// Whether an external authorization server's metadata is mirrored on the MCP host.
+    public let mirrorsAuthorizationServerMetadata: Bool?
+    /// The `typ` header JWT access tokens must carry, e.g. `"at+jwt"`.
+    public let expectedTokenType: String?
+    /// Scopes an access token must grant.
+    public let requiredScopes: [String]?
 
     internal enum CodingKeys: String, CodingKey {
         case issuer
@@ -42,6 +50,10 @@ public struct JSONOAuthConfiguration: Codable, Sendable {
         case transparentProxy = "transparent_proxy"
         case resource
         case scopesSupported = "scopes_supported"
+        case mode
+        case mirrorsAuthorizationServerMetadata = "mirror_authorization_server_metadata"
+        case expectedTokenType = "expected_token_type"
+        case requiredScopes = "required_scopes"
     }
 
     /// Convert to OAuthConfiguration
@@ -69,7 +81,11 @@ public struct JSONOAuthConfiguration: Codable, Sendable {
             registrationEndpoint: registrationURL,
             transparentProxy: transparentProxy ?? false,
             resource: resourceURL,
-            scopesSupported: scopesSupported
+            scopesSupported: scopesSupported,
+            mode: mode ?? .proxy,
+            mirrorsAuthorizationServerMetadata: mirrorsAuthorizationServerMetadata ?? false,
+            expectedTokenType: expectedTokenType,
+            requiredScopes: requiredScopes ?? []
         )
     }
 
