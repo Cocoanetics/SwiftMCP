@@ -177,11 +177,11 @@ extension HTTPSSETransport {
             return
         }
 
-        if let storedToken, !keepsPrincipal(stored: storedToken, presented: token) {
+        guard await validateNewToken(token) else {
             return
         }
 
-        guard await validateNewToken(token) else {
+        if let storedToken, !(await keepsPrincipal(of: session, stored: storedToken, presented: token)) {
             return
         }
 

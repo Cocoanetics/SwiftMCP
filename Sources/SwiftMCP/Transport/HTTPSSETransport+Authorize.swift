@@ -84,8 +84,8 @@ extension HTTPSSETransport {
             // A client that refreshed its token keeps its session: validate the new
             // token like a first one and rebind it, as long as the principal is unchanged.
             guard let token,
-                  keepsPrincipal(stored: stored, presented: token),
-                  await validateNewToken(token) else {
+                  await validateNewToken(token),
+                  await keepsPrincipal(of: session, stored: stored, presented: token) else {
                 return .unauthorized("Invalid or expired token")
             }
 
@@ -121,15 +121,30 @@ extension HTTPSSETransport {
         return authorizationHandler(token)
     }
 
-    /// Whether a token presented on a session belongs to the same principal as the token
-    /// the session holds: when both are JWTs naming a `sub`, the subjects must match.
-    /// Opaque tokens carry no subject to compare and are left to validation alone.
-    internal func keepsPrincipal(stored: String, presented: String) -> Bool {
-        guard let storedSubject = (try? JSONWebToken(token: stored))?.payload.sub,
-              let presentedSubject = (try? JSONWebToken(token: presented))?.payload.sub else {
-            return true
+    /// Whether a token presented on a session speaks for the same subject as the token the
+    /// session holds. The stored subject is its JWT `sub`, else the session's user info; the
+    /// presented one is its JWT `sub`, else what the issuer's userinfo endpoint returns for it.
+    /// When either subject cannot be established the replacement is refused.
+    internal func keepsPrincipal(of session: Session, stored: String, presented: String) async -> Bool {
+        guard let storedSubject = await storedSubject(of: session, token: stored),
+              let presentedSubject = await subject(of: presented) else {
+            return false
         }
         return storedSubject == presentedSubject
+    }
+
+    private func storedSubject(of session: Session, token: String) async -> String? {
+        if let subject = (try? JSONWebToken(token: token))?.payload.sub {
+            return subject
+        }
+        return await session.userInfo?.sub
+    }
+
+    private func subject(of token: String) async -> String? {
+        if let subject = (try? JSONWebToken(token: token))?.payload.sub {
+            return subject
+        }
+        return await oauthConfiguration?.fetchUserInfo(token: token)?.sub
     }
 
     /// How long a session may keep using a token it validated: until the token's own
