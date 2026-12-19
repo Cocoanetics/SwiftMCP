@@ -32,12 +32,28 @@ struct OAuthModeTests {
         transport.oauthRoutes().map { "\($0.method?.rawValue ?? "*") \($0.pathPattern)" }
     }
 
-    /// The demo's `oauth-config-example.json`, from the repository root.
+    /// The demo's `oauth-config-example.json`, as committed at the repository root.
+    static let exampleJSON = """
+        {
+          "issuer": "https://auth.example.com",
+          "authorization_endpoint": "https://auth.example.com/oauth/authorize",
+          "token_endpoint": "https://auth.example.com/oauth/token",
+          "jwks_uri": "https://auth.example.com/.well-known/jwks.json",
+          "resource": "https://mcp.example.com/mcp",
+          "scopes_supported": ["mcp"]
+        }
+        """
+
+    /// The demo's example configuration. Read from the repository when its sources are
+    /// at hand, which must still match ``exampleJSON``; else, as on a device, that copy.
     static func exampleConfiguration() throws -> OAuthConfiguration {
         let root = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        return try JSONOAuthConfiguration.load(from: root.appendingPathComponent("oauth-config-example.json").path)
-            .toOAuthConfiguration()
+        let embedded = try JSONDecoder().decode(JSONOAuthConfiguration.self, from: Data(exampleJSON.utf8))
+        if let file = try? Data(contentsOf: root.appendingPathComponent("oauth-config-example.json")) {
+            #expect(try json(file) == json(exampleJSON), "oauth-config-example.json changed")
+        }
+        return try embedded.toOAuthConfiguration()
     }
 
     static func external(issuer: URL, mirror: Bool = false) -> OAuthConfiguration {
