@@ -177,20 +177,17 @@ extension HTTPSSETransport {
             return
         }
 
-        guard await validateNewToken(token) else {
+        guard let acceptance = await acceptNewToken(token) else {
             return
         }
 
-        if let storedToken, !(await keepsPrincipal(of: session, stored: storedToken, presented: token)) {
+        if let storedToken,
+           !(await keepsPrincipal(of: session, stored: storedToken, presented: token, acceptedBy: acceptance)) {
             return
         }
 
-        await session.setAccessToken(token)
-        await session.setAccessTokenExpiry(sessionTokenExpiry(for: token))
-
-        if let oauthConfiguration {
-            await sessionManager.fetchAndStoreUserInfo(for: sessionID, oauthConfiguration: oauthConfiguration)
-        }
+        await bind(token, acceptedBy: acceptance, to: session)
+        await fetchUserInfo(for: sessionID, acceptedBy: acceptance)
     }
 
     func textResponse(status: HTTPResponse.Status, body: String, sessionID: UUID? = nil) -> RouteResponse {

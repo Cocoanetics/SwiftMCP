@@ -89,28 +89,20 @@ extension HTTPSSETransport {
             // A client that refreshed its token keeps its session: validate the new
             // token like a first one and rebind it, as long as the principal is unchanged.
             guard let token,
-                  await validateNewToken(token),
-                  await keepsPrincipal(of: session, stored: stored, presented: token) else {
+                  let acceptance = await acceptNewToken(token),
+                  await keepsPrincipal(of: session, stored: stored, presented: token, acceptedBy: acceptance) else {
                 return .unauthorized("Invalid or expired token")
             }
 
-            await session.setAccessToken(token)
-            await session.setAccessTokenExpiry(sessionTokenExpiry(for: token))
+            await bind(token, acceptedBy: acceptance, to: session)
             return .authorized
         }
 
         if let token {
             // First time we see a token for this session - validate it before accepting
-            let isValid = await validateNewToken(token)
-            if isValid {
-                await session.setAccessToken(token)
-                await session.setAccessTokenExpiry(sessionTokenExpiry(for: token))
-
-                // Fetch and store user info if we have OAuth configuration
-                if let oauthConfiguration {
-                    await sessionManager.fetchAndStoreUserInfo(for: sessionID, oauthConfiguration: oauthConfiguration)
-                }
-
+            if let acceptance = await acceptNewToken(token) {
+                await bind(token, acceptedBy: acceptance, to: session)
+                await fetchUserInfo(for: sessionID, acceptedBy: acceptance)
                 return .authorized
             } else {
                 return .unauthorized("Invalid token - token exchange required")
@@ -126,17 +118,55 @@ extension HTTPSSETransport {
         return await runAuthorizationHandler(token)
     }
 
+    /// Who accepted a token presented to the transport.
+    internal enum TokenAcceptance: Sendable, Equatable {
+        /// OAuth validation, or the transparent proxy that issued it; with the subject
+        /// validation named, such as the `sub` of an introspection response.
+        case oauth(subject: String?)
+        /// The server's own authorization handler. Such a credential is the server's
+        /// own and is never sent to the issuer.
+        case authorizationHandler
+    }
+
+    /// Binds a validated token to a session, with the subject its validation named.
+    internal func bind(_ token: String, acceptedBy acceptance: TokenAcceptance, to session: Session) async {
+        await session.setAccessToken(token)
+        await session.setAccessTokenExpiry(sessionTokenExpiry(for: token))
+        if case .oauth(let subject) = acceptance {
+            await session.setAccessTokenSubject(subject)
+        } else {
+            await session.setAccessTokenSubject(nil)
+        }
+    }
+
+    /// Fetches the session's user info from the issuer, for a token OAuth accepted only:
+    /// a credential the server's own handler accepted stays on the server.
+    internal func fetchUserInfo(for sessionID: UUID, acceptedBy acceptance: TokenAcceptance) async {
+        guard case .oauth = acceptance, let oauthConfiguration else {
+            return
+        }
+        await sessionManager.fetchAndStoreUserInfo(for: sessionID, oauthConfiguration: oauthConfiguration)
+    }
+
     /// Whether a token presented on a session speaks for the same subject as the token the
-    /// session holds. The stored subject is its JWT `sub`, else the session's user info; the
-    /// presented one is its JWT `sub`, else what the issuer's userinfo endpoint returns for it.
-    /// When either subject cannot be established the replacement is refused. The same token
-    /// presented again, after its binding expired, keeps the principal by definition.
-    internal func keepsPrincipal(of session: Session, stored: String, presented: String) async -> Bool {
+    /// session holds. The stored subject is its JWT `sub`, else the subject its validation
+    /// named, else the session's user info. The presented one is its JWT `sub`, else, for a
+    /// token OAuth accepted, the subject its validation named, else what the issuer's userinfo
+    /// endpoint returns for it (in ``OAuthConfiguration/Mode/proxy`` only). A token the
+    /// server's own handler accepted is never sent to the issuer. When either subject cannot
+    /// be established the replacement is refused. The same token presented again, after its
+    /// binding expired, keeps the principal by definition.
+    internal func keepsPrincipal(
+        of session: Session,
+        stored: String,
+        presented: String,
+        acceptedBy acceptance: TokenAcceptance
+    ) async -> Bool {
         if stored == presented {
             return true
         }
         guard let storedSubject = await storedSubject(of: session, token: stored),
-              let presentedSubject = await subject(of: presented) else {
+              let presentedSubject = await subject(of: presented, acceptedBy: acceptance) else {
             return false
         }
         return storedSubject == presentedSubject
@@ -146,11 +176,20 @@ extension HTTPSSETransport {
         if let subject = (try? JSONWebToken(token: token))?.payload.sub {
             return subject
         }
+        if let subject = await session.accessTokenSubject {
+            return subject
+        }
         return await session.userInfo?.sub
     }
 
-    private func subject(of token: String) async -> String? {
+    private func subject(of token: String, acceptedBy acceptance: TokenAcceptance) async -> String? {
         if let subject = (try? JSONWebToken(token: token))?.payload.sub {
+            return subject
+        }
+        guard case .oauth(let subject) = acceptance else {
+            return nil
+        }
+        if let subject {
             return subject
         }
         return await oauthConfiguration?.fetchUserInfo(token: token)?.sub
@@ -176,40 +215,46 @@ extension HTTPSSETransport {
 
     /// Validate a new token using OAuth configuration or authorization handler
     internal func validateNewToken(_ token: String) async -> Bool {
+        await acceptNewToken(token) != nil
+    }
+
+    /// Validates a new token like ``validateNewToken(_:)``, telling who accepted it;
+    /// `nil` when nobody did.
+    internal func acceptNewToken(_ token: String) async -> TokenAcceptance? {
         // If we have OAuth configuration, use its validation
         if let oauthConfiguration {
             // In transparent proxy mode, only accept tokens that are already stored in a session
             // This ensures we only trust tokens that came through our proxy
             if oauthConfiguration.transparentProxy {
                 // Check if this token is already stored in any session
-                if await sessionManager.session(forToken: token) != nil {
-                    return true
+                if let session = await sessionManager.session(forToken: token) {
+                    return .oauth(subject: await session.accessTokenSubject)
                 }
             }
 
             // Try OAuth validation for non-proxy mode
-            let oauthValid = await oauthConfiguration.validate(token: token)
-            if oauthValid {
-                return true
+            let validation = await oauthConfiguration.validation(of: token)
+            if validation.isValid {
+                return .oauth(subject: validation.subject)
             }
 
             // The server's own credentials, when it keeps them next to OAuth.
             if oauthConfiguration.fallsBackToAuthorizationHandler,
                case .authorized = await runAuthorizationHandler(token) {
-                return true
+                return .authorizationHandler
             }
 
-            return false
+            return nil
         }
 
         // Fallback to authorization handler
         switch await runAuthorizationHandler(token) {
         case .authorized:
-            return true
+            return .authorizationHandler
         case .unauthorized:
-            return false
+            return nil
         case .jweNotSupported:
-            return false
+            return nil
         }
     }
 }
