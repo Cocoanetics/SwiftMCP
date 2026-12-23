@@ -19,22 +19,34 @@ public protocol HTTPExchangeObserver: Sendable {
     /// request: `0` observes it without bodies, `nil` does not observe it.
     func bodyCaptureLimit(for head: HTTPRequest) -> Int?
 
-    /// Called once per observed request, when its response ends. A streamed
-    /// response ends with its stream, so a held-open one is reported on close.
+    /// Called once per observed request, when its response ends: a buffered one
+    /// once the adapter has written or dropped it, a streamed one with its
+    /// stream, so a held-open stream is reported on close. It runs on the thread
+    /// the response ended on, which can be one of the adapter's event loops, so
+    /// hand slow work, such as writing a file, to a task or queue of your own.
     func exchangeEnded(_ exchange: HTTPExchange)
 }
 
 /// One HTTP request and the response the transport gave it.
 ///
-/// Headers and bodies are as they were on the wire, credentials included:
-/// redact them before writing them anywhere. Requests an adapter turns down
-/// itself, such as a body over the size limit, are not reported.
+/// Headers and bodies are the ones the adapter read and wrote, credentials
+/// included: redact them before writing them anywhere. Response headers include
+/// the defaults every adapter adds (``HTTPResponseDefaults``), but not HTTP/1
+/// framing such as `Transfer-Encoding`.
+///
+/// An adapter turns down a request whose declared `Content-Length` is over the
+/// size limit before the transport sees it, so it is not reported. A body that
+/// grows past the limit while the route reads it is answered with `413` by the
+/// adapter as well: that exchange ends ``Outcome/interrupted`` and carries the
+/// status the route gave, which the client never received.
 public struct HTTPExchange: Sendable {
     /// How the response ended.
     public enum Outcome: String, Sendable {
         /// The whole response was handed to the client's connection.
         case completed
-        /// The client went away, or its stream was closed, before the end.
+        /// Not all of it reached the client: the client went away or its stream
+        /// was closed before the end, or the adapter dropped the response
+        /// because it had answered the request itself.
         case interrupted
     }
 
@@ -104,22 +116,31 @@ final class HTTPExchangeRecorder: @unchecked Sendable {
         }
     }
 
-    /// `response`, reported when its body ends.
+    /// `response`, reported when the adapter is done with it. Its headers are
+    /// recorded with the defaults the adapter adds as it writes them.
     func recordingResponse(_ response: EngineResponse) -> EngineResponse {
         var recorded = response
         switch response.body {
         case .buffered(let data):
             lock.withLock {
                 self.response = Response(
-                    status: response.status, headerFields: response.headerFields, isStreamed: false)
+                    status: response.status,
+                    headerFields: HTTPResponseDefaults.buffered(response.headerFields, bodyLength: data?.count),
+                    isStreamed: false)
                 if let data { responseBody.append(data, limit: limit) }
             }
-            end(.completed)
+            // The adapter says whether it wrote the reply. One that never says
+            // is taken to have written it once it lets go of the reply.
+            let released = DropGuard { [self] in end(.completed) }
+            recorded.onEnded = { [self] written in
+                withExtendedLifetime(released) { end(written ? .completed : .interrupted) }
+            }
 
         case .sse(let stream, let registration):
             lock.withLock {
                 self.response = Response(
-                    status: response.status, headerFields: response.headerFields, isStreamed: true)
+                    status: response.status, headerFields: HTTPResponseDefaults.streaming(response.headerFields),
+                    isStreamed: true)
             }
             // Pulls from `stream` in the adapter's own task, so the adapter being
             // cancelled or dropping the stream still reaches `stream` itself. The
@@ -152,7 +173,7 @@ final class HTTPExchangeRecorder: @unchecked Sendable {
     }
 }
 
-/// Runs its action when the stream closure that holds it goes away.
+/// Runs its action when the closure that holds it goes away.
 private final class DropGuard: Sendable {
     private let action: @Sendable () -> Void
 

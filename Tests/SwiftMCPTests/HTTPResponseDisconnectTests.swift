@@ -290,7 +290,7 @@ private final class QuietProducer: Sendable {
 
 /// A real TCP HTTP reader used on every server platform, including those
 /// where FoundationNetworking does not provide URLSession.AsyncBytes.
-private final class HTTPResponseBytes: ChannelInboundHandler, Sendable {
+final class HTTPResponseBytes: ChannelInboundHandler, Sendable {
     typealias InboundIn = ByteBuffer
     let bytes: HTTPTransportBox<Data>
 

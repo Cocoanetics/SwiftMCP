@@ -10,7 +10,7 @@ import HTTPTypes
 @Suite("HTTP exchange observer", .timeLimit(.minutes(1)))
 struct HTTPExchangeObserverTests {
 
-    private final class Observer: HTTPExchangeObserver {
+    final class Observer: HTTPExchangeObserver {
         private let limitBox: HTTPTransportBox<Int?>
         private let seen = HTTPTransportBox<[HTTPExchange]>([])
 
@@ -72,20 +72,23 @@ struct HTTPExchangeObserverTests {
         #expect(exchange.responseBody.prefix == received)
         #expect(!exchange.responseBody.isTruncated)
         #expect(exchange.responseHeaderFields[.mcpSessionID] != nil)
+        #expect(exchange.responseHeaderFields == reply.headerFields)
     }
 
-    @Test("A request rejected before authorization is reported with its status and reply")
+    @Test("A request rejected before authorization is reported with its status, reply and written fields")
     func rejectedRequest() async throws {
         let observer = Observer(limit: 1 << 20)
         let (adapter, _) = makeAdapter(observer)
 
-        _ = await adapter.send(method: .post, path: "/mcp", headerFields: headers)
+        let reply = await adapter.send(method: .post, path: "/mcp", headerFields: headers)
 
         let exchange = try #require(observer.exchanges.first)
         #expect(exchange.status == .badRequest)
         #expect(!exchange.isStreamed)
         #expect(exchange.requestBody.byteCount == 0)
         #expect(String(bytes: exchange.responseBody.prefix, encoding: .utf8) == "Request body required.")
+        #expect(exchange.responseHeaderFields == reply.headerFields)
+        #expect(exchange.responseHeaderFields[.accessControlAllowOrigin] == "*")
     }
 
     @Test("The capture limit cuts what is kept, not what is counted")
@@ -163,6 +166,34 @@ struct HTTPExchangeObserverTests {
                 EngineResponse(status: .ok, headerFields: [:], body: .sse(stream: source, registration: nil)))
         }
         #expect(try await observer.wait(for: 1).map(\.outcome) == [.interrupted])
+    }
+
+    @Test("A buffered reply is reported once the adapter says whether it wrote it")
+    func bufferedReplyAwaitsAdapter() throws {
+        let observer = Observer(limit: 0)
+        let request = HTTPRequest(method: .get, scheme: "http", authority: "memory", path: "/mcp")
+        let recorder = try #require(HTTPExchangeRecorder(observer: observer, request: request))
+        let response = recorder.recordingResponse(
+            EngineResponse(status: .ok, headerFields: [:], body: .buffered(Data("late".utf8))))
+        #expect(observer.exchanges.isEmpty)
+
+        response.ended(written: false)
+        response.ended(written: true)
+        let exchange = try #require(observer.exchanges.first)
+        #expect(observer.exchanges.count == 1)
+        #expect(exchange.outcome == .interrupted)
+        #expect(exchange.responseHeaderFields == HTTPResponseDefaults.buffered([:], bodyLength: 4))
+    }
+
+    @Test("A buffered reply its adapter never reports on counts as written once released")
+    func bufferedReplyReleased() async throws {
+        let observer = Observer(limit: 0)
+        let request = HTTPRequest(method: .get, scheme: "http", authority: "memory", path: "/mcp")
+        do {
+            let recorder = try #require(HTTPExchangeRecorder(observer: observer, request: request))
+            _ = recorder.recordingResponse(EngineResponse(status: .ok, headerFields: [:], body: .buffered(nil)))
+        }
+        #expect(try await observer.wait(for: 1).map(\.outcome) == [.completed])
     }
 
     @Test("Over a socket, replies arrive intact with an observer installed")
