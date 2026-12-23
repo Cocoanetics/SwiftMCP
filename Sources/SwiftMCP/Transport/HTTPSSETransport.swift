@@ -119,6 +119,11 @@ public final class HTTPSSETransport: Transport, MCPTransport, Service, MCPHTTPEn
     /// `Origin` header (curl, native clients) always pass.
     public var allowedOrigins: Set<String>?
 
+    /// Watches the HTTP exchanges this transport serves, e.g. to log them while
+    /// investigating a client. Set it before `start()`; the observer itself
+    /// decides per request whether it wants it. `nil` (the default) costs nothing.
+    public var exchangeObserver: (any HTTPExchangeObserver)?
+
     /// The current keep-alive mode for the transport.
     public var keepAliveMode: KeepAliveMode = .ping {
         didSet {
@@ -266,6 +271,14 @@ public final class HTTPSSETransport: Transport, MCPTransport, Service, MCPHTTPEn
 
     /// Route and dispatch one request, returning the response the adapter writes.
     public func handle(head: HTTPRequest, bodyStream: AsyncStream<Data>) async -> EngineResponse {
+        guard let recorder = HTTPExchangeRecorder(observer: exchangeObserver, request: head) else {
+            return await route(head: head, bodyStream: bodyStream)
+        }
+        let response = await route(head: head, bodyStream: recorder.recordingRequest(bodyStream))
+        return recorder.recordingResponse(response)
+    }
+
+    private func route(head: HTTPRequest, bodyStream: AsyncStream<Data>) async -> EngineResponse {
         let uri = head.path ?? "/"
         let (path, queryParams) = Self.parseURI(uri)
 
@@ -298,7 +311,7 @@ public final class HTTPSSETransport: Transport, MCPTransport, Service, MCPHTTPEn
 
         do {
             let response = try await routeMatch.route.handler(self, request)
-            return Self.engineResponse(from: response)
+            return response.engineResponse
         } catch {
             logger.error("Route handler error: \(error)")
             return EngineResponse(
@@ -376,24 +389,6 @@ public final class HTTPSSETransport: Transport, MCPTransport, Service, MCPHTTPEn
             return (key, value)
         }
         return (path, queryParams)
-    }
-
-    private static func engineResponse(from response: RouteResponse) -> EngineResponse {
-        if let stream = response.bodyStream {
-            let registration = response.streamInfo.map {
-                SSERegistration(sessionID: $0.sessionID, streamID: $0.streamID)
-            }
-            return EngineResponse(
-                status: response.status,
-                headerFields: response.headerFields,
-                body: .sse(stream: stream, registration: registration)
-            )
-        }
-        return EngineResponse(
-            status: response.status,
-            headerFields: response.headerFields,
-            body: .buffered(response.body)
-        )
     }
 }
 #endif

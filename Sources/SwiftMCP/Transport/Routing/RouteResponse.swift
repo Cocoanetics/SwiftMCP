@@ -48,6 +48,16 @@ struct RouteResponse: Sendable {
 		self.streamInfo = nil
 	}
 
+	/// This response as the engine hands it to an adapter.
+	var engineResponse: EngineResponse {
+		guard let bodyStream else {
+			return EngineResponse(status: status, headerFields: headerFields, body: .buffered(body))
+		}
+		let registration = streamInfo.map { SSERegistration(sessionID: $0.sessionID, streamID: $0.streamID) }
+		return EngineResponse(
+			status: status, headerFields: headerFields, body: .sse(stream: bodyStream, registration: registration))
+	}
+
 	static func json<T: Encodable>(
 		_ value: T,
 		status: HTTPResponse.Status = .ok,
