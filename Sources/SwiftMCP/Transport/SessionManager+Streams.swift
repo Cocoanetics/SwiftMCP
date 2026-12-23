@@ -6,7 +6,7 @@ extension SessionManager {
     var channelCount: Int {
         get async {
             await cleanupExpiredState()
-            return hub.attachedStreamIDs().count
+            return attachedStreamIDs().count
         }
     }
 
@@ -17,7 +17,7 @@ extension SessionManager {
     var connectionCount: Int {
         get async {
             await cleanupExpiredState()
-            return hub.attachedStreamIDs().filter { isConnectionStream($0) }.count
+            return attachedStreamIDs().filter { isConnectionStream($0) }.count
         }
     }
 

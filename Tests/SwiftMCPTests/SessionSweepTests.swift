@@ -11,9 +11,9 @@ struct SessionSweepTests {
             _ = try #require(await manager.createStream(for: session, kind: .request))
         }
         await manager.ageStreamsForSweepTest()
-        let before = await manager.expiryAttachmentSnapshotCount
+        let before = await manager.attachmentSnapshotCount
         await manager.cleanupExpiredState(force: true)
-        #expect(await manager.expiryAttachmentSnapshotCount - before == 2)
+        #expect(await manager.attachmentSnapshotCount - before == 2)
         #expect(await manager.streamMeta.isEmpty)
     }
 
@@ -52,7 +52,7 @@ struct SessionSweepTests {
         for await _ in entered.stream { break }
         await withTaskGroup(of: Void.self) { group in
             for _ in 0..<100 {
-                group.addTask { await manager.cleanupExpiredState(force: true) }
+                group.addTask { await manager.cleanupExpiredState() }
             }
         }
         #expect(await manager.expirySweepCount == before + 1)
@@ -89,6 +89,85 @@ struct SessionSweepTests {
         await manager.removeAllSessions()
     }
 
+    @Test func deadAttachedStreamsDoNotEnumerateAttachmentsOnSend() async throws {
+        let manager = SessionManager()
+        let session = await manager.session(id: UUID())
+        let (_, info) = try #require(await manager.createStream(for: session, kind: .general))
+        let connection = DroppedSweepConnection()
+        let registered = await manager.register(
+            connection: connection, sessionID: session.id, streamID: info.streamID)
+        #expect(registered != nil)
+        await manager.ageStreamsForSweepTest()
+        connection.drop()
+        await manager.postponeSweepForTest()
+        #expect(await manager.hasDeadAttachmentForTest(info.streamID))
+        let before = await manager.attachmentSnapshotCount
+        for _ in 0..<100 {
+            #expect(await manager.sendSSE(SSEMessage(data: "direct"), to: info.streamID))
+            #expect(await manager.routeSSEMessage(SSEMessage(data: "routed"),
+                                                sessionID: session.id, preferredStreamID: nil))
+        }
+        #expect(await manager.attachmentSnapshotCount == before)
+        await manager.removeAllSessions()
+    }
+
+    @Test func abandonedStreamsAreReclaimedOnlyByTheLoggedSweep() async throws {
+        TestLoggingBootstrap.install()
+        let logs = TestLogCapture()
+        let manager = TestLoggingBootstrap.$sessionManagerLogCapture.withValue(logs) { SessionManager() }
+        let session = await manager.session(id: UUID())
+        let (_, info) = try #require(await manager.createStream(for: session, kind: .general))
+        await manager.ageStreamsForSweepTest()
+        await manager.postponeSweepForTest()
+        #expect(await manager.sendSSE(SSEMessage(data: "between sweeps"), to: info.streamID))
+        #expect(await manager.streamMeta[info.streamID] != nil)
+        #expect(logs.streamReclaims.isEmpty)
+        await manager.cleanupExpiredState(force: true)
+        #expect(await manager.streamMeta[info.streamID] == nil)
+        #expect(logs.streamReclaims.count == 1)
+        #expect(logs.streamReclaims.first?.level == .warning)
+        #expect(logs.streamReclaims.first?.message ==
+                "Reclaiming SSE stream \(info.streamID) whose connection never bound")
+        await manager.removeAllSessions()
+    }
+
+    @Test(.timeLimit(.minutes(1))) func forcedCleanupWaitsForTheActiveSweep() async throws {
+        let manager = SessionManager()
+        let session = await manager.session(id: UUID())
+        let (_, info) = try #require(await manager.createStream(for: session, kind: .general))
+        await manager.ageStreamsForSweepTest()
+        let expiredSession = await manager.session(id: UUID())
+        let entered = AsyncStream<Void>.makeStream()
+        let release = AsyncStream<Void>.makeStream()
+        let before = await manager.expirySweepCount
+        let sweep = Task {
+            await manager.cleanupExpiredState(force: true, beforeRemoval: {
+                entered.continuation.yield(())
+                for await _ in release.stream { break }
+            })
+        }
+        for await _ in entered.stream { break }
+        let forced = Task {
+            await manager.cleanupExpiredState(force: true)
+            return await manager.streamMeta[info.streamID] == nil
+        }
+        let diagnostics = Task { await manager.diagnostics(connections: 0, streams: 0) }
+        // Observe both calls parked before releasing the sweep; no timing assumptions.
+        while await manager.expirySweepWaiters.count != 2 { await Task.yield() }
+        #expect(await manager.streamMeta[info.streamID] != nil)
+        await expiredSession.setExpiresAt(.distantPast)
+        release.continuation.yield(())
+        await sweep.value
+        #expect(await forced.value)
+        let report = await diagnostics.value
+        #expect(report.sessions == 1)
+        let sessionID = await session.id
+        #expect(report.perSession?.first?.sessionID == sessionID)
+        #expect(report.perSession?.first?.streams == 0)
+        #expect(await manager.expirySweepCount == before + 1)
+        #expect(await manager.expirySweepWaiters.isEmpty)
+    }
+
     @Test func broadcastMeasurement() async throws {
         let manager = SessionManager()
         for _ in 0..<300 {
@@ -110,6 +189,13 @@ private final class SweepConnection: SSEConnection {
     func terminate() {}
 }
 
+private final class DroppedSweepConnection: SSEConnection {
+    private let connected = HTTPTransportBox(true)
+    var isConnected: Bool { connected.value }
+    func drop() { connected.value = false }
+    func terminate() { drop() }
+}
+
 private extension SessionManager {
     func postponeSweepForTest() { nextExpirySweepAt = .distantFuture }
 
@@ -121,6 +207,10 @@ private extension SessionManager {
 
     func attachDuringSweepForTest(_ streamID: UUID) {
         _ = hub.attach(sink: SSEConnectionSink(connection: SweepConnection()), streamID: streamID)
+    }
+
+    func hasDeadAttachmentForTest(_ streamID: UUID) -> Bool {
+        hub.attachedStreamIDs().contains(streamID) && hub.info(streamID: streamID)?.isActive == false
     }
 
     func finishInHubForTest(_ streamID: UUID) { hub.finish(streamID: streamID) }

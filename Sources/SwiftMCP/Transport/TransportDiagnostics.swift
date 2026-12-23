@@ -108,7 +108,7 @@ extension SessionManager {
         socketNamed: [String: Int] = [:], socketUnnamed: Int = 0
     ) async -> TransportDiagnostics {
         await cleanupExpiredState(force: true)
-        let attached = Set(hub.attachedStreamIDs())
+        let attached = Set(attachedStreamIDs())
         var rows: [SessionDiagnostics] = []
         for session in sessions.values {
             let streamIDs = sessionStreams[session.id] ?? []
@@ -146,7 +146,7 @@ extension SessionManager {
     func attachedStreamPeerCounts() -> (named: [String: Int], unnamed: Int) {
         var named: [String: Int] = [:]
         var unnamed = 0
-        for id in hub.attachedStreamIDs() {
+        for id in attachedStreamIDs() {
             if let peer = streamPeers[id] {
                 named[peer, default: 0] += 1
             } else {

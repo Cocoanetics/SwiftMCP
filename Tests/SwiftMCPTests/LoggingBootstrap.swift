@@ -5,10 +5,14 @@ enum TestLoggingBootstrap {
     /// Bound only while creating the proxy, so each handler keeps its own capture
     /// even when other tests create or use proxies concurrently.
     @TaskLocal static var proxyLogCapture: TestLogCapture?
+    @TaskLocal static var sessionManagerLogCapture: TestLogCapture?
 
     private static let once: Void = {
         LoggingSystem.bootstrap { label in
             if label == "com.cocoanetics.SwiftMCP.MCPServerProxy", let capture = proxyLogCapture {
+                return CapturingLogHandler(capture: capture)
+            }
+            if label == "com.cocoanetics.SwiftMCP.SessionManager", let capture = sessionManagerLogCapture {
                 return CapturingLogHandler(capture: capture)
             }
             var handler = StreamLogHandler.standardError(label: label)
@@ -35,6 +39,10 @@ final class TestLogCapture: @unchecked Sendable {
         lock.withLock {
             entries.filter { $0.message.hasPrefix("Connected to MCP server:") }
         }
+    }
+
+    var streamReclaims: [Entry] {
+        lock.withLock { entries.filter { $0.message.hasPrefix("Reclaiming SSE stream ") } }
     }
 
     func record(level: Logger.Level, message: Logger.Message) {

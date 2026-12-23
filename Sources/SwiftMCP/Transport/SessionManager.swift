@@ -37,7 +37,8 @@ actor SessionManager {
     internal var expirySweepInProgress = false
     internal var nextExpirySweepAt = Date.distantPast
     internal var expirySweepCount = 0
-    internal var expiryAttachmentSnapshotCount = 0
+    internal var attachmentSnapshotCount = 0
+    internal var expirySweepWaiters: [CheckedContinuation<Void, Never>] = []
 
     internal var sessions: [UUID: Session] = [:]
     internal weak var transport: (any Transport)?
@@ -106,10 +107,17 @@ actor SessionManager {
         self.hub = SSEStreamHub(bufferCapacity: 256, retentionInterval: retentionInterval)
     }
 
+    /// Centralize attachment enumeration so regression tests count every call,
+    /// including calls made outside the expiry sweep.
+    internal func attachedStreamIDs() -> [UUID] {
+        attachmentSnapshotCount += 1
+        return hub.attachedStreamIDs()
+    }
+
     /// Bound connections a client holds open. Does not sweep expiry: callers are
     /// already inside a mutation, and a sweep would re-enter stream removal.
     func openConnectionCount() -> Int {
-        hub.attachedStreamIDs().filter { isConnectionStream($0) }.count
+        attachedStreamIDs().filter { isConnectionStream($0) }.count
     }
 
     /// The bind succeeded for a stream `isConnectionStream` already classifies

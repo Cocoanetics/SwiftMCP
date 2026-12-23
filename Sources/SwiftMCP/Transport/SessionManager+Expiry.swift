@@ -19,13 +19,9 @@ extension SessionManager {
               await unexpiredSession(id: owner) != nil,
               let meta = streamMeta[id],
               let info = hub.info(streamID: id) else { return nil }
-        let now = Date()
-        let expired = info.expiresAt.map { $0 <= now } ?? false
-        // Only old, never-bound streams need an attachment snapshot on this path.
-        let abandoned = !info.isActive && info.expiresAt == nil
-            && now.timeIntervalSince(meta.attachGraceStart) > retentionInterval
-            && !Set(hub.attachedStreamIDs()).contains(id)
-        if expired || abandoned {
+        // Grace-based abandonment needs attachment state and belongs exclusively
+        // to the bounded sweep. Per-entry operations only inspect this deadline.
+        if let expiresAt = info.expiresAt, expiresAt <= Date() {
             await removeStream(id: id)
             return nil
         }
@@ -33,21 +29,24 @@ extension SessionManager {
     }
 
     /// At most one scan per short interval, and never another while suspended.
-    /// Diagnostics/tests can bypass the interval; overlapping requests coalesce.
+    /// Diagnostics/tests bypass the interval and wait for an in-progress scan.
+    /// Routine operations skip overlapping scans without waiting.
     /// `beforeRemoval` is an internal suspension seam for deterministic race tests.
     internal func cleanupExpiredState(
         force: Bool = false,
         beforeRemoval: (@Sendable () async -> Void)? = nil
     ) async {
         let now = Date()
-        guard !expirySweepInProgress, force || now >= nextExpirySweepAt else { return }
+        if expirySweepInProgress {
+            if force {
+                await withCheckedContinuation { expirySweepWaiters.append($0) }
+            }
+            return
+        }
+        guard force || now >= nextExpirySweepAt else { return }
         expirySweepInProgress = true
         expirySweepCount += 1
-        defer {
-            expirySweepInProgress = false
-            let interval = max(0, min(1, retentionInterval / 4, sessionRetentionInterval / 4))
-            nextExpirySweepAt = Date().addingTimeInterval(interval)
-        }
+        defer { completeExpirySweep() }
 
         for streamID in hub.expiredStreamIDs(now: now) {
             // A previous removal can suspend and allow a resume/attach to clear expiry.
@@ -56,13 +55,13 @@ extension SessionManager {
             }
         }
 
-        let attached = expiryAttachmentSnapshot()
+        let attached = Set(attachedStreamIDs())
         let abandoned = streamMeta.keys.filter { isAbandoned(streamID: $0, now: now, attached: attached) }
         await beforeRemoval?()
         if !abandoned.isEmpty {
             // Refresh after the last suspension, then remove the batch atomically.
             // Connections that bound meanwhile survive. No per-candidate set rebuild.
-            let currentAttached = expiryAttachmentSnapshot()
+            let currentAttached = Set(attachedStreamIDs())
             var affectedSessions: Set<UUID> = []
             for streamID in abandoned where isAbandoned(streamID: streamID, now: now, attached: currentAttached) {
                 logger.warning("Reclaiming SSE stream \(streamID) whose connection never bound")
@@ -76,9 +75,13 @@ extension SessionManager {
         }
     }
 
-    private func expiryAttachmentSnapshot() -> Set<UUID> {
-        expiryAttachmentSnapshotCount += 1
-        return Set(hub.attachedStreamIDs())
+    private func completeExpirySweep() {
+        expirySweepInProgress = false
+        let interval = max(0, min(1, retentionInterval / 4, sessionRetentionInterval / 4))
+        nextExpirySweepAt = Date().addingTimeInterval(interval)
+        let waiters = expirySweepWaiters
+        expirySweepWaiters.removeAll()
+        for waiter in waiters { waiter.resume() }
     }
 
     private func isAbandoned(streamID: UUID, now: Date, attached: Set<UUID>) -> Bool {
