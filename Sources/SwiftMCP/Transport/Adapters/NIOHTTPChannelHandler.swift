@@ -170,6 +170,7 @@ final class NIOHTTPChannelHandler: ChannelInboundHandler, @unchecked Sendable {
                 // session's primary). Nothing will ever drain or bind it, so
                 // hand it back for reconciliation instead of leaking a
                 // routable-looking stream that black-holes routed sends.
+                response.ended(written: false)
                 await Self.reconcileDiscardedResponse(response, engine: engine)
                 return
             }
@@ -221,7 +222,9 @@ final class NIOHTTPChannelHandler: ChannelInboundHandler, @unchecked Sendable {
             if let data, !data.isEmpty {
                 channel.write(HTTPResponsePart.body(channel.allocator.buffer(data: data)), promise: nil)
             }
-            channel.writeAndFlush(HTTPResponsePart.end(nil), promise: nil)
+            channel.writeAndFlush(HTTPResponsePart.end(nil)).whenComplete { result in
+                response.ended(written: (try? result.get()) != nil)
+            }
 
         case .sse(let stream, let registration):
             // SSE: write the head immediately so the client can start consuming,

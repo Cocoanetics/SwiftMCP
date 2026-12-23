@@ -73,10 +73,21 @@ public struct EngineResponse: Sendable {
 
     public var body: Body
 
+    /// Hears what became of a buffered body; see ``ended(written:)``.
+    var onEnded: (@Sendable (_ written: Bool) -> Void)?
+
     public init(status: HTTPResponse.Status, headerFields: HTTPFields, body: Body) {
         self.status = status
         self.headerFields = headerFields
         self.body = body
+    }
+
+    /// Tells the engine what became of a buffered body: `written` once the
+    /// adapter has handed all of it to the connection, `false` when the adapter
+    /// dropped the response or the write failed. Call it once per buffered
+    /// response; a streamed response ends with its stream instead.
+    public func ended(written: Bool) {
+        onEnded?(written)
     }
 }
 
@@ -84,7 +95,8 @@ public struct EngineResponse: Sendable {
 ///
 /// The adapter owns the socket, HTTP framing, and the read/write loops; the
 /// engine owns routing, sessions, and SSE. For each inbound request the adapter
-/// calls ``handle(head:bodyStream:)`` and writes back the ``EngineResponse``; for
+/// calls ``handle(head:bodyStream:)`` and writes back the ``EngineResponse``,
+/// reporting a buffered one through ``EngineResponse/ended(written:)``; for
 /// an SSE response it binds the live connection via ``registerConnection(_:for:)``
 /// and reports the socket closing through ``connectionDisconnected(_:)``. Swapping
 /// swift-nio for Network.framework (or an in-memory test rig) is implementing this

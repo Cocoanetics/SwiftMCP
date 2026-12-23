@@ -84,6 +84,8 @@ public final class InMemoryHTTPServerAdapter: Sendable {
         switch response.body {
         case .buffered(let data):
             let fields = HTTPResponseDefaults.buffered(response.headerFields, bodyLength: data?.count)
+            // Handing the reply to the caller is this adapter's write.
+            response.ended(written: true)
             return Exchange(
                 status: response.status, headerFields: fields,
                 body: .buffered(data), connection: nil
