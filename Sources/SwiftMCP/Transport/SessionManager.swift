@@ -33,6 +33,12 @@ actor SessionManager {
 
     internal let logger = Logger(label: "com.cocoanetics.SwiftMCP.SessionManager")
 
+    // Sweep state is set before any suspension, preventing overlapping scans.
+    internal var expirySweepInProgress = false
+    internal var nextExpirySweepAt = Date.distantPast
+    internal var expirySweepCount = 0
+    internal var expiryAttachmentSnapshotCount = 0
+
     internal var sessions: [UUID: Session] = [:]
     internal weak var transport: (any Transport)?
     internal let retentionInterval: TimeInterval

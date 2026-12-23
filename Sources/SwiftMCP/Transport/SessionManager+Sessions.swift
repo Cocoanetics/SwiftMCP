@@ -5,13 +5,13 @@ extension SessionManager {
     /// Check whether a session with the given identifier exists.
     func hasSession(id: UUID) async -> Bool {
         await cleanupExpiredState()
-        return sessions[id] != nil
+        return await unexpiredSession(id: id) != nil
     }
 
     /// Retrieve an existing session without creating a new one.
     func existingSession(id: UUID) async -> Session? {
         await cleanupExpiredState()
-        guard let existing = sessions[id] else {
+        guard let existing = await unexpiredSession(id: id) else {
             return nil
         }
 
@@ -44,6 +44,7 @@ extension SessionManager {
         await cleanupExpiredState()
         var results: [T] = []
         for session in sessions.values {
+            guard await unexpiredSession(id: session.id) === session else { continue }
             let result = try await session.work { session in
                 try await block(session)
             }
@@ -88,6 +89,7 @@ extension SessionManager {
     func session(forToken token: String) async -> Session? {
         await cleanupExpiredState()
         for session in sessions.values {
+            guard await unexpiredSession(id: session.id) === session else { continue }
             if let stored = await session.accessToken,
                stored == token,
                (await session.accessTokenExpiry ?? Date.distantFuture) > Date() {
@@ -99,7 +101,7 @@ extension SessionManager {
 
     /// Fetch and store user info for a session after token validation.
     func fetchAndStoreUserInfo(for sessionID: UUID, oauthConfiguration: OAuthConfiguration) async {
-        guard let session = sessions[sessionID],
+        guard let session = await unexpiredSession(id: sessionID),
               let accessToken = await session.accessToken else {
             return
         }
@@ -162,52 +164,5 @@ extension SessionManager {
         await session.setExpiresAt(max(sessionExpiry, latestStreamExpiry ?? sessionExpiry))
     }
 
-    internal func cleanupExpiredState() async {
-        let now = Date()
-
-        let expiredStreamIDs = hub.expiredStreamIDs(now: now)
-        for streamID in expiredStreamIDs where streamMeta[streamID] != nil {
-            await removeStream(id: streamID)
-        }
-
-        // Reclaim streams that were opened (or resumed) but whose connection
-        // never bound: the hub starts its retention clock only on disconnect or
-        // finish, so these have no expiry at all and would otherwise survive
-        // forever — and a general one keeps holding the session's primary slot,
-        // silently black-holing every routed send for that session (the
-        // zombie-session incident). One retention interval is ample time for an
-        // adapter to bind the connection it was handed.
-        let abandonedStreamIDs = streamMeta.compactMap { streamID, _ in
-            isAbandoned(streamID: streamID, now: now) ? streamID : nil
-        }
-        for streamID in abandonedStreamIDs where isAbandoned(streamID: streamID, now: now) {
-            logger.warning("Reclaiming SSE stream \(streamID) whose connection never bound")
-            await removeStream(id: streamID)
-        }
-
-        let expiredSessionIDs = sessions.compactMap { sessionID, _ in
-            sessionID
-        }
-        for sessionID in expiredSessionIDs {
-            guard let session = sessions[sessionID] else { continue }
-            if let expiresAt = await session.expiresAt, expiresAt <= now {
-                await destroySession(id: sessionID)
-            }
-        }
-    }
-
-    /// Whether a stream has been waiting for a connection for longer than one
-    /// retention interval: not attached, no retention deadline running, and its
-    /// attach grace window has passed. Re-evaluated right before removal, since
-    /// a bind can interleave with the cleanup loop's suspension points.
-    private func isAbandoned(streamID: UUID, now: Date) -> Bool {
-        guard let meta = streamMeta[streamID],
-              let info = hub.info(streamID: streamID),
-              info.expiresAt == nil,
-              !hub.attachedStreamIDs().contains(streamID) else {
-            return false
-        }
-        return now.timeIntervalSince(meta.attachGraceStart) > retentionInterval
-    }
 }
 #endif

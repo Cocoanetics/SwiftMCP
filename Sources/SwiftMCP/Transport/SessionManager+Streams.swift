@@ -53,6 +53,7 @@ extension SessionManager {
         resumable: Bool = true
     ) async -> (AsyncStream<Data>, StreamRouteResponseInfo)? {
         await cleanupExpiredState()
+        guard await unexpiredSession(id: session.id) === session else { return nil }
         await session.touchActivity()
         // Checked after the last suspension, so that no removal slips in before the stream is
         // registered: `destroySession` drops the session before it suspends.
@@ -96,10 +97,10 @@ extension SessionManager {
         guard let eventID = SSEEventID(lastEventID) else {
             throw StreamResumeError.malformedEventID
         }
-        guard sessions[sessionID] === session, !session.disconnection.isMarked else {
+        guard await unexpiredSession(id: sessionID) === session else {
             throw StreamResumeError.sessionGone
         }
-        guard let meta = streamMeta[eventID.streamID] else {
+        guard let meta = await unexpiredStreamMeta(id: eventID.streamID) else {
             throw StreamResumeError.unknownStream
         }
         guard meta.sessionID == sessionID else {
@@ -149,7 +150,7 @@ extension SessionManager {
         connection: any SSEConnection, sessionID: UUID, streamID: UUID
     ) async -> (token: UUID, connection: Bool)? {
         await cleanupExpiredState()
-        guard let meta = streamMeta[streamID], meta.sessionID == sessionID else {
+        guard let meta = await unexpiredStreamMeta(id: streamID), meta.sessionID == sessionID else {
             return nil
         }
 
@@ -196,7 +197,7 @@ extension SessionManager {
     /// Mark a stream's current connection as closed while retaining its buffer for resume.
     func markStreamDisconnected(streamID: UUID, connectionToken: UUID?) async {
         await cleanupExpiredState()
-        guard let meta = streamMeta[streamID] else {
+        guard let meta = await unexpiredStreamMeta(id: streamID) else {
             return
         }
         // The hub applies the connection-token dedup guard; a stale signal is a no-op.
@@ -230,7 +231,7 @@ extension SessionManager {
     /// Finish a stream after the server has emitted its terminal response.
     func finishStream(streamID: UUID) async {
         await cleanupExpiredState()
-        guard let meta = streamMeta[streamID] else {
+        guard let meta = await unexpiredStreamMeta(id: streamID) else {
             return
         }
 
@@ -255,7 +256,8 @@ extension SessionManager {
     /// Check if any stream for a session is currently active.
     func hasActiveConnection(for sessionID: UUID) async -> Bool {
         await cleanupExpiredState()
-        guard let streamIDs = sessionStreams[sessionID] else {
+        guard await unexpiredSession(id: sessionID) != nil,
+              let streamIDs = sessionStreams[sessionID] else {
             return false
         }
         return streamIDs.contains { hub.isActive(streamID: $0) }
@@ -264,7 +266,7 @@ extension SessionManager {
     /// Check whether the primary general stream is currently active.
     func hasActivePrimaryGeneralConnection(for sessionID: UUID) async -> Bool {
         await cleanupExpiredState()
-        guard let streamID = primaryGeneralStreamIDs[sessionID] else {
+        guard let streamID = await primaryGeneralStreamID(for: sessionID) else {
             return false
         }
         return hub.isActive(streamID: streamID)
@@ -272,14 +274,27 @@ extension SessionManager {
 
     func primaryGeneralStreamID(for sessionID: UUID) async -> UUID? {
         await cleanupExpiredState()
-        return primaryGeneralStreamIDs[sessionID]
+        while let streamID = primaryGeneralStreamIDs[sessionID] {
+            if await unexpiredStreamMeta(id: streamID) != nil { return streamID }
+            // Removal can select another retained general stream. Check it too.
+            if primaryGeneralStreamIDs[sessionID] == streamID { return nil }
+        }
+        return nil
     }
 
     // MARK: - Internal helpers
 
     internal func removeStream(id streamID: UUID) async {
+        if let sessionID = removeStreamState(id: streamID) {
+            await updateSessionExpiry(for: sessionID)
+        }
+    }
+
+    /// Remove bookkeeping without suspending, so a sweep can reconcile a batch
+    /// against a single attachment snapshot before updating session deadlines.
+    internal func removeStreamState(id streamID: UUID) -> UUID? {
         guard let meta = streamMeta.removeValue(forKey: streamID) else {
-            return
+            return nil
         }
         forgetStreamPeer(streamID)
         listenSubscriptions.removeValue(forKey: streamID)
@@ -304,7 +319,7 @@ extension SessionManager {
             selectPrimaryGeneralStream(for: meta.sessionID, keepRetainedCurrent: false)
         }
 
-        await updateSessionExpiry(for: meta.sessionID)
+        return meta.sessionID
     }
 
     /// Pick the session's primary general stream. Synchronous — the hub is too —

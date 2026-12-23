@@ -107,7 +107,7 @@ extension SessionManager {
         sessionless: [SessionlessConnectionDiagnostics]? = nil,
         socketNamed: [String: Int] = [:], socketUnnamed: Int = 0
     ) async -> TransportDiagnostics {
-        await cleanupExpiredState()
+        await cleanupExpiredState(force: true)
         let attached = Set(hub.attachedStreamIDs())
         var rows: [SessionDiagnostics] = []
         for session in sessions.values {
