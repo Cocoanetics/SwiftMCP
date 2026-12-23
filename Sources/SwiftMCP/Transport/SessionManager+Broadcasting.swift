@@ -16,6 +16,7 @@ extension SessionManager {
     func broadcastLog(_ message: LogMessage) async {
         await cleanupExpiredState()
         for session in sessions.values {
+            guard await unexpiredSession(id: session.id) === session else { continue }
             await session.work { session in
                 await session.sendLogNotification(message)
             }
@@ -26,6 +27,7 @@ extension SessionManager {
     func broadcastToolsListChanged() async {
         await cleanupExpiredState()
         for session in sessions.values {
+            guard await unexpiredSession(id: session.id) === session else { continue }
             await session.work { session in
                 try? await session.sendToolListChanged()
             }
@@ -37,6 +39,7 @@ extension SessionManager {
     func broadcastResourcesListChanged() async {
         await cleanupExpiredState()
         for session in sessions.values {
+            guard await unexpiredSession(id: session.id) === session else { continue }
             await session.work { session in
                 try? await session.sendResourceListChanged()
             }
@@ -48,6 +51,7 @@ extension SessionManager {
     func broadcastPromptsListChanged() async {
         await cleanupExpiredState()
         for session in sessions.values {
+            guard await unexpiredSession(id: session.id) === session else { continue }
             await session.work { session in
                 try? await session.sendPromptListChanged()
             }
@@ -65,6 +69,7 @@ extension SessionManager {
         await cleanupExpiredState()
         let uriString = uri.absoluteString
         for session in sessions.values {
+            guard await unexpiredSession(id: session.id) === session else { continue }
             guard await session.isSubscribedToResource(uri: uriString) else { continue }
             let delivered = await deliverResourceUpdated(uri: uri, to: session)
             recordResourceUpdatedOutcome(delivered: delivered, sessionID: session.id, uri: uriString)
@@ -135,11 +140,11 @@ extension SessionManager {
         await cleanupExpiredState()
 
         if let preferredStreamID,
-           streamMeta[preferredStreamID]?.sessionID == sessionID {
+           await unexpiredStreamMeta(id: preferredStreamID)?.sessionID == sessionID {
             return await sendSSE(message, to: preferredStreamID)
         }
 
-        guard let primaryStreamID = primaryGeneralStreamIDs[sessionID] else {
+        guard let primaryStreamID = await primaryGeneralStreamID(for: sessionID) else {
             logger.debug("No primary general stream for session \(sessionID); SSE message not routed")
             return false
         }
@@ -158,7 +163,7 @@ extension SessionManager {
     /// completion guard), then touch the owning session's activity if it was sent.
     @discardableResult
     internal func sendSSE(_ message: SSEMessage, to streamID: UUID) async -> Bool {
-        guard let meta = streamMeta[streamID] else {
+        guard let meta = await unexpiredStreamMeta(id: streamID) else {
             return false
         }
         let sent = hub.send(message, to: streamID)
