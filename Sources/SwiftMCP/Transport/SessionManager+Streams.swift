@@ -97,7 +97,7 @@ extension SessionManager {
         guard let eventID = SSEEventID(lastEventID) else {
             throw StreamResumeError.malformedEventID
         }
-        guard await unexpiredSession(id: sessionID) === session else {
+        guard await unexpiredSession(id: sessionID) === session, !session.disconnection.isMarked else {
             throw StreamResumeError.sessionGone
         }
         guard let meta = await unexpiredStreamMeta(id: eventID.streamID) else {

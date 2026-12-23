@@ -6,7 +6,7 @@ extension SessionManager {
     internal func unexpiredSession(id: UUID) async -> Session? {
         guard let session = sessions[id] else { return nil }
         let expiresAt = await session.expiresAt
-        guard sessions[id] === session, !session.disconnection.isMarked else { return nil }
+        guard sessions[id] === session else { return nil }
         if let expiresAt, expiresAt <= Date() {
             await destroySession(id: id)
             return nil
