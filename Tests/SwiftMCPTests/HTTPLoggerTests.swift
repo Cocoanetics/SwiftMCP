@@ -4,6 +4,7 @@
 //
 //  What a connection's HTTP log contains at which level: bodies are only read when
 //  they are logged, and credentials are never written.
+//  What it leaves out of a message is in HTTPLoggerRedactionTests.
 //
 
 #if Server
@@ -99,15 +100,15 @@ struct HTTPLoggerTests {
         ].filter { $0.level >= level })
     }
 
-    @Test("A level raised inside a body is in force from there on")
+    @Test("A level raised inside a body logs its message, though not the body, and the next one whole")
     func levelRaisedInsideBody() throws {
         let connection = LoggedConnection(level: .info)
         defer { connection.close() }
 
         try connection.receive(.head(.init(version: .http1_1, method: .POST, uri: "/first")))
-        try connection.receive(.body(ByteBuffer(string: "missed ")))
+        try connection.receive(.body(ByteBuffer(string: "one, ")))
         connection.level.value = .trace
-        try connection.receive(.body(ByteBuffer(string: "logged")))
+        try connection.receive(.body(ByteBuffer(string: "two")))
         try connection.receive(.end(nil))
 
         connection.level.value = .info
@@ -120,8 +121,8 @@ struct HTTPLoggerTests {
         try connection.send(body: ["whole"])
 
         #expect(connection.log == [
-            LogLine(.trace, "POST /first HTTP/1.1\n\n[7 bytes passed while trace was off]\nlogged\n"),
-            LogLine(.trace, "HTTP/1.1 200 OK\n\n[6 bytes passed while trace was off]\n"),
+            LogLine(.trace, "POST /first HTTP/1.1\n\n[8 bytes left out, trace was not on for all of them]\n"),
+            LogLine(.trace, "HTTP/1.1 200 OK\n\n[6 bytes left out, trace was not on for all of them]\n"),
             LogLine(.trace, "POST /second HTTP/1.1\n\nwhole\n"),
             LogLine(.trace, "HTTP/1.1 200 OK\n\nwhole\n")
         ])
@@ -205,116 +206,8 @@ struct HTTPLoggerTests {
     }
 }
 
-@Suite("What the HTTP log leaves out", .tags(.unit))
-struct HTTPLoggerRedactionTests {
-    @Test("The value of an API key and of each header the server's owner named is left out")
-    func namedHeaders() throws {
-        let connection = LoggedConnection(level: .trace, redactedHeaders: [HTTPField.Name("X-Badge")!])
-        defer { connection.close() }
-
-        try connection.receive(.POST, "/mcp", headers: [
-            "x-api-key": "secret", "Api-Key": "secret", "X-Auth-Token": "secret", "x-badge": "secret",
-            "X-Request-ID": "7"
-        ])
-        try connection.send(headers: ["X-Badge": "secret"])
-
-        #expect(connection.log == [
-            LogLine(.trace, """
-                POST /mcp HTTP/1.1
-                x-api-key: <redacted>
-                Api-Key: <redacted>
-                X-Auth-Token: <redacted>
-                x-badge: <redacted>
-                X-Request-ID: 7
-
-
-                """),
-            LogLine(.trace, "HTTP/1.1 200 OK\nX-Badge: <redacted>\n\n")
-        ])
-    }
-
-    @Test("A session ID is logged by its first eight characters, a URL without its query")
-    func sessionsAndURLs() throws {
-        let connection = LoggedConnection(level: .trace)
-        defer { connection.close() }
-        let session = "6F9619FF-8B86-D011-B42D-00C04FC964FF"
-
-        try connection.receive(.GET, "/sse?key=secret")
-        try connection.send(
-            headers: ["Content-Type": "text/event-stream"],
-            body: ["event: endpoint\ndata: http://localhost/messages/\(session)\n\n"])
-        try connection.receive(.POST, "/messages/\(session)?key=secret", headers: [
-            "Mcp-Session-Id": session, "Referer": "https://client.example/start?code=secret",
-            "X-Original-URI": "/messages/\(session)?key=secret", "Accept": "*/*;q=0.1"
-        ])
-        try connection.send(status: .found, headers: [
-            "mcp-session-id": session.lowercased(), "Location": "https://client.example/callback#access_token=secret"
-        ])
-
-        #expect(connection.log == [
-            LogLine(.trace, "GET /sse?<redacted> HTTP/1.1\n\n"),
-            LogLine(.info, "Connection Established:\nHTTP/1.1 200 OK\nContent-Type: text/event-stream\n\n"),
-            LogLine(.trace, "SSE: event: endpoint\ndata: http://localhost/messages/6F9619FF\n\n"),
-            LogLine(.trace, """
-                POST /messages/6F9619FF?<redacted> HTTP/1.1
-                Mcp-Session-Id: 6F9619FF
-                Referer: https://client.example/start?<redacted>
-                X-Original-URI: /messages/6F9619FF?<redacted>
-                Accept: */*;q=0.1
-
-
-                """),
-            LogLine(.trace, """
-                HTTP/1.1 302 Found
-                mcp-session-id: 6F9619FF
-                Location: https://client.example/callback#<redacted>
-
-
-                """)
-        ])
-    }
-
-    @Test("Of the bodies at the authorization server's endpoints only the size is logged", arguments: [
-        "/oauth/token", "//oauth/register", "/authorize", "/userinfo", "/u/login"
-    ])
-    func oauthBodies(target: String) throws {
-        let connection = LoggedConnection(level: .trace)
-        defer { connection.close() }
-
-        try connection.receive(.POST, target, body: ["client_secret=", "secret"])
-        try connection.send(body: ["{\"access_token\":", "\"secret\"}"])
-        try connection.receive(.POST, "/mcp", body: ["{}"])
-        try connection.send(body: ["{}"])
-
-        #expect(connection.log == [
-            LogLine(.trace, "POST \(target) HTTP/1.1\n\n[20 bytes of an OAuth message left out]\n"),
-            LogLine(.trace, "HTTP/1.1 200 OK\n\n[25 bytes of an OAuth message left out]\n"),
-            LogLine(.trace, "POST /mcp HTTP/1.1\n\n{}\n"),
-            LogLine(.trace, "HTTP/1.1 200 OK\n\n{}\n")
-        ])
-    }
-
-    @Test("The access token that a message carries is left out, even if it arrives in two parts")
-    func accessTokenInMessage() throws {
-        let connection = LoggedConnection(level: .trace)
-        defer { connection.close() }
-
-        try connection.receive(.POST, "/mcp", body: [
-            #"{"params":{"_meta":{"accessToken" : "sec\"#, #""ret\\","progressToken":"p"}},"id":2}"#
-        ])
-
-        #expect(connection.log == [
-            LogLine(.trace, """
-                POST /mcp HTTP/1.1
-
-                {"params":{"_meta":{"accessToken" : "<redacted>","progressToken":"p"}},"id":2}
-
-                """)
-        ])
-    }
-}
-
-private struct LogLine: Equatable {
+/// A line in the log of a ``LoggedConnection``.
+struct LogLine: Equatable {
     let level: Logger.Level
     let message: String
 
@@ -325,7 +218,7 @@ private struct LogLine: Equatable {
 }
 
 /// A server connection as its ``HTTPLogger`` sees it, with a level that can change while it is open.
-private final class LoggedConnection {
+final class LoggedConnection {
     let level: HTTPTransportBox<Logger.Level>
     /// How many parts of a body were copied for the log.
     let copies = HTTPTransportBox(0)

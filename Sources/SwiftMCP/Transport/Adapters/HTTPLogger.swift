@@ -11,7 +11,7 @@ import NIOHTTP1
 ///
 /// The level is asked for again with every part of a message, so that one raised at run time
 /// takes effect on the connections that are already open. While `trace` is off, a body passes
-/// without being read.
+/// without being read. If a part of it did, only its size is logged.
 ///
 /// Nobody who reads the log may be able to act as a client. So it shows no credentials in
 /// headers, no query of a URL, no access token in a message, only the start of a session ID,
@@ -24,11 +24,13 @@ final class HTTPLogger: ChannelDuplexHandler, @unchecked Sendable {
     typealias OutboundIn = HTTPServerResponsePart
     typealias OutboundOut = HTTPServerResponsePart
 
-    /// The part of a body that passed while `trace` was on, and the size of the rest.
+    /// A body as it passes by.
     internal struct LoggedBody {
+        var size = 0
         /// Decoded only when all are there, because a character can be split between two.
-        var parts: [ByteBuffer] = []
-        var unreadBytes = 0
+        /// `nil` once a part has passed while `trace` was off. Then the log shows only the
+        /// size: what is left could begin in the middle of an access token.
+        var parts: [ByteBuffer]? = []
     }
 
     internal lazy var httpLogger = Logger(label: "com.cocoanetics.SwiftMCP.HTTP")
@@ -144,10 +146,11 @@ final class HTTPLogger: ChannelDuplexHandler, @unchecked Sendable {
     /// Adds a part of a body to what the log will show of it. The part is only read if the
     /// message would be logged now.
     private func append(_ part: ByteBuffer, to body: inout LoggedBody) {
+        body.size += part.readableBytes
         if httpLogger.logLevel <= .trace {
-            body.parts.append(part)
+            body.parts?.append(part)
         } else {
-            body.unreadBytes += part.readableBytes
+            body.parts = nil
         }
     }
 
@@ -187,13 +190,13 @@ final class HTTPLogger: ChannelDuplexHandler, @unchecked Sendable {
     }
 
     private func text(_ body: LoggedBody) -> String {
-        let bytes = body.parts.reduce(into: ByteBuffer()) { $0.writeImmutableBuffer($1) }
-        if isIssuerEndpoint {
-            let size = body.unreadBytes + bytes.readableBytes
-            return size > 0 ? "[\(size) bytes of an OAuth message left out]\n" : ""
+        guard body.size > 0 else { return "" }
+        if isIssuerEndpoint { return "[\(body.size) bytes of an OAuth message left out]\n" }
+        guard let parts = body.parts else {
+            return "[\(body.size) bytes left out, trace was not on for all of them]\n"
         }
-        let gap = body.unreadBytes > 0 ? "[\(body.unreadBytes) bytes passed while trace was off]\n" : ""
-        return gap + (bytes.readableBytes > 0 ? copyText(bytes).redactedMessage + "\n" : "")
+        let bytes = parts.reduce(into: ByteBuffer()) { $0.writeImmutableBuffer($1) }
+        return copyText(bytes).redactedMessage + "\n"
     }
 
     /// Whether the current messages belong to an endpoint of the authorization server, be it
