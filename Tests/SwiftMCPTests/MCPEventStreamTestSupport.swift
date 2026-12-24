@@ -142,7 +142,10 @@ actor StreamSendRecorder: CancellableWaiting {
         }
     }
 
+    /// Lets the held send go. If none is held yet, it passes when it comes: a
+    /// cancelled ``waitUntilHeld()`` returns before there is one.
     func release() {
+        holdMethod = nil
         held?.resume()
         held = nil
     }

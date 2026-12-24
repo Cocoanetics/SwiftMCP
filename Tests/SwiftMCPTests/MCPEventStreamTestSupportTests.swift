@@ -35,5 +35,24 @@ struct MCPEventStreamTestSupportTests {
         #expect(await clock.waiters.isEmpty)
         #expect(await gate.waiters.isEmpty)
     }
+
+    @Test("A send or an append that comes only after its release is not held")
+    func releaseBeforeHold() async {
+        let recorder = StreamSendRecorder()
+        await recorder.holdNext("late")
+        await recorder.release()
+        let gate = GatedEventLog()
+        await gate.holdNextAppend()
+        await gate.release()
+
+        let tally = Tally()
+        Task { await recorder.record(.notification(method: "late")); await tally.end() }
+        Task {
+            let occurrence = MCPEventOccurrence(eventId: "e1", name: "e", timestamp: "t", data: .null)
+            _ = try? await gate.append(occurrence, attributes: .object([:]), at: Date())
+            await tally.end()
+        }
+        #expect(await EventStreamTestWire.eventually { await tally.ended == 2 })
+    }
 }
 #endif
