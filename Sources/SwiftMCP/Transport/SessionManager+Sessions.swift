@@ -126,7 +126,7 @@ extension SessionManager {
             await session.clearResourceSubscriptions()
             await session.disconnectRequests()
             if subscriptions > 0 {
-                logger.info("unsubscribe session=\(sessionID) subscriptions=0 sessions=\(sessions.count)")
+                logger.info("unsubscribe session=\(sessionID.abbreviated) subscriptions=0 sessions=\(sessions.count)")
             }
         }
         let streamIDs = Array(sessionStreams[sessionID] ?? [])

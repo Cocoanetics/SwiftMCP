@@ -133,6 +133,15 @@ public final class HTTPSSETransport: Transport, MCPTransport, Service, MCPHTTPEn
     /// `Mcp-Session-Id` are withheld even when listed here. Set it before `start()`.
     public var exposedRequestHeaders = HTTPSSETransport.defaultExposedRequestHeaders
 
+    /// Further header fields, of requests and responses, whose values the log leaves out.
+    ///
+    /// At `trace` the transport logs whole HTTP messages. Name every header here that
+    /// authenticates a client and that the log does not leave out anyway: `Authorization`,
+    /// `Proxy-Authorization`, `Cookie`, `Set-Cookie`, and headers with `api-key`, `apikey`,
+    /// `token`, `secret` or `password` in their name. Of `Mcp-Session-Id` the log shows eight
+    /// characters. Set it before `start()`.
+    public var redactedLogHeaders: Set<HTTPField.Name> = []
+
     /// The current keep-alive mode for the transport.
     public var keepAliveMode: KeepAliveMode = .ping {
         didSet {
@@ -259,7 +268,7 @@ public final class HTTPSSETransport: Transport, MCPTransport, Service, MCPHTTPEn
             preferredStreamID: Session.currentStreamContext?.streamID
         )
         if !routed {
-            throw TransportError.bindingFailed("No routable SSE stream for session \(session.id)")
+            throw TransportError.bindingFailed("No routable SSE stream for session \(session.id.abbreviated)")
         }
     }
 

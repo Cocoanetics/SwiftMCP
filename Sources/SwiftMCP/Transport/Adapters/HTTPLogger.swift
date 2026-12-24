@@ -13,6 +13,10 @@ import NIOHTTP1
 /// takes effect on the connections that are already open. While `trace` is off, a body passes
 /// without being read.
 ///
+/// Nobody who reads the log may be able to act as a client. So it shows no credentials in
+/// headers, no query of a URL, no access token in a message, only the start of a session ID,
+/// and only the size of a body for or from the authorization server.
+///
 /// It's unchecked Sendable because we use NIOLock for sequential access to request/response state
 final class HTTPLogger: ChannelDuplexHandler, @unchecked Sendable {
     typealias InboundIn = HTTPServerRequestPart
@@ -22,7 +26,8 @@ final class HTTPLogger: ChannelDuplexHandler, @unchecked Sendable {
 
     /// The part of a body that passed while `trace` was on, and the size of the rest.
     internal struct LoggedBody {
-        var text = ""
+        /// Decoded only when all are there, because a character can be split between two.
+        var parts: [ByteBuffer] = []
         var unreadBytes = 0
     }
 
@@ -35,12 +40,28 @@ final class HTTPLogger: ChannelDuplexHandler, @unchecked Sendable {
     internal var currentRequestBody = LoggedBody()
     internal var currentResponseHead: HTTPResponseHead?
     internal var currentResponseBody = LoggedBody()
-    internal var isSSEConnection = false
 
+    /// The target of the last request. The pipeline passes on the next request only after the
+    /// response to this one, so what is written belongs to it.
+    private var requestTarget = ""
+    /// Whether the last request asked for a stream of events that stays open.
+    private var requestsEventStream = false
+    /// Whether the current response is that stream.
+    private var isEventStream = false
+
+    private let redactedHeaders: Set<HTTPField.Name>
     private let copyText: (ByteBuffer) -> String
 
-    /// - Parameter copyText: Copies a part of a body for the log. A test can count the copies here.
-    init(copyText: @escaping (ByteBuffer) -> String = { String(buffer: $0) }) {
+    /// - Parameters:
+    ///   - redactedHeaders: Headers whose values are left out, besides those that carry
+    ///     credentials by their definition or by their name.
+    ///   - copyText: Copies a body, or an event of a stream, for the log. A test can count
+    ///     the copies here.
+    init(
+        redactedHeaders: Set<HTTPField.Name> = [],
+        copyText: @escaping (ByteBuffer) -> String = { String(buffer: $0) }
+    ) {
+        self.redactedHeaders = redactedHeaders.union(HTTPField.Name.credentials)
         self.copyText = copyText
     }
 
@@ -51,14 +72,12 @@ final class HTTPLogger: ChannelDuplexHandler, @unchecked Sendable {
         lock.withLock {
             switch reqPart {
             case .head(let head):
-                // Check if this is an SSE connection
-                if head.uri.hasPrefix("/sse") || (head.uri.hasPrefix("/mcp") && head.method == .GET) {
-                    isSSEConnection = true
-                }
-
                 // Log previous request if exists
                 logCurrentRequest()
 
+                requestTarget = head.uri
+                requestsEventStream = head.uri.hasPrefix("/sse")
+                    || (head.uri.hasPrefix("/mcp") && head.method == .GET)
                 currentRequestHead = head
                 currentRequestBody = LoggedBody()
 
@@ -82,8 +101,11 @@ final class HTTPLogger: ChannelDuplexHandler, @unchecked Sendable {
         lock.withLock {
             switch resPart {
             case .head(let head):
+                isEventStream = requestsEventStream && head.headers["Content-Type"].contains {
+                    $0.lowercased().hasPrefix("text/event-stream")
+                }
                 // For SSE connections, only log the initial response headers
-                if isSSEConnection {
+                if isEventStream {
                     sseLogger.info("Connection Established:\n\(text(head))")
                 } else {
                     // Log previous response if exists
@@ -94,20 +116,21 @@ final class HTTPLogger: ChannelDuplexHandler, @unchecked Sendable {
 
             case .body(let body):
                 if case .byteBuffer(let buffer) = body {
-                    if isSSEConnection {
+                    if isEventStream {
                         // For SSE, log each message immediately
-                        sseLogger.trace("SSE: \(copyText(buffer))")
+                        sseLogger.trace("SSE: \(copyText(buffer).redactedMessage)")
                     } else {
                         append(buffer, to: &currentResponseBody)
                     }
                 }
 
             case .end:
-                if !isSSEConnection {
+                if !isEventStream {
                     logCurrentResponse()
                     currentResponseHead = nil
                     currentResponseBody = LoggedBody()
                 }
+                isEventStream = false
             }
         }
 
@@ -122,7 +145,7 @@ final class HTTPLogger: ChannelDuplexHandler, @unchecked Sendable {
     /// message would be logged now.
     private func append(_ part: ByteBuffer, to body: inout LoggedBody) {
         if httpLogger.logLevel <= .trace {
-            body.text += copyText(part)
+            body.parts.append(part)
         } else {
             body.unreadBytes += part.readableBytes
         }
@@ -130,7 +153,10 @@ final class HTTPLogger: ChannelDuplexHandler, @unchecked Sendable {
 
     internal func logCurrentRequest() {
         guard let head = currentRequestHead else { return }
-        httpLogger.trace("\(head.method) \(head.uri) \(head.version)\n\(text(head.headers))\(text(currentRequestBody))")
+        httpLogger.trace("""
+            \(head.method) \(head.uri.redactedURL) \(head.version)
+            \(text(head.headers))\(text(currentRequestBody))
+            """)
     }
 
     internal func logCurrentResponse() {
@@ -142,20 +168,40 @@ final class HTTPLogger: ChannelDuplexHandler, @unchecked Sendable {
         "\(head.version) \(head.status.code) \(head.status.reasonPhrase)\n\(text(head.headers))"
     }
 
-    /// The header lines and the empty line after them. Of a header that authenticates a
-    /// client or names its session, the log shows only that it was there.
+    /// The header lines and the empty line after them.
     private func text(_ headers: HTTPHeaders) -> String {
         var lines = ""
         for (name, value) in headers {
-            let isCredential = HTTPField.Name(name).map(HTTPField.Name.credentials.contains) ?? false
-            lines += "\(name): \(isCredential ? "<redacted>" : value)\n"
+            lines += "\(name): \(text(value, of: name))\n"
         }
         return lines + "\n"
     }
 
+    /// Of a header that authenticates a client the log shows only that it was there, of a
+    /// session ID the start, and of a URL, as in `Location` or `Referer`, no query.
+    private func text(_ value: String, of header: String) -> String {
+        guard let name = HTTPField.Name(header) else { return value }
+        if name == .mcpSessionID, let sessionID = UUID(uuidString: value) { return sessionID.abbreviated }
+        if name.soundsSecret || redactedHeaders.contains(name) { return .redacted }
+        return value.hasPrefix("/") || value.contains("://") ? value.redactedURL : value
+    }
+
     private func text(_ body: LoggedBody) -> String {
+        let bytes = body.parts.reduce(into: ByteBuffer()) { $0.writeImmutableBuffer($1) }
+        if isIssuerEndpoint {
+            let size = body.unreadBytes + bytes.readableBytes
+            return size > 0 ? "[\(size) bytes of an OAuth message left out]\n" : ""
+        }
         let gap = body.unreadBytes > 0 ? "[\(body.unreadBytes) bytes passed while trace was off]\n" : ""
-        return gap + (body.text.isEmpty ? "" : body.text + "\n")
+        return gap + (bytes.readableBytes > 0 ? copyText(bytes).redactedMessage + "\n" : "")
+    }
+
+    /// Whether the current messages belong to an endpoint of the authorization server, be it
+    /// forwarded to the issuer or a route that the server's owner added.
+    private var isIssuerEndpoint: Bool {
+        let router = Router()
+        let path = router.pathSegments(HTTPSSETransport.parseURI(requestTarget).path)
+        return HTTPSSETransport.issuerEndpoints.contains { router.matchPattern($0, against: path) != nil }
     }
 
     func handlerAdded(context: ChannelHandlerContext) {
@@ -164,7 +210,7 @@ final class HTTPLogger: ChannelDuplexHandler, @unchecked Sendable {
             currentRequestBody = LoggedBody()
             currentResponseHead = nil
             currentResponseBody = LoggedBody()
-            isSSEConnection = false
+            isEventStream = false
         }
     }
 
@@ -172,7 +218,7 @@ final class HTTPLogger: ChannelDuplexHandler, @unchecked Sendable {
         lock.withLock {
             // Log any pending messages
             logCurrentRequest()
-            if !isSSEConnection {
+            if !isEventStream {
                 logCurrentResponse()
             }
 
@@ -181,7 +227,7 @@ final class HTTPLogger: ChannelDuplexHandler, @unchecked Sendable {
             currentRequestBody = LoggedBody()
             currentResponseHead = nil
             currentResponseBody = LoggedBody()
-            isSSEConnection = false
+            isEventStream = false
         }
     }
 }

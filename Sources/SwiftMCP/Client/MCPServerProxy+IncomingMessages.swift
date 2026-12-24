@@ -23,7 +23,7 @@ extension MCPServerProxy {
         }
 
         guard let jsonData = data.data(using: .utf8) else { return }
-        logger.trace("[MCP DEBUG] Received JSON-RPC message: \(data)")
+        logger.trace("[MCP DEBUG] Received JSON-RPC message: \(data.redactedMessage)")
         let decoder = JSONDecoder()
         if let message = try? decoder.decode(JSONRPCMessage.self, from: jsonData) {
             await dispatchDecodedMessage(message)

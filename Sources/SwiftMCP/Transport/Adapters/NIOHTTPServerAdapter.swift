@@ -210,7 +210,7 @@ final class NIOHTTPServerAdapter: @unchecked Sendable {
         channel.pipeline.addHandler(StreamingPeerClosureHandler()).flatMap {
             channel.pipeline.configureHTTPServerPipeline()
         }.flatMap {
-            channel.pipeline.addHandler(HTTPLogger())
+            channel.pipeline.addHandler(HTTPLogger(redactedHeaders: engine.redactedLogHeaders))
         }.flatMap {
             // Translate NIO's HTTP/1 request/response parts to and from
             // swift-http-types so the channel handler works in

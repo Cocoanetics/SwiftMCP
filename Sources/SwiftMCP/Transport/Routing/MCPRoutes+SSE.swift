@@ -109,7 +109,7 @@ extension HTTPSSETransport {
 
 		logger.info("""
 			SSE connection attempt:
-			- Client/Session ID: \(context.sessionID)
+			- Client/Session ID: \(context.sessionID.abbreviated)
 			- User-Agent: \(userAgent)
 			- Accept: \(acceptHeader)
 			- Protocol: \(context.isLegacy ? "Old (HTTP+SSE)" : "New (Streamable HTTP)")
@@ -130,7 +130,7 @@ extension HTTPSSETransport {
 			}
 		}
 
-		logger.info("SSE connection setup complete for client \(context.sessionID)")
+		logger.info("SSE connection setup complete for client \(context.sessionID.abbreviated)")
 
 		return makeSSEResponse(stream: stream, streamInfo: streamInfo, context: context)
 	}
@@ -192,7 +192,7 @@ extension HTTPSSETransport {
 	/// Send the endpoint event for legacy SSE protocol; returns an early response on failure.
 	fileprivate func handleLegacyEndpoint(request: HTTPRouteRequest<Data?>, sessionID: UUID) -> RouteResponse? {
 		if let endpointUrl = endpointUrl(from: request, sessionID: sessionID) {
-			logger.info("Sending endpoint event with URL: \(endpointUrl)")
+			logger.info("Sending endpoint event with URL: \(endpointUrl.absoluteString.redactedURL)")
 			let message = SSEMessage(data: endpointUrl.absoluteString, eventName: "endpoint")
 			sendSSE(message, to: sessionID)
 			return nil

@@ -129,7 +129,8 @@ actor SessionManager {
         guard announcedConnectionIDs.insert(streamID).inserted else { return true }
         announcedSessionIDs[streamID] = sessionID
         onConnectionRegistered?(openConnectionCount())
-        logger.info("connect session=\(sessionID) stream=\(streamID) connections=\(openConnectionCount())")
+        logger.info(
+            "connect session=\(sessionID.abbreviated) stream=\(streamID) connections=\(openConnectionCount())")
         return true
     }
 
@@ -147,7 +148,7 @@ actor SessionManager {
         }
         onConnectionRemoved?(openConnectionCount())
         logger.info("disconnect stream=\(streamID)", metadata: [
-            "session": "\(sessionID?.uuidString ?? "unknown")", "connections": "\(openConnectionCount())"
+            "session": "\(sessionID?.abbreviated ?? "unknown")", "connections": "\(openConnectionCount())"
         ])
     }
 

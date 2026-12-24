@@ -68,7 +68,7 @@ enum LineDispatch {
             return
         }
 
-        route.logger.trace("\(route.label) IN:\n\n\(line)")
+        route.logger.trace("\(route.label) IN:\n\n\(line.redactedMessage)")
 
         await session.work { _ in
             do {
@@ -115,7 +115,7 @@ enum LineDispatch {
         route: Route
     ) async throws {
         if await SessionInitializationGate.shouldReject(messages, for: session) {
-            route.logger.warning("Rejected \(route.label) request before initialize (\(session.id))")
+            route.logger.warning("Rejected \(route.label) request before initialize (\(session.id.abbreviated))")
             let rejections = SessionInitializationGate.rejectionResponses(for: messages)
             if !rejections.isEmpty {
                 try await route.reply(rejections)
@@ -125,7 +125,8 @@ enum LineDispatch {
 
         let batchVersion = await JSONRPCMessage.batchingVersion(for: messages, session: session)
         if JSONRPCMessage.batchingRejected(body: data, version: batchVersion) {
-            route.logger.warning("Rejected \(route.label) batch on protocol version \(batchVersion) (\(session.id))")
+            route.logger.warning(
+                "Rejected \(route.label) batch on protocol version \(batchVersion) (\(session.id.abbreviated))")
             try await route.reply([JSONRPCMessage.batchingRejectionResponse(version: batchVersion)])
             return
         }

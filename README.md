@@ -367,6 +367,20 @@ are never included, and any further field only when you name it in the transport
 session, and are `nil` for every other transport. A tool called through the OpenAPI
 endpoints runs without a `RequestContext`.
 
+The library writes its log through [swift-log](https://github.com/apple/swift-log).
+At `trace` that log contains whole messages: the arguments and results of tools, and
+over HTTP the bodies of your own routes. Treat it as confidential. At every level the
+library leaves out the secrets it knows:
+
+- of the URL of a request, and of a URL in a header, everything from the `?` or `#` on
+- the bodies at the OAuth endpoints, and the access token a client can send in `_meta`
+- the values of `Authorization`, `Proxy-Authorization`, `Cookie` and `Set-Cookie`, and
+  of headers with `api-key`, `apikey`, `token`, `secret` or `password` in their name
+- of a session ID, all but the first eight characters, which find the lines of a session
+
+If your clients authenticate with another header, name it in the transport's
+`redactedLogHeaders`.
+
 ## Typed Client Proxy
 
 SwiftMCP can generate a typed client proxy for any server. This proxy mirrors the

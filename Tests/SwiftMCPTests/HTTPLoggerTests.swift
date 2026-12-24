@@ -7,6 +7,7 @@
 //
 
 #if Server
+import HTTPTypes
 import Logging
 import NIOCore
 import NIOEmbedded
@@ -63,7 +64,8 @@ struct HTTPLoggerTests {
             "Mcp-Session-Id": "secret", "Accept": "text/event-stream"
         ]
         let response: HTTPHeaders = [
-            "Set-Cookie": "login=secret", "SET-COOKIE": "theme=secret", "mcp-session-id": "secret", "Vary": "Origin"
+            "Set-Cookie": "login=secret", "SET-COOKIE": "theme=secret", "mcp-session-id": "secret",
+            "Content-Type": "text/event-stream"
         ]
 
         try connection.receive(.POST, "/mcp", headers: request)
@@ -85,7 +87,7 @@ struct HTTPLoggerTests {
             Set-Cookie: <redacted>
             SET-COOKIE: <redacted>
             mcp-session-id: <redacted>
-            Vary: Origin
+            Content-Type: text/event-stream
 
 
             """
@@ -146,13 +148,169 @@ struct HTTPLoggerTests {
         defer { connection.close() }
 
         try connection.receive(.GET, "/mcp")
-        try connection.send(.head(.init(version: .http1_1, status: .ok)))
+        let headers: HTTPHeaders = ["Content-Type": "text/event-stream"]
+        try connection.send(.head(.init(version: .http1_1, status: .ok, headers: headers)))
         try connection.send(.body(.byteBuffer(ByteBuffer(string: "data: 1\n\n"))))
         connection.level.value = .trace
         try connection.send(.body(.byteBuffer(ByteBuffer(string: "data: 2\n\n"))))
 
         #expect(connection.log == [LogLine(.trace, "SSE: data: 2\n\n")])
         #expect(connection.copies.value == 1)
+    }
+
+    @Test("Only a stream that was opened is logged as one, not the other responses of its connection")
+    func responsesBesidesStreams() throws {
+        let connection = LoggedConnection(level: .trace)
+        defer { connection.close() }
+
+        try connection.receive(.GET, "/mcp")
+        try connection.send(status: .methodNotAllowed, body: ["No stream here"])
+        try connection.receive(.POST, "/mcp", body: ["{}"])
+        try connection.send(body: ["[]"])
+        try connection.receive(.GET, "/mcp")
+        try connection.send(headers: ["Content-Type": "Text/Event-Stream; q=1"], body: ["data: 1\n\n"])
+        try connection.receive(.POST, "/mcp", body: ["{}"])
+        try connection.send(headers: ["Content-Type": "text/event-stream"], body: ["data: 2\n\n", "data: 3\n\n"])
+
+        #expect(connection.log == [
+            LogLine(.trace, "GET /mcp HTTP/1.1\n\n"),
+            LogLine(.trace, "HTTP/1.1 405 Method Not Allowed\n\nNo stream here\n"),
+            LogLine(.trace, "POST /mcp HTTP/1.1\n\n{}\n"),
+            LogLine(.trace, "HTTP/1.1 200 OK\n\n[]\n"),
+            LogLine(.trace, "GET /mcp HTTP/1.1\n\n"),
+            LogLine(.info, "Connection Established:\nHTTP/1.1 200 OK\nContent-Type: Text/Event-Stream; q=1\n\n"),
+            LogLine(.trace, "SSE: data: 1\n\n"),
+            LogLine(.trace, "POST /mcp HTTP/1.1\n\n{}\n"),
+            LogLine(.trace, "HTTP/1.1 200 OK\nContent-Type: text/event-stream\n\ndata: 2\n\ndata: 3\n\n\n")
+        ])
+    }
+
+    @Test("A character that is split between two parts of a body is logged whole")
+    func splitCharacters() throws {
+        let connection = LoggedConnection(level: .trace)
+        defer { connection.close() }
+        let text = "Grüße für 5 €"
+
+        try connection.receive(.head(.init(version: .http1_1, method: .POST, uri: "/mcp")))
+        for byte in text.utf8 { try connection.receive(.body(ByteBuffer(bytes: [byte]))) }
+        try connection.receive(.end(nil))
+        try connection.send(.head(.init(version: .http1_1, status: .ok)))
+        for byte in text.utf8 { try connection.send(.body(.byteBuffer(ByteBuffer(bytes: [byte])))) }
+        try connection.send(.end(nil))
+
+        #expect(connection.log == [
+            LogLine(.trace, "POST /mcp HTTP/1.1\n\n\(text)\n"),
+            LogLine(.trace, "HTTP/1.1 200 OK\n\n\(text)\n")
+        ])
+    }
+}
+
+@Suite("What the HTTP log leaves out", .tags(.unit))
+struct HTTPLoggerRedactionTests {
+    @Test("The value of an API key and of each header the server's owner named is left out")
+    func namedHeaders() throws {
+        let connection = LoggedConnection(level: .trace, redactedHeaders: [HTTPField.Name("X-Badge")!])
+        defer { connection.close() }
+
+        try connection.receive(.POST, "/mcp", headers: [
+            "x-api-key": "secret", "Api-Key": "secret", "X-Auth-Token": "secret", "x-badge": "secret",
+            "X-Request-ID": "7"
+        ])
+        try connection.send(headers: ["X-Badge": "secret"])
+
+        #expect(connection.log == [
+            LogLine(.trace, """
+                POST /mcp HTTP/1.1
+                x-api-key: <redacted>
+                Api-Key: <redacted>
+                X-Auth-Token: <redacted>
+                x-badge: <redacted>
+                X-Request-ID: 7
+
+
+                """),
+            LogLine(.trace, "HTTP/1.1 200 OK\nX-Badge: <redacted>\n\n")
+        ])
+    }
+
+    @Test("A session ID is logged by its first eight characters, a URL without its query")
+    func sessionsAndURLs() throws {
+        let connection = LoggedConnection(level: .trace)
+        defer { connection.close() }
+        let session = "6F9619FF-8B86-D011-B42D-00C04FC964FF"
+
+        try connection.receive(.GET, "/sse?key=secret")
+        try connection.send(
+            headers: ["Content-Type": "text/event-stream"],
+            body: ["event: endpoint\ndata: http://localhost/messages/\(session)\n\n"])
+        try connection.receive(.POST, "/messages/\(session)?key=secret", headers: [
+            "Mcp-Session-Id": session, "Referer": "https://client.example/start?code=secret",
+            "X-Original-URI": "/messages/\(session)?key=secret", "Accept": "*/*;q=0.1"
+        ])
+        try connection.send(status: .found, headers: [
+            "mcp-session-id": session.lowercased(), "Location": "https://client.example/callback#access_token=secret"
+        ])
+
+        #expect(connection.log == [
+            LogLine(.trace, "GET /sse?<redacted> HTTP/1.1\n\n"),
+            LogLine(.info, "Connection Established:\nHTTP/1.1 200 OK\nContent-Type: text/event-stream\n\n"),
+            LogLine(.trace, "SSE: event: endpoint\ndata: http://localhost/messages/6F9619FF\n\n"),
+            LogLine(.trace, """
+                POST /messages/6F9619FF?<redacted> HTTP/1.1
+                Mcp-Session-Id: 6F9619FF
+                Referer: https://client.example/start?<redacted>
+                X-Original-URI: /messages/6F9619FF?<redacted>
+                Accept: */*;q=0.1
+
+
+                """),
+            LogLine(.trace, """
+                HTTP/1.1 302 Found
+                mcp-session-id: 6F9619FF
+                Location: https://client.example/callback#<redacted>
+
+
+                """)
+        ])
+    }
+
+    @Test("Of the bodies at the authorization server's endpoints only the size is logged", arguments: [
+        "/oauth/token", "//oauth/register", "/authorize", "/userinfo", "/u/login"
+    ])
+    func oauthBodies(target: String) throws {
+        let connection = LoggedConnection(level: .trace)
+        defer { connection.close() }
+
+        try connection.receive(.POST, target, body: ["client_secret=", "secret"])
+        try connection.send(body: ["{\"access_token\":", "\"secret\"}"])
+        try connection.receive(.POST, "/mcp", body: ["{}"])
+        try connection.send(body: ["{}"])
+
+        #expect(connection.log == [
+            LogLine(.trace, "POST \(target) HTTP/1.1\n\n[20 bytes of an OAuth message left out]\n"),
+            LogLine(.trace, "HTTP/1.1 200 OK\n\n[25 bytes of an OAuth message left out]\n"),
+            LogLine(.trace, "POST /mcp HTTP/1.1\n\n{}\n"),
+            LogLine(.trace, "HTTP/1.1 200 OK\n\n{}\n")
+        ])
+    }
+
+    @Test("The access token that a message carries is left out, even if it arrives in two parts")
+    func accessTokenInMessage() throws {
+        let connection = LoggedConnection(level: .trace)
+        defer { connection.close() }
+
+        try connection.receive(.POST, "/mcp", body: [
+            #"{"params":{"_meta":{"accessToken" : "sec\"#, #""ret\\","progressToken":"p"}},"id":2}"#
+        ])
+
+        #expect(connection.log == [
+            LogLine(.trace, """
+                POST /mcp HTTP/1.1
+
+                {"params":{"_meta":{"accessToken" : "<redacted>","progressToken":"p"}},"id":2}
+
+                """)
+        ])
     }
 }
 
@@ -176,9 +334,9 @@ private final class LoggedConnection {
 
     var log: [LogLine] { lines.value }
 
-    init(level initialLevel: Logger.Level) {
+    init(level initialLevel: Logger.Level, redactedHeaders: Set<HTTPField.Name> = []) {
         level = HTTPTransportBox(initialLevel)
-        let handler = HTTPLogger(copyText: { [copies] buffer in
+        let handler = HTTPLogger(redactedHeaders: redactedHeaders, copyText: { [copies] buffer in
             copies.modify { $0 += 1 }
             return String(buffer: buffer)
         })
@@ -199,8 +357,8 @@ private final class LoggedConnection {
         try receive(.end(nil))
     }
 
-    func send(headers: HTTPHeaders = [:], body: [String] = []) throws {
-        try send(.head(.init(version: .http1_1, status: .ok, headers: headers)))
+    func send(status: HTTPResponseStatus = .ok, headers: HTTPHeaders = [:], body: [String] = []) throws {
+        try send(.head(.init(version: .http1_1, status: status, headers: headers)))
         for part in body { try send(.body(.byteBuffer(ByteBuffer(string: part)))) }
         try send(.end(nil))
     }

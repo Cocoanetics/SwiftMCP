@@ -6,7 +6,7 @@ extension HTTPSSETransport {
 	/// Handle OAuth proxy requests: /authorize redirects, /oauth/* proxy, /userinfo, jwks, /u/* redirects.
 	func handleOAuthProxy(request: HTTPRouteRequest<Data?>) async throws -> RouteResponse {
 
-		logger.info("Handling OAuth proxy request for \(request.uri)")
+		logger.info("Handling OAuth proxy request for \(request.uri.redactedURL)")
 
 		guard let config = oauthConfiguration else {
 			logger.error("OAuth not configured")
@@ -33,7 +33,7 @@ extension HTTPSSETransport {
 		case .redirect(let response):
 			return response
 		case .unknown:
-			logger.error("Unknown OAuth proxy path: \(request.uri)")
+			logger.error("Unknown OAuth proxy path: \(request.uri.redactedURL)")
 			let err = JSONRPCMessage.errorResponse(id: nil, error: .init(code: -32601, message: "Unknown OAuth endpoint"))
 			return .json(err, status: .notFound)
 		}
@@ -69,7 +69,7 @@ extension HTTPSSETransport {
 		components.queryItems = queryItems
 
 		guard let redirectURL = components.url else { return nil }
-		logger.info("Redirecting /authorize request to Auth0: \(redirectURL.absoluteString)")
+		logger.info("Redirecting /authorize request to Auth0: \(redirectURL.absoluteString.redactedURL)")
 		return RouteResponse(status: .found, headerFields: [.location: redirectURL.absoluteString])
 	}
 
@@ -120,7 +120,7 @@ extension HTTPSSETransport {
 			return .target(config.issuer.appendingPathComponent(".well-known/openid-configuration"))
 		case let path where path.hasPrefix("/u/"):
 			let redirectURL = config.issuer.appendingPathComponent(String(requestURI.dropFirst(1))).absoluteString
-			logger.info("Redirecting Auth0 UI path to Auth0: \(redirectURL)")
+			logger.info("Redirecting Auth0 UI path to Auth0: \(redirectURL.redactedURL)")
 			return .redirect(RouteResponse(status: .found, headerFields: [.location: redirectURL]))
 		default:
 			return .unknown
@@ -141,7 +141,7 @@ extension HTTPSSETransport {
 			targetComponents.queryItems = originalComponents.queryItems
 			if let finalURL = targetComponents.url {
 				proxyRequest.url = finalURL
-				logger.info("Proxying to: \(finalURL.absoluteString)")
+				logger.info("Proxying to: \(finalURL.absoluteString.redactedURL)")
 			}
 		}
 
@@ -198,7 +198,7 @@ extension HTTPSSETransport {
 			if request.uri.hasPrefix("/oauth/token") {
 				if let sessionUUID = await storeAccessTokenIfValid(request: request, config: config, data: data) {
 					responseFields[.mcpSessionID] = sessionUUID.uuidString
-					logger.info("Stored validated access token in session \(sessionUUID.uuidString)")
+					logger.info("Stored validated access token in session \(sessionUUID.abbreviated)")
 				}
 			}
 
@@ -276,7 +276,9 @@ extension HTTPSSETransport {
 				let baseURL = "\(config.issuer.scheme!)://\(config.issuer.host!)"
 				let absoluteURL = baseURL + valueString
 				responseFields.append(HTTPField(name: fieldName, value: absoluteURL))
-				logger.info("Converted relative Location header '\(valueString)' to absolute: '\(absoluteURL)'")
+				logger.info("""
+					Converted relative Location header '\(valueString.redactedURL)' to absolute: '\(absoluteURL.redactedURL)'
+					""")
 			} else {
 				responseFields.append(HTTPField(name: fieldName, value: valueString))
 			}

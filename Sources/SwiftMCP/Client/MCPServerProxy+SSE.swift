@@ -182,7 +182,7 @@ extension MCPServerProxy {
             } catch is CancellationError {
                 // Pending requests are cancelled in disconnect().
             } catch {
-                self.logger.error("[MCP DEBUG] SSE stream error: \(error)")
+                self.logger.error("[MCP DEBUG] SSE stream error: \(error.localizedDescription)")
                 self.handleStreamTermination(error, generation: generation)
             }
         }
@@ -268,7 +268,7 @@ extension MCPServerProxy {
                     if self.isDisconnecting {
                         return
                     }
-                    self.logger.error("[MCP DEBUG] Streamable general SSE stream error: \(error)")
+                    self.logger.error("[MCP DEBUG] Streamable general SSE stream error: \(error.localizedDescription)")
                     // A failed first attempt must not make an otherwise usable
                     // POST connection unavailable; the GET keeps retrying.
                     self.completeGeneralSSEReadiness(.success(()), generation: generation)
