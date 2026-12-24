@@ -17,6 +17,47 @@ struct SessionSweepTests {
         #expect(await manager.streamMeta.isEmpty)
     }
 
+    /// Working out a session's deadline looks at all its streams, so a sweep does it
+    /// once per session, not once per stream it removes. Each time asks the session's
+    /// live connection once whether it is still up.
+    @Test func thousandExpiredStreamsUpdateTheirSessionsDeadlineOnce() async throws {
+        let manager = SessionManager(retentionInterval: -1, sessionRetentionInterval: 3_600)
+        let session = await manager.session(id: UUID())
+        await manager.postponeSweepForTest()
+        let (_, general) = try #require(await manager.createStream(for: session, kind: .general))
+        let connection = CountingSweepConnection()
+        #expect(await manager.register(
+            connection: connection, sessionID: session.id, streamID: general.streamID) != nil)
+        for _ in 0..<1_000 {
+            let (_, info) = try #require(await manager.createStream(for: session, kind: .request))
+            await manager.finishInHubForTest(info.streamID)
+        }
+        // The same sweep reclaims this one, whose connection never bound.
+        _ = try #require(await manager.createStream(for: session, kind: .request))
+        let before = connection.livenessChecks
+        await manager.cleanupExpiredState(force: true)
+        #expect(connection.livenessChecks - before == 1)
+        #expect(await Array(manager.streamMeta.keys) == [general.streamID])
+        #expect(await manager.sessionStreams == [session.id: [general.streamID]])
+        await manager.removeAllSessions()
+    }
+
+    @Test func sessionsWithoutStreamsLeftExpireInTheSameSweep() async throws {
+        let manager = SessionManager(retentionInterval: -1)
+        let session = await manager.session(id: UUID())
+        await manager.postponeSweepForTest()
+        for _ in 0..<3 {
+            let (_, info) = try #require(await manager.createStream(for: session, kind: .request))
+            await manager.finishInHubForTest(info.streamID)
+        }
+        // Only the removal of its last stream starts the session's own clock.
+        #expect(await session.expiresAt == nil)
+        await manager.cleanupExpiredState(force: true)
+        #expect(await manager.streamMeta.isEmpty)
+        #expect(await manager.sessionStreams.isEmpty)
+        #expect(await manager.sessionIDs.isEmpty)
+    }
+
     @Test func operationsAreThrottledButExpiredSessionsAreRefused() async throws {
         let manager = SessionManager()
         let session = await manager.session(id: UUID())
@@ -186,6 +227,16 @@ struct SessionSweepTests {
 
 private final class SweepConnection: SSEConnection {
     let isConnected = true
+    func terminate() {}
+}
+
+private final class CountingSweepConnection: SSEConnection {
+    private let checks = HTTPTransportBox(0)
+    var livenessChecks: Int { checks.value }
+    var isConnected: Bool {
+        checks.modify { $0 += 1 }
+        return true
+    }
     func terminate() {}
 }
 
