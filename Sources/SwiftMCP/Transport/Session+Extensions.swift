@@ -163,9 +163,17 @@ extension Session {
     }
 
     /// Send a notification that a subscribed resource has been updated.
+    ///
+    /// A legacy client gets it only while it is subscribed to the resource
+    /// (`resources/subscribe`), a client that listens on a line transport
+    /// (`subscriptions/listen`) only when its filter names the resource.
     /// - Parameter uri: The URI of the resource that was updated.
     public func sendResourceUpdated(uri: URL) async throws {
         let uriString = uri.absoluteString
+        // Only `initialize` sets a version, so this is a legacy session.
+        guard negotiatedProtocolVersion == nil || isSubscribedToResource(uri: uriString) else {
+            return
+        }
         guard let notification = listenNotification(
             method: "notifications/resources/updated",
             params: ["uri": .string(uriString)],
