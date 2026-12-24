@@ -101,7 +101,11 @@ final class NIOHTTPServerAdapter: @unchecked Sendable {
         // last one are still in TIME_WAIT. Winsock's SO_REUSEADDR means
         // something else: it lets listeners share an address, so a second
         // server would bind a port in use instead of failing, and another
-        // process could bind an address an additional host holds.
+        // process could bind an address an additional host holds. An
+        // additional host doesn't need it to bind beside a wildcard host:
+        // with no option set, Winsock allows that within one user account
+        // (`WinsockListenerSharingTests`). It would not if the wildcard
+        // listener had SO_EXCLUSIVEADDRUSE.
         bootstrap = bootstrap.serverChannelOption(ChannelOptions.socketOption(.so_reuseaddr), value: 1)
         #endif
 
