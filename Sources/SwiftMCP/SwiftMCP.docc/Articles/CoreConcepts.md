@@ -113,6 +113,8 @@ Without proper documentation:
 
 `Session.current` represents the client connection for the active task and lets you send log messages or other notifications. `RequestContext.current` exists only for the lifetime of a single request and provides the `reportProgress` helper. You can also inspect `Session.current.clientCapabilities` to discover client features such as roots or sampling support. Use these globals anywhere in your tool implementations.
 
+When the message arrived over HTTP, ``RequestContext/httpHeaders`` and ``RequestContext/peerAddress`` tell about its HTTP request, so that a server behind a reverse proxy can log the real client. Forwarded headers such as `X-Forwarded-For` can be sent by any client: they are only trustworthy when `peerAddress` is the address of a proxy you trust. Credentials are never included, and other header fields only when ``HTTPSSETransport/exposedRequestHeaders`` names them. With every other transport both are `nil`.
+
 ## Best Practices
 
 1. Always document your server class with:
