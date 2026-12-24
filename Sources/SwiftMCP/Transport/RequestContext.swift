@@ -72,6 +72,9 @@ public final class RequestContext: Sendable {
     /// The opaque `params.requestState` echoed by an MRTR retry.
     public let requestState: String?
 
+    /// The HTTP request the message arrived in; `nil` for any other transport.
+    let httpOrigin = HTTPRequestOrigin.current
+
     /// Per-execution MRTR bookkeeping: the merged input responses the era-aware
     /// `sample`/`elicit`/`listRoots` consult, and the ordinal counter that gives
     /// each call site a deterministic id across re-executions.
@@ -155,7 +158,10 @@ public final class RequestContext: Sendable {
     /// Runs `operation` with this context bound to `RequestContext.current`.
     public func work<T>(_ operation: (RequestContext) async throws -> T) async rethrows -> T {
         try await Self.$taskContext.withValue(self) {
-            try await operation(self)
+            // This context has taken it over; see `HTTPRequestOrigin.current`.
+            try await HTTPRequestOrigin.$current.withValue(nil) {
+                try await operation(self)
+            }
         }
     }
 
@@ -381,20 +387,5 @@ public final class RequestContext: Sendable {
     public func elicit(message: String, schema: JSONSchema) async throws -> ElicitationCreateResponse {
         let request = ElicitationCreateRequest(message: message, requestedSchema: schema)
         return try await elicit(request)
-    }
-
-    /// Notify the client that the list of available tools changed.
-    public func sendToolListChanged() async throws {
-        try await Session.current?.sendToolListChanged()
-    }
-
-    /// Notify the client that the list of available resources changed.
-    public func sendResourceListChanged() async throws {
-        try await Session.current?.sendResourceListChanged()
-    }
-
-    /// Notify the client that the list of available prompts changed.
-    public func sendPromptListChanged() async throws {
-        try await Session.current?.sendPromptListChanged()
     }
 }

@@ -79,7 +79,7 @@ extension HTTPSSETransport {
 			}
 
 			// Its client disconnected since the request was admitted: as had it come after.
-			guard await dispatchLegacyMessages(messages, session: session) else {
+			guard await dispatchLegacyMessages(messages, session: session, origin: origin(of: request)) else {
 				return textResponse(status: .notFound, body: "Unknown session. Connect to /sse first.")
 			}
 		} catch {
@@ -95,17 +95,21 @@ extension HTTPSSETransport {
 	/// The general stream is bound as the outbound scope for the duration of
 	/// dispatch, so a tool's mid-call notifications land there too. Dispatch goes
 	/// through the connected ``MCPDispatcher`` (decoupled mode) or the transport's
-	/// own server (server-coupled mode) via ``processInbound(_:)``.
+	/// own server (server-coupled mode) via ``processInbound(_:origin:)``.
 	///
 	/// Returns whether they ran: none does for a client disconnected since the request was
 	/// admitted, checked as the work begins.
-	private func dispatchLegacyMessages(_ messages: [JSONRPCMessage], session: Session) async -> Bool {
+	private func dispatchLegacyMessages(
+		_ messages: [JSONRPCMessage],
+		session: Session,
+		origin: HTTPRequestOrigin
+	) async -> Bool {
 		await session.touchActivity()
 		let generalStreamContext = await sessionManager.primaryGeneralStreamID(for: session.id)
 			.map { OutboundStreamContext(streamID: $0, kind: .general) }
 
 		guard let responses = await session.workUnlessDisconnected(onStream: generalStreamContext, { _ in
-			await self.processInbound(messages)
+			await self.processInbound(messages, origin: origin)
 		}) else {
 			return false
 		}
