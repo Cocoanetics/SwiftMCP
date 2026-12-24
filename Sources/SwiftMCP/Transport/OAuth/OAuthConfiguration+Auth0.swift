@@ -17,12 +17,15 @@ extension OAuthConfiguration {
     ///   - expectedAudience: The expected audience for your API
     ///   - clientId: Your Auth0 client ID
     ///   - clientSecret: Your Auth0 client secret
+    ///   - validationTimeLimit: How many seconds Auth0 has for its signing keys and for user
+    ///     info (default: 5)
     /// - Returns: A configured OAuthConfiguration with JWT validation
     public static func auth0JWT(
         domain: String,
         expectedAudience: String,
         clientId: String,
-        clientSecret: String
+        clientSecret: String,
+        validationTimeLimit: TimeInterval = 5
     ) -> OAuthConfiguration {
         let baseURL = "https://\(domain)"
         let expectedIssuer = "\(baseURL)/"
@@ -30,7 +33,8 @@ extension OAuthConfiguration {
         let validator = JWTTokenValidator(
             expectedIssuer: expectedIssuer,
             expectedAudience: expectedAudience,
-            cacheValidityDuration: 3600 // 1 hour cache
+            cacheValidityDuration: 3600, // 1 hour cache
+            jwksTimeLimit: validationTimeLimit
         )
 
         return OAuthConfiguration(
@@ -39,6 +43,7 @@ extension OAuthConfiguration {
             tokenEndpoint: URL(string: "\(baseURL)/oauth/token")!,
             clientID: clientId,
             clientSecret: clientSecret,
+            validationTimeLimit: validationTimeLimit,
             tokenValidator: validator.validate
         )
     }

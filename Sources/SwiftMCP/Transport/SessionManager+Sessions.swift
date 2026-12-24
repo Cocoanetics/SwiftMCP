@@ -99,17 +99,33 @@ extension SessionManager {
         return nil
     }
 
-    /// Fetch and store user info for a session after token validation.
+    /// Fetch and store user info for a session after token validation. If the issuer does not
+    /// answer, a later request asks again (``fetchMissingUserInfo(of:oauthConfiguration:)``).
     func fetchAndStoreUserInfo(for sessionID: UUID, oauthConfiguration: OAuthConfiguration) async {
         guard let session = await unexpiredSession(id: sessionID),
-              let accessToken = await session.accessToken else {
+              let accessToken = await session.accessToken,
+              await session.userInfo == nil else {
             return
         }
+        await session.beginUserInfoRequest(for: accessToken)
+        await requestUserInfo(of: session, token: accessToken, oauthConfiguration: oauthConfiguration)
+    }
 
-        if await session.userInfo == nil {
-            if let userInfo = await oauthConfiguration.fetchUserInfo(token: accessToken) {
-                await session.setUserInfo(userInfo)
-            }
+    /// Asks again for user info that the issuer did not deliver when the token was bound, at
+    /// most once a minute.
+    func fetchMissingUserInfo(of session: Session, oauthConfiguration: OAuthConfiguration) async {
+        guard let accessToken = await session.tokenForUserInfoRetry() else { return }
+        await requestUserInfo(of: session, token: accessToken, oauthConfiguration: oauthConfiguration)
+    }
+
+    private func requestUserInfo(
+        of session: Session, token: String, oauthConfiguration: OAuthConfiguration
+    ) async {
+        do {
+            let answer = try await oauthConfiguration.requestUserInfo(token: token)
+            await session.setUserInfo(answer, answeredFor: token)
+        } catch {
+            // No answer: the session still knows that a later request has to ask again.
         }
     }
 

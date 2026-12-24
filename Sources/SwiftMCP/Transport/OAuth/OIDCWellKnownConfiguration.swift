@@ -49,10 +49,16 @@ public struct OAuthConfiguration: Sendable {
     public let jwksEndpoint: URL?
     /// Expected audience ("aud" claim) for JWT validation. Defaults to ``resource``.
     public let audience: String?
-    /// Optional client identifier for introspection requests.
+    /// Optional client identifier for introspection requests, which most issuers answer
+    /// only for a client of theirs (RFC 7662 §2.1).
     public let clientID: String?
-    /// Optional client secret for introspection requests.
+    /// Optional client secret for introspection requests. With ``clientID`` it is sent the way
+    /// ``introspectionAuthMethods`` allows.
     public let clientSecret: String?
+    /// How a client can authenticate at the ``introspectionEndpoint``, from the issuer's metadata
+    /// (`introspection_endpoint_auth_methods_supported`). The credentials are sent with HTTP
+    /// Basic, or as form fields if this names `client_secret_post` but not `client_secret_basic`.
+    public let introspectionAuthMethods: [String]?
     /// Optional custom validator closure.
     internal let tokenValidator: (@Sendable (String?) async -> Bool)?
     /// The OAuth dynamic client registration endpoint (optional)
@@ -79,6 +85,11 @@ public struct OAuthConfiguration: Sendable {
     /// Scopes an access token must grant, read from a JWT's `scope` claim or from the
     /// introspection response. Empty (the default) requires none.
     public let requiredScopes: [String]
+    /// How many seconds the issuer has for each answer that the validation of a token waits
+    /// for: its signing keys, an introspection or user info. Without a complete answer by
+    /// then, a token that cannot be validated without it is refused. Raise it from 5, the
+    /// default, for an issuer that regularly needs longer; a client waits that long as well.
+    public let validationTimeLimit: TimeInterval
     /// The canonical URI of this MCP server as a protected resource (RFC 8707), for
     /// example `https://mcp.example.com/mcp`. Clients request tokens for it, so it is
     /// the `resource` of the protected resource metadata and the audience tokens must
@@ -118,6 +129,8 @@ public struct OAuthConfiguration: Sendable {
         mirrorsAuthorizationServerMetadata: Bool = false,
         expectedTokenType: String? = nil,
         requiredScopes: [String] = [],
+        introspectionAuthMethods: [String]? = nil,
+        validationTimeLimit: TimeInterval = 5,
         tokenValidator: (@Sendable (String?) async -> Bool)? = nil
     ) {
         self.issuer = issuer
@@ -134,6 +147,8 @@ public struct OAuthConfiguration: Sendable {
         self.mirrorsAuthorizationServerMetadata = mirrorsAuthorizationServerMetadata
         self.expectedTokenType = expectedTokenType
         self.requiredScopes = requiredScopes
+        self.introspectionAuthMethods = introspectionAuthMethods
+        self.validationTimeLimit = validationTimeLimit
         self.resource = resource
         self.scopesSupported = scopesSupported
         self.fallsBackToAuthorizationHandler = fallsBackToAuthorizationHandler
@@ -145,7 +160,8 @@ public struct OAuthConfiguration: Sendable {
                 expectedAudience: expectedAudience,
                 expectedType: expectedTokenType,
                 requiredScopes: requiredScopes,
-                jwksURL: jwksEndpoint
+                jwksURL: jwksEndpoint,
+                jwksTimeLimit: validationTimeLimit
             )
         } else {
             self.jwtValidator = nil
@@ -159,7 +175,7 @@ public struct OAuthConfiguration: Sendable {
 
     /// Validate the provided bearer token either using the custom validator,
     /// introspection, or by checking JWT claims against the issuer's JWKS. A token is
-    /// refused if the issuer has not answered completely after 5 seconds.
+    /// refused if the issuer has not answered completely within ``validationTimeLimit``.
     public func validate(token: String?) async -> Bool {
         await validation(of: token).isValid
     }
@@ -183,78 +199,12 @@ public struct OAuthConfiguration: Sendable {
         }
 
         if let introspectionEndpoint {
-            var request = URLRequest(url: introspectionEndpoint)
-            request.httpMethod = "POST"
-            request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-            request.httpBody = Data("token=\(token)".utf8)
-
-            do {
-                let (data, response) = try await URLSession.shared.data(
-                    for: request, timeLimit: IssuerTimeLimit.validation)
-                guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { return .invalid }
-                guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                      let active = json["active"] as? Bool else {
-                    return .invalid
-                }
-                let granted = Set(((json["scope"] as? String) ?? "").split(separator: " ").map(String.init))
-                guard active && granted.isSuperset(of: requiredScopes) else { return .invalid }
-                return TokenValidation(isValid: true, subject: json["sub"] as? String)
-            } catch {
-                return .invalid
-            }
+            return await introspect(token, at: introspectionEndpoint)
         }
 
         // No introspection and no custom validator: check the JWT against the issuer's keys,
         // or deny it when no audience is configured to bind it to this server.
         return TokenValidation(isValid: await jwtValidator?.validate(token) ?? false, subject: nil)
-    }
-
-    /// Fetch user information from the OAuth provider using the access token.
-    ///
-    /// Only with ``Mode/proxy``, whose issuer is an OpenID Connect provider serving
-    /// `{issuer}/userinfo`. With ``Mode/externalAuthorizationServer`` the issuer may be a
-    /// pure OAuth authorization server without one, so this returns `nil` without a request.
-    /// - Parameter token: The access token to use for the request
-    /// - Returns: User information as a UserInfo struct, or nil in external mode, if the request
-    ///   fails, or if it is not complete after 5 seconds
-    public func fetchUserInfo(token: String) async -> UserInfo? {
-        // A pure OAuth resource server does not assume an OIDC userinfo endpoint.
-        guard mode == .proxy else { return nil }
-        // Construct the userinfo endpoint URL (standard OIDC endpoint)
-        let userinfoURL = issuer.appendingPathComponent("userinfo")
-
-        var request = URLRequest(url: userinfoURL)
-        request.httpMethod = "GET"
-        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-
-        // print("[OAuthConfiguration] Fetching user info from: \(userinfoURL.absoluteString)")
-
-        do {
-            let (data, response) = try await URLSession.shared.data(
-                for: request, timeLimit: IssuerTimeLimit.validation)
-            guard let http = response as? HTTPURLResponse else {
-                // print("[OAuthConfiguration] Invalid response type for userinfo request")
-                return nil
-            }
-
-            // print("[OAuthConfiguration] Userinfo response status: \(http.statusCode)")
-
-            if http.statusCode != 200 {
-                // Could log error response here if needed
-                return nil
-            }
-
-            // Decode the JSON response into UserInfo struct
-            let decoder = JSONDecoder()
-            decoder.dateDecodingStrategy = .iso8601
-            let userInfo = try decoder.decode(UserInfo.self, from: data)
-            // print("[OAuthConfiguration] Successfully fetched user info for user: \(userInfo.sub)")
-            return userInfo
-        } catch {
-            // print("[OAuthConfiguration] Error fetching user info: \(error)")
-            return nil
-        }
     }
 
     // MARK: - Metadata helpers

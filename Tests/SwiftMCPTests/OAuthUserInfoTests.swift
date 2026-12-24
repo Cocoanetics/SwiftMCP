@@ -5,6 +5,7 @@
 //  When a session binds a token, the issuer's userinfo endpoint sees only tokens OAuth
 //  accepted, and only in proxy mode: a credential the server's own handler accepted stays
 //  on the server, and an external authorization server is not assumed to serve userinfo.
+//  An issuer that does not answer then is asked again with a later request.
 //
 
 #if Server
@@ -24,14 +25,17 @@ struct OAuthUserInfoTests {
         }
     }
 
-    /// A local issuer that records every `/userinfo` request and introspects
-    /// `<subject>-<n>` tokens as active for `<subject>`.
-    static func withIssuer(_ body: (URL, Recorder) async throws -> Void) async throws {
+    /// A local issuer that records every `/userinfo` request, answers it with `status`, and
+    /// introspects `<subject>-<n>` tokens as active for `<subject>`.
+    static func withIssuer(
+        userInfoStatus status: HTTPTransportBox<HTTPResponse.Status> = HTTPTransportBox(.ok),
+        _ body: (URL, Recorder) async throws -> Void
+    ) async throws {
         let recorder = Recorder()
         let issuer = HTTPSSETransport(host: "127.0.0.1", port: 0)
         issuer.addRoute(.get, "/userinfo", handler: { request in
             await recorder.record(request.headerFields[.authorization])
-            return HTTPRouteResponse<Data?>(status: .ok, headerFields: [.contentType: "application/json"],
+            return HTTPRouteResponse<Data?>(status: status.value, headerFields: [.contentType: "application/json"],
                                             body: Data(#"{"sub":"from-userinfo"}"#.utf8))
         })
         issuer.addRoute(.post, "/introspect", handler: { request in
@@ -51,8 +55,8 @@ struct OAuthUserInfoTests {
         }
     }
 
-    /// A transport whose OAuth validation accepts only `oauth-token` and whose own
-    /// handler accepts the local keys `local-key` and `other-local-key`.
+    /// A transport whose OAuth validation accepts only tokens that begin with `oauth-token`
+    /// and whose own handler accepts the local keys `local-key` and `other-local-key`.
     static func transport(issuer: URL, mode: OAuthConfiguration.Mode) -> HTTPSSETransport {
         let transport = HTTPSSETransport(server: Calculator(), port: 0)
         transport.oauthConfiguration = OAuthConfiguration(
@@ -61,7 +65,7 @@ struct OAuthUserInfoTests {
             tokenEndpoint: issuer.appendingPathComponent("token"),
             fallsBackToAuthorizationHandler: true,
             mode: mode,
-            tokenValidator: { $0 == "oauth-token" })
+            tokenValidator: { $0?.hasPrefix("oauth-token") == true })
         transport.authorizationHandler = { token in
             token == "local-key" || token == "other-local-key" ? .authorized : .unauthorized("unknown")
         }
@@ -116,6 +120,80 @@ struct OAuthUserInfoTests {
         }
     }
 
+    @Test("User info that was missing is there for a later request, and for a refreshed opaque token",
+          arguments: [["oauth-token", "oauth-token-2"], ["oauth-token-2"]])
+    func missingUserInfoIsFetchedLater(laterTokens: [String]) async throws {
+        let status = HTTPTransportBox(HTTPResponse.Status.serviceUnavailable)
+        try await Self.withIssuer(userInfoStatus: status) { issuer, recorder in
+            let transport = Self.transport(issuer: issuer, mode: .proxy)
+            let sessionID = UUID()
+            let session = await transport.sessionManager.session(id: sessionID)
+
+            for _ in 0..<3 {
+                #expect(await transport.accepts("oauth-token", sessionID: sessionID))
+            }
+            #expect(await session.userInfo == nil)
+            #expect(await recorder.userInfoTokens.count == 1, "not again within a minute")
+
+            await session.letUserInfoRetryBeDue()
+            #expect(await transport.accepts("oauth-token", sessionID: sessionID))
+            #expect(await recorder.userInfoTokens.count == 2, "still no answer")
+
+            status.value = .ok
+            await session.letUserInfoRetryBeDue()
+            for token in laterTokens {
+                #expect(await transport.accepts(token, sessionID: sessionID))
+                #expect(await session.userID == "from-userinfo")
+            }
+            #expect(await session.accessToken == "oauth-token-2")
+        }
+    }
+
+    @Test("An issuer that refuses the token at its userinfo endpoint is not asked again",
+          arguments: [HTTPResponse.Status.unauthorized, .forbidden, .notFound])
+    func refusedUserInfo(status: HTTPResponse.Status) async throws {
+        try await Self.withIssuer(userInfoStatus: HTTPTransportBox(status)) { issuer, recorder in
+            let transport = Self.transport(issuer: issuer, mode: .proxy)
+            let sessionID = UUID()
+            let session = await transport.sessionManager.session(id: sessionID)
+
+            #expect(await transport.accepts("oauth-token", sessionID: sessionID))
+            await session.letUserInfoRetryBeDue()
+            #expect(await transport.accepts("oauth-token", sessionID: sessionID))
+            #expect(await recorder.userInfoTokens == ["Bearer oauth-token"])
+        }
+    }
+
+    @Test("A local credential does not reach userinfo in place of the token whose user info is missing")
+    func localCredentialAfterMissingUserInfo() async throws {
+        let signer = try OAuthResourceServerTests.Signer()
+        let oauthToken = try signer.token()
+        let localToken = try signer.token(expires: Date().addingTimeInterval(7200))
+        let status = HTTPTransportBox(HTTPResponse.Status.serviceUnavailable)
+        try await Self.withIssuer(userInfoStatus: status) { issuer, recorder in
+            let transport = HTTPSSETransport(server: Calculator(), port: 0)
+            transport.oauthConfiguration = OAuthConfiguration(
+                issuer: issuer,
+                authorizationEndpoint: issuer.appendingPathComponent("authorize"),
+                tokenEndpoint: issuer.appendingPathComponent("token"),
+                fallsBackToAuthorizationHandler: true,
+                tokenValidator: { $0 == oauthToken })
+            transport.authorizationHandler = { $0 == localToken ? .authorized : .unauthorized("unknown") }
+            let sessionID = UUID()
+            let session = await transport.sessionManager.session(id: sessionID)
+
+            #expect(await transport.accepts(oauthToken, sessionID: sessionID))
+            // The same subject, so the session takes it over.
+            #expect(await transport.accepts(localToken, sessionID: sessionID))
+            #expect(await session.accessToken == localToken)
+
+            status.value = .ok
+            await session.letUserInfoRetryBeDue()
+            #expect(await transport.accepts(localToken, sessionID: sessionID))
+            #expect(await recorder.userInfoTokens == ["Bearer \(oauthToken)"])
+        }
+    }
+
     @Test("External mode keeps a session across refreshed opaque tokens by their introspected subject")
     func externalRebindsIntrospectedSubject() async throws {
         try await Self.withIssuer { issuer, recorder in
@@ -146,6 +224,19 @@ struct OAuthUserInfoTests {
             #expect(await session.accessToken == "alice-2")
             #expect(await recorder.userInfoTokens.isEmpty)
         }
+    }
+}
+
+private extension HTTPSSETransport {
+    func accepts(_ token: String, sessionID: UUID) async -> Bool {
+        if case .authorized = await authorize(token, sessionID: sessionID) { true } else { false }
+    }
+}
+
+private extension Session {
+    /// As if a minute had passed since the issuer was last asked for the user info.
+    func letUserInfoRetryBeDue() {
+        userInfoRetry?.date = .distantPast
     }
 }
 #endif

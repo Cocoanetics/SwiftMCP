@@ -58,8 +58,9 @@ final class HTTPSSECommand: AsyncParsableCommand {
     "introspection_endpoint": "https://example.com/oauth/introspect", // optional
     "jwks_uri": "https://example.com/.well-known/jwks.json", // optional
     "audience": "your-api-identifier", // optional
-    "client_id": "client", // optional
-    "client_secret": "secret", // optional
+    "client_id": "client", // optional, for introspection
+    "client_secret": "secret", // optional, for introspection
+    "introspection_endpoint_auth_methods_supported": ["client_secret_post"], // optional, defaults to HTTP Basic
     "registration_endpoint": "https://example.com/oauth/register", // optional
     "transparent_proxy": true, // optional, defaults to false
     "resource": "https://mcp.example.com/mcp", // optional, this server's canonical URL
@@ -67,7 +68,8 @@ final class HTTPSSECommand: AsyncParsableCommand {
     "mode": "proxy", // optional, or "external_authorization_server" for a pure protected resource
     "mirror_authorization_server_metadata": true, // optional, external mode: serve the issuer's metadata here
     "expected_token_type": "at+jwt", // optional, the typ JWT access tokens must carry
-    "required_scopes": ["mcp"] // optional, scopes an access token must grant
+    "required_scopes": ["mcp"], // optional, scopes an access token must grant
+    "validation_time_limit": 5 // optional, seconds the issuer has for keys, introspection and user info
   }
 
   Note: If no introspection_endpoint is provided, JWT validation will be automatically enabled.
