@@ -2,10 +2,49 @@
 import Foundation
 @testable import SwiftMCP
 
+/// An actor whose test waits suspend until its state changes.
+///
+/// Cancelling a waiting task resumes it at once. A test's time limit cancels the
+/// test, so a message that never comes fails that test by name instead of
+/// leaving it, and the whole run, waiting forever.
+protocol CancellableWaiting: Actor {
+    /// The suspended waits, by the id their cancellation handler resumes them with.
+    var waiters: [UUID: CheckedContinuation<Void, Never>] { get set }
+}
+
+extension CancellableWaiting {
+    /// Suspends until the next ``notifyWaiters()``, or until the task is cancelled.
+    func waitForChange() async {
+        let id = UUID()
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                if Task.isCancelled {
+                    continuation.resume()
+                    return
+                }
+                waiters[id] = continuation
+            }
+        } onCancel: {
+            Task { await self.stopWaiting(id) }
+        }
+    }
+
+    /// Resumes every waiting task, so each checks again what it waits for.
+    func notifyWaiters() {
+        let waiting = waiters
+        waiters = [:]
+        waiting.values.forEach { $0.resume() }
+    }
+
+    private func stopWaiting(_ id: UUID) {
+        waiters.removeValue(forKey: id)?.resume()
+    }
+}
+
 /// A heartbeat clock the test advances by hand: each `sleep` parks until `fire()`.
-actor ManualHeartbeatClock {
+actor ManualHeartbeatClock: CancellableWaiting {
     private var sleepers: [UUID: CheckedContinuation<Void, Error>] = [:]
-    private var waiters: [CheckedContinuation<Void, Never>] = []
+    var waiters: [UUID: CheckedContinuation<Void, Never>] = [:]
     /// Every interval a sleeper asked for, in order.
     private(set) var requested: [TimeInterval] = []
 
@@ -19,9 +58,7 @@ actor ManualHeartbeatClock {
                 }
                 sleepers[id] = continuation
                 requested.append(interval)
-                let waiting = waiters
-                waiters = []
-                waiting.forEach { $0.resume() }
+                notifyWaiters()
             }
         } onCancel: {
             Task { await self.cancel(id) }
@@ -32,10 +69,10 @@ actor ManualHeartbeatClock {
         sleepers.removeValue(forKey: id)?.resume(throwing: CancellationError())
     }
 
-    /// Waits until at least `count` sleepers are parked.
+    /// Waits until at least `count` sleepers are parked, or until the task is cancelled.
     func waitForSleepers(_ count: Int) async {
-        while sleepers.count < count {
-            await withCheckedContinuation { waiters.append($0) }
+        while sleepers.count < count, !Task.isCancelled {
+            await waitForChange()
         }
     }
 
@@ -77,12 +114,11 @@ actor StreamTestServer {
 }
 
 /// Records what a stream sends; a send of one method can be held until released.
-actor StreamSendRecorder {
+actor StreamSendRecorder: CancellableWaiting {
     private(set) var messages: [JSONRPCMessage] = []
     private var holdMethod: String?
     private var held: CheckedContinuation<Void, Never>?
-    private var heldWaiters: [CheckedContinuation<Void, Never>] = []
-    private var countWaiters: [(Int, CheckedContinuation<Void, Never>)] = []
+    var waiters: [UUID: CheckedContinuation<Void, Never>] = [:]
 
     /// Holds the next send of `method` until ``release()``.
     func holdNext(_ method: String) { holdMethod = method }
@@ -92,20 +128,18 @@ actor StreamSendRecorder {
             self.holdMethod = nil
             await withCheckedContinuation { continuation in
                 held = continuation
-                heldWaiters.forEach { $0.resume() }
-                heldWaiters = []
+                notifyWaiters()
             }
         }
         messages.append(message)
-        let ready = countWaiters.filter { messages.count >= $0.0 }
-        countWaiters.removeAll { messages.count >= $0.0 }
-        ready.forEach { $0.1.resume() }
+        notifyWaiters()
     }
 
-    /// Waits until a held send is parked.
+    /// Waits until a held send is parked, or until the task is cancelled.
     func waitUntilHeld() async {
-        if held != nil { return }
-        await withCheckedContinuation { heldWaiters.append($0) }
+        while held == nil, !Task.isCancelled {
+            await waitForChange()
+        }
     }
 
     func release() {
@@ -113,9 +147,12 @@ actor StreamSendRecorder {
         held = nil
     }
 
+    /// Waits until `count` messages were sent, or until the task is cancelled:
+    /// then fewer may have been.
     func waitForCount(_ count: Int) async {
-        if messages.count >= count { return }
-        await withCheckedContinuation { countWaiters.append((count, $0)) }
+        while messages.count < count, !Task.isCancelled {
+            await waitForChange()
+        }
     }
 }
 
