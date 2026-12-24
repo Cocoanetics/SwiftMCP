@@ -3,7 +3,7 @@ import Testing
 import Foundation
 @testable import SwiftMCP
 
-@Suite("Modern client MRTR retries")
+@Suite("Modern client MRTR retries", .timeLimit(.minutes(1)))
 struct ClientModernMRTRTests {
     private func mrtrServer() -> FakeLineServer {
         makeModernServer { request in

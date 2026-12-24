@@ -163,6 +163,7 @@ struct RoundTripSession {
 
     static func connect(_ proxy: MCPServerProxy) async throws {
         await proxy.setEraPreference(.modern)
+        await proxy.disableModernTimeouts()
         await proxy.setMeta(["accessToken": .string("alice")])
         try await proxy.connect()
     }

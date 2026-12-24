@@ -71,12 +71,11 @@ public extension MCPServer {
      - Returns: The response, or nil when the request was cancelled (its
        response must be suppressed per the MCP cancellation spec)
      */
-    internal func processCancellableRequest(
-        _ requestData: JSONRPCMessage.JSONRPCRequestData
-    ) async -> JSONRPCMessage? {
+    internal func processCancellableRequest(_ requestData: JSONRPCMessage.JSONRPCRequestData) async -> JSONRPCMessage? {
         guard let session = Session.current else {
             return await handleRequest(requestData)
         }
+        await session.dispatchWillAnswer(requestData)
 
         // `MCPServer` is not statically Sendable, but every transport already
         // dispatches into it from concurrent per-connection tasks (through

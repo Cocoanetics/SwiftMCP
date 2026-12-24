@@ -31,7 +31,8 @@ extension MCPEventDeliveryTests {
         #expect(page.events.isEmpty)
     }
 
-    @Test("Every declared payload is signed as object data and agrees with poll and the replay log")
+    @Test("Every declared payload is signed as object data and agrees with poll and the replay log",
+          .timeLimit(.minutes(1)))
     func webhookPayloadRoundTrips() async throws {
         let receiver = try LocalWebhookReceiver { _, _ in (200, [:]) }
         defer { receiver.stop() }
@@ -62,6 +63,7 @@ extension MCPEventDeliveryTests {
             let proxy = MCPServerProxy(config: .stdioHandles(server: server))
             defer { LoopbackTeardown.run { await proxy.disconnect() } }
             await proxy.setEraPreference(.modern)
+            await proxy.disableModernTimeouts()
             await proxy.setMeta(["accessToken": .string("alice")])
             try await proxy.connect()
             let page = try await proxy.pollEvents(name: fixture.rawValue, cursor: origin)

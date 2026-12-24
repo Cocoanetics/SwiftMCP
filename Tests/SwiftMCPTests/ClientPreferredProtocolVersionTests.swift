@@ -5,7 +5,7 @@ import Foundation
 
 /// `MCPServerProxy.preferredProtocolVersion`: which revision `connect()` proposes,
 /// and how it combines with `eraPreference`.
-@Suite("Client preferred protocol version")
+@Suite("Client preferred protocol version", .timeLimit(.minutes(1)))
 struct ClientPreferredProtocolVersionTests {
 
     /// A legacy server that echoes the proposed revision when it supports it,

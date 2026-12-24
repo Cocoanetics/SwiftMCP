@@ -3,7 +3,7 @@ import Foundation
 import Testing
 @testable import SwiftMCP
 
-@Suite("MCPServerProxy events routing headers")
+@Suite("MCPServerProxy events routing headers", .timeLimit(.minutes(1)))
 struct MCPServerProxyEventHeaderTests {
     @Test("events/poll and events/stream carry Mcp-Name and Mcp-Param-* from the events/list inputSchema")
     func routingHeaders() async throws {

@@ -43,7 +43,7 @@ extension EmissionVisibilityServer {
     func emitCIFailed() -> Int { 0 }
 }
 
-@Suite("MCPServerProxy events client API")
+@Suite("MCPServerProxy events client API", .timeLimit(.minutes(1)))
 struct MCPServerProxyEventsTests {
     private static let webhookURL = "https://example.com/mcp-events/hook"
 
@@ -55,6 +55,7 @@ struct MCPServerProxyEventsTests {
 
         let proxy = MCPServerProxy(config: .stdioHandles(server: server))
         await proxy.setEraPreference(.modern)
+        await proxy.disableModernTimeouts()
         try await proxy.connect()
         defer { Task { await proxy.disconnect() } }
 
@@ -69,6 +70,7 @@ struct MCPServerProxyEventsTests {
         let server = ProxyEventsTestServer()
         let proxy = MCPServerProxy(config: .stdioHandles(server: server))
         await proxy.setEraPreference(.modern)
+        await proxy.disableModernTimeouts()
         await proxy.setMeta(["accessToken": .string("alice")])
         try await proxy.connect()
         defer { Task { await proxy.disconnect() } }
