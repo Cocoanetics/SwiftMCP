@@ -182,7 +182,7 @@ extension HTTPSSETransport {
 			let sessionConfig = URLSessionConfiguration.default
 			let delegate = NoRedirectDelegate()
 			let session = URLSession(configuration: sessionConfig, delegate: delegate, delegateQueue: nil)
-			let (data, response) = try await session.data(for: proxyRequest)
+			let (data, response) = try await session.data(for: proxyRequest, timeLimit: IssuerTimeLimit.forwarding)
 
 			guard let httpResponse = response as? HTTPURLResponse else {
 				let err = JSONRPCMessage.errorResponse(
