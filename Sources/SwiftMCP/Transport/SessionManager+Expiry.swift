@@ -48,11 +48,13 @@ extension SessionManager {
         expirySweepCount += 1
         defer { completeExpirySweep() }
 
+        // Removed as one batch: nothing suspends in between, so no resume can revive a
+        // stream already listed as expired. Each session's deadline is worked out once
+        // afterwards. That looks at all its streams, so doing it for every removed one
+        // would make the sweep quadratic in the streams of a session.
+        var affectedSessions: Set<UUID> = []
         for streamID in hub.expiredStreamIDs(now: now) {
-            // A previous removal can suspend and allow a resume/attach to clear expiry.
-            if let expiresAt = hub.info(streamID: streamID)?.expiresAt, expiresAt <= now {
-                await removeStream(id: streamID)
-            }
+            if let sessionID = removeStreamState(id: streamID) { affectedSessions.insert(sessionID) }
         }
 
         let attached = Set(attachedStreamIDs())
@@ -62,13 +64,12 @@ extension SessionManager {
             // Refresh after the last suspension, then remove the batch atomically.
             // Connections that bound meanwhile survive. No per-candidate set rebuild.
             let currentAttached = Set(attachedStreamIDs())
-            var affectedSessions: Set<UUID> = []
             for streamID in abandoned where isAbandoned(streamID: streamID, now: now, attached: currentAttached) {
                 logger.warning("Reclaiming SSE stream \(streamID) whose connection never bound")
                 if let sessionID = removeStreamState(id: streamID) { affectedSessions.insert(sessionID) }
             }
-            for sessionID in affectedSessions { await updateSessionExpiry(for: sessionID) }
         }
+        for sessionID in affectedSessions { await updateSessionExpiry(for: sessionID) }
 
         for sessionID in Array(sessions.keys) {
             _ = await unexpiredSession(id: sessionID)
