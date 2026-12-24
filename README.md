@@ -338,6 +338,28 @@ guard let peer = await Session.current?.peerCredentials, peer.uid == getuid() el
 
 See the *Unix-Domain Sockets* article in the documentation for details.
 
+Over HTTP a tool can look at the request its call arrived in, for example to log
+the real client behind nginx:
+
+```swift
+// in a tool:
+let context = RequestContext.current
+if let peer = context?.peerAddress, ["127.0.0.1", "::1"].contains(peer),
+   let forwarded = context?.httpHeader("X-Forwarded-For") {
+    // nginx on this machine appended the last address; the client may have sent the others
+    logger.info("Called from \(forwarded)")
+}
+```
+
+Any client can send `X-Forwarded-For`, so believe it only when `peerAddress`, the
+other end of the TCP connection, is a proxy you trust, and use it for logging, not
+for authorization. `httpHeaders` contains the header fields that describe the
+client and its way through proxies. `Authorization`, `Cookie` and the session ID
+are never included, and any further field only when you name it in the transport's
+`exposedRequestHeaders`. Both properties belong to the one request, not to its
+session, and are `nil` for every other transport. A tool called through the OpenAPI
+endpoints runs without a `RequestContext`.
+
 ## Typed Client Proxy
 
 SwiftMCP can generate a typed client proxy for any server. This proxy mirrors the
