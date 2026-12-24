@@ -9,13 +9,13 @@
 import Foundation
 
 /// How many seconds a request to the issuer may take in total, from the connection
-/// attempt to the last byte. After that it fails like one the issuer refuses.
+/// attempt to the last byte. After that it fails like one the issuer refuses. The limit for
+/// what the validation of a token waits for is ``OAuthConfiguration/validationTimeLimit``.
 ///
 /// Task-local so that a test can stall an issuer without waiting as long itself.
 enum IssuerTimeLimit {
-    /// Signing keys, introspection and user info. Authorizing a client's request waits for
-    /// them, so an issuer that stalls has to fail it within seconds.
-    @TaskLocal static var validation: TimeInterval = 5
+    /// The issuer's OpenID Connect configuration, which a server reads before it starts.
+    @TaskLocal static var discovery: TimeInterval = 10
 
     /// A request forwarded with ``OAuthConfiguration/Mode/proxy``. It gets longer, because
     /// giving up on a token request can cost the client its sign-in: the issuer may have

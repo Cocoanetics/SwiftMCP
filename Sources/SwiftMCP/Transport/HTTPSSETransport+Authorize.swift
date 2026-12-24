@@ -83,6 +83,7 @@ extension HTTPSSETransport {
     ) async -> AuthorizationResult {
         if let stored = await session.accessToken {
             if stored == token, (await session.accessTokenExpiry ?? Date.distantFuture) > Date() {
+                await fetchMissingUserInfo(of: session)
                 return .authorized
             }
 
@@ -134,6 +135,7 @@ extension HTTPSSETransport {
         await session.setAccessTokenExpiry(sessionTokenExpiry(for: token))
         if case .oauth(let subject) = acceptance {
             await session.setAccessTokenSubject(subject)
+            await session.continueUserInfoRetry(with: token)
         } else {
             await session.setAccessTokenSubject(nil)
         }
@@ -146,6 +148,12 @@ extension HTTPSSETransport {
             return
         }
         await sessionManager.fetchAndStoreUserInfo(for: sessionID, oauthConfiguration: oauthConfiguration)
+    }
+
+    /// Fetches user info that was not there in time when the session's token was bound.
+    private func fetchMissingUserInfo(of session: Session) async {
+        guard let oauthConfiguration else { return }
+        await sessionManager.fetchMissingUserInfo(of: session, oauthConfiguration: oauthConfiguration)
     }
 
     /// Whether a token presented on a session speaks for the same subject as the token the
@@ -179,6 +187,7 @@ extension HTTPSSETransport {
         if let subject = await session.accessTokenSubject {
             return subject
         }
+        await fetchMissingUserInfo(of: session)
         return await session.userInfo?.sub
     }
 

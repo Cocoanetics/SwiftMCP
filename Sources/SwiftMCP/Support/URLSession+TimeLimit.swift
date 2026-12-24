@@ -20,9 +20,20 @@ extension URLSession {
     /// The time limit cancels the transfer but does not wait for it to end, as a task
     /// group would: on Linux that can take several seconds more while a host name is
     /// being resolved or a connection attempted.
-    func data(for request: URLRequest, timeLimit: TimeInterval) async throws -> (Data, URLResponse) {
+    ///
+    /// - Parameters:
+    ///   - request: The request to send
+    ///   - timeLimit: The limit in seconds, `.infinity` for none
+    ///   - invalidate: Whether this is the session's only request. The session is then
+    ///     invalidated as soon as the transfer has ended, which can be after this returns.
+    func data(
+        for request: URLRequest, timeLimit: TimeInterval, thenInvalidate invalidate: Bool = false
+    ) async throws -> (Data, URLResponse) {
         let (outcome, continuation) = AsyncThrowingStream<(Data, URLResponse), any Error>.makeStream()
         let transfer = Task {
+            // Not up to the caller: after a cancellation it can get here before the transfer has
+            // begun, and beginning one in an invalidated session aborts the process.
+            defer { if invalidate { finishTasksAndInvalidate() } }
             do {
                 continuation.yield(try await data(for: request))
             } catch {
@@ -30,7 +41,8 @@ extension URLSession {
             }
         }
         let timer = Task {
-            try await Task.sleep(nanoseconds: UInt64(timeLimit * 1_000_000_000))
+            // Neither negative nor more than a year, because the conversion traps if it overflows.
+            try await Task.sleep(nanoseconds: UInt64(max(0, min(timeLimit, 31_536_000)) * 1_000_000_000))
             continuation.finish(throwing: URLError(.timedOut, userInfo: [
                 NSLocalizedDescriptionKey: "No complete response within \(timeLimit) seconds"
             ]))

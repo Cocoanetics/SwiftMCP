@@ -179,10 +179,12 @@ extension HTTPSSETransport {
 			// libcurl's sigpipe_restore writes back the disposition it saved.
 			// Set SIG_IGN first. This does not block SIGPIPE on this thread.
 			POSIXSignalShield.ignoreSIGPIPE()
-			let sessionConfig = URLSessionConfiguration.default
-			let delegate = NoRedirectDelegate()
-			let session = URLSession(configuration: sessionConfig, delegate: delegate, delegateQueue: nil)
-			let (data, response) = try await session.data(for: proxyRequest, timeLimit: IssuerTimeLimit.forwarding)
+			// A session of its own, because a token request on a connection that the issuer is just
+			// closing would fail. An ephemeral one, so that no cookie and no cached response of one
+			// client gets to another. It keeps its delegate until it is invalidated.
+			let session = URLSession(configuration: .ephemeral, delegate: NoRedirectDelegate(), delegateQueue: nil)
+			let (data, response) = try await session.data(
+				for: proxyRequest, timeLimit: IssuerTimeLimit.forwarding, thenInvalidate: true)
 
 			guard let httpResponse = response as? HTTPURLResponse else {
 				let err = JSONRPCMessage.errorResponse(

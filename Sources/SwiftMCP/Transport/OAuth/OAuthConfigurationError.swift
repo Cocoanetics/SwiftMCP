@@ -19,6 +19,9 @@ public struct JSONOAuthConfiguration: Codable, Sendable {
     public let clientID: String?
     /// Optional client secret for introspection requests.
     public let clientSecret: String?
+    /// How a client can authenticate at the introspection endpoint;
+    /// see ``OAuthConfiguration/introspectionAuthMethods``.
+    public let introspectionAuthMethods: [String]?
     /// The OAuth dynamic client registration endpoint (optional)
     public let registrationEndpoint: String?
     /// Whether to enable transparent proxy mode (server acts as OAuth provider)
@@ -36,6 +39,8 @@ public struct JSONOAuthConfiguration: Codable, Sendable {
     public let expectedTokenType: String?
     /// Scopes an access token must grant.
     public let requiredScopes: [String]?
+    /// How many seconds the issuer has for an answer that the validation of a token waits for.
+    public let validationTimeLimit: TimeInterval?
 
     internal enum CodingKeys: String, CodingKey {
         case issuer
@@ -46,6 +51,7 @@ public struct JSONOAuthConfiguration: Codable, Sendable {
         case audience
         case clientID = "client_id"
         case clientSecret = "client_secret"
+        case introspectionAuthMethods = "introspection_endpoint_auth_methods_supported"
         case registrationEndpoint = "registration_endpoint"
         case transparentProxy = "transparent_proxy"
         case resource
@@ -54,6 +60,7 @@ public struct JSONOAuthConfiguration: Codable, Sendable {
         case mirrorsAuthorizationServerMetadata = "mirror_authorization_server_metadata"
         case expectedTokenType = "expected_token_type"
         case requiredScopes = "required_scopes"
+        case validationTimeLimit = "validation_time_limit"
     }
 
     /// Convert to OAuthConfiguration
@@ -85,7 +92,9 @@ public struct JSONOAuthConfiguration: Codable, Sendable {
             mode: mode ?? .proxy,
             mirrorsAuthorizationServerMetadata: mirrorsAuthorizationServerMetadata ?? false,
             expectedTokenType: expectedTokenType,
-            requiredScopes: requiredScopes ?? []
+            requiredScopes: requiredScopes ?? [],
+            introspectionAuthMethods: introspectionAuthMethods,
+            validationTimeLimit: validationTimeLimit ?? 5
         )
     }
 
