@@ -80,7 +80,6 @@ final class NIOHTTPServerAdapter: @unchecked Sendable {
         let connections = self.connections
         var bootstrap = ServerBootstrap(group: group)
             .serverChannelOption(ChannelOptions.backlog, value: 256)
-            .serverChannelOption(ChannelOptions.socketOption(.so_reuseaddr), value: 1)
             .childChannelInitializer { channel in
                 // The listener's close completes on its own loop while a
                 // connection it accepted just before may still be queued for
@@ -97,6 +96,14 @@ final class NIOHTTPServerAdapter: @unchecked Sendable {
             .childChannelOption(ChannelOptions.allowRemoteHalfClosure, value: true)
 
         bootstrap = Self.withKeepAlive(bootstrap)
+        #if !os(Windows)
+        // So a restarted server can bind its port while connections of the
+        // last one are still in TIME_WAIT. Winsock's SO_REUSEADDR means
+        // something else: it lets listeners share an address, so a second
+        // server would bind a port in use instead of failing, and another
+        // process could bind an address an additional host holds.
+        bootstrap = bootstrap.serverChannelOption(ChannelOptions.socketOption(.so_reuseaddr), value: 1)
+        #endif
 
         do {
             let (channel, boundPort) = try await bindListeners(with: bootstrap, primaryHostBound: primaryHostBound)
