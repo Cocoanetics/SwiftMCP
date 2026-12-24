@@ -58,14 +58,6 @@ internal final class MCPProxyHTTPSession: @unchecked Sendable {
         lock.withLock { startGate = gate }
     }
 
-    func bytes(for request: URLRequest) async throws -> (URLSession.AsyncBytes, URLResponse) {
-        try await start { session in try await session.bytes(for: request) }
-    }
-
-    func data(for request: URLRequest) async throws -> (Data, URLResponse) {
-        try await start { session in try await session.data(for: request) }
-    }
-
     /// Runs `operation` (a whole request, including reading its body) in a task
     /// that ``retire()`` cancels. Invalidating the session alone does not end
     /// every stream: off Apple platforms SwiftCross's `bytes(for:)` reads on a

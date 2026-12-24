@@ -198,23 +198,11 @@ final class HTTPGeneralSSEStubProtocol: URLProtocol, @unchecked Sendable {
     var stopped: Bool { stateLock.withLock { isStopped } }
 
     fileprivate static func register(_ stub: HTTPGeneralSSEStub, host: String) {
-        lock.withLock {
-            if stubs.isEmpty {
-                // notifications/initialized uses URLSession.shared, outside
-                // the injected session. Only this stub's hosts are intercepted.
-                _ = URLProtocol.registerClass(Self.self)
-            }
-            stubs[host] = stub
-        }
+        lock.withLock { stubs[host] = stub }
     }
 
     fileprivate static func unregister(host: String) {
-        lock.withLock {
-            stubs.removeValue(forKey: host)
-            if stubs.isEmpty {
-                URLProtocol.unregisterClass(Self.self)
-            }
-        }
+        lock.withLock { stubs[host] = nil }
     }
 
     override static func canInit(with request: URLRequest) -> Bool {

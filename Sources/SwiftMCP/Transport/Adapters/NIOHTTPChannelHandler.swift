@@ -236,12 +236,11 @@ final class NIOHTTPChannelHandler: ChannelInboundHandler, @unchecked Sendable {
             // Let the peer's FIN or RST close the channel while the stream is quiet.
             channel.eventLoop.execute { self.watchForPeerClosure(of: generation, on: channel) }
 
-            if let registration {
-                let connection = NIOSSEConnection(channel: channel)
-                if let token = await engine.registerConnection(connection, for: registration) {
-                    channel.closeFuture.whenComplete { _ in
-                        Task { await engine.connectionDisconnected(token) }
-                    }
+            let connection = NIOSSEConnection(channel: channel)
+            if let registration,
+               let token = await engine.registerConnection(connection, for: registration) {
+                channel.closeFuture.whenComplete { _ in
+                    Task { await engine.connectionDisconnected(token) }
                 }
             }
 
@@ -275,8 +274,8 @@ final class NIOHTTPChannelHandler: ChannelInboundHandler, @unchecked Sendable {
                 }
             }
 
-            guard !Task.isCancelled, channel.isActive else { return }
-            channel.writeAndFlush(HTTPResponsePart.end(nil), promise: nil)
+            guard !Task.isCancelled else { return }
+            connection.endResponse()
         }
     }
 
