@@ -117,9 +117,11 @@ public protocol MCPHTTPEngine: AnyObject, Sendable {
     /// to that address. Listing the loopback addresses here makes the server
     /// hold them itself, so such a later bind fails with `EADDRINUSE`. Starting
     /// fails when one cannot be bound: a listener that took the address first
-    /// stops the start instead of silently receiving clients. Linux already
-    /// refuses a specific bind beside a listening wildcard on the same port,
-    /// so these binds fail there too.
+    /// stops the start instead of silently receiving clients. With an ephemeral
+    /// port the address may merely be taken on the port picked for
+    /// `configuredHost`, so the adapter tries a few other ports before it fails.
+    /// Linux already refuses a specific bind beside a listening wildcard on the
+    /// same port, so these binds fail there too.
     var additionalHosts: [String] { get }
 
     /// The maximum request-body size for the route matching `head`, in bytes.
