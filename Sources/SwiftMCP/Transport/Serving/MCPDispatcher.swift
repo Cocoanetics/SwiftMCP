@@ -55,13 +55,7 @@ struct MCPServerDispatcher<Server: MCPServer & Sendable>: MCPDispatcher {
     var advertisesModernEra: Bool { server.advertisesModernEra }
 
     func handle(_ message: JSONRPCMessage) async -> JSONRPCMessage? {
-        guard let session = Session.current else {
-            return await server.handleMessage(message)
-        }
-        if let rejections = await gate([message], session: session) {
-            return rejections.first
-        }
-        return await server.handleMessage(message)
+        await handle([message]).first
     }
 
     func handle(_ batch: [JSONRPCMessage]) async -> [JSONRPCMessage] {
@@ -72,7 +66,7 @@ struct MCPServerDispatcher<Server: MCPServer & Sendable>: MCPDispatcher {
             return rejections
         }
         // Route every message (including empty client responses, so a tool
-        // awaiting an empty-result reply resumes) — symmetric with `handle(message)`.
+        // awaiting an empty-result reply resumes).
         return await server.processBatch(batch)
     }
 
