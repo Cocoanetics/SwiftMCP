@@ -300,6 +300,15 @@ let package = Package(
 				"CSwiftMCPTestDiagnostics",
 				"SwiftMCPMacros",
 				"SwiftMCPUtilityCore",
+				// For the tests that expand a macro. It runs on the host only, so
+				// macOS and Linux are enough and the other platforms' test builds
+				// are left as they are.
+				.product(name: "SwiftParser", package: "swift-syntax", condition: .when(platforms: [.macOS, .linux])),
+				.product(
+					name: "SwiftSyntaxMacroExpansion",
+					package: "swift-syntax",
+					condition: .when(platforms: [.macOS, .linux])
+				),
 				.product(name: "NIOCore", package: "swift-nio", condition: .when(traits: ["Server"])),
 				.product(name: "NIOEmbedded", package: "swift-nio", condition: .when(traits: ["Server"])),
 				.product(name: "NIOPosix", package: "swift-nio", condition: .when(traits: ["Server"])),
