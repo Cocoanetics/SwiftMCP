@@ -96,6 +96,14 @@ final class ConnectionClosingServer: @unchecked Sendable {
         }
     }
 
+    /// A POST for `method`, to send without a proxy.
+    func request(_ method: String) throws -> URLRequest {
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.httpBody = try JSONRPCMessage.makeEncoder().encode(JSONRPCMessage.request(id: 1, method: method))
+        return request
+    }
+
     // MARK: - Record
 
     /// How often a request for `method` arrived in full, answered or not.
@@ -109,6 +117,9 @@ final class ConnectionClosingServer: @unchecked Sendable {
     /// How many open connections carry a request that ``stopAnswering()`` left
     /// without an answer.
     var unanswered: Int { withState { $0.unanswered } }
+
+    /// How many connections are open.
+    var openConnections: Int { withState { $0.connections.count } }
 
     // MARK: - Serving
 
@@ -155,16 +166,16 @@ final class ConnectionClosingServer: @unchecked Sendable {
             }
             guard let body = readBody(head.contentLength, from: descriptor, pending: &pending) else { return }
             if head.method == "GET" {
-                // The general stream: open, and quiet until the client leaves. It
-                // starts with a comment, like the real server's, because URLSession
-                // reports a response only once its body has begun.
-                let fields = "Content-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n"
-                write(Data("HTTP/1.1 200 OK\r\n\(fields)\r\nc\r\n: attached\n\n\r\n".utf8), to: descriptor)
+                openStream(on: descriptor)
                 continue
             }
             guard let message = try? JSONDecoder().decode(JSONRPCMessage.self, from: body) else { return }
             withState { $0.received.append(message.method ?? "response") }
             if closing == .body { return }
+            if message.method == "subscriptions/listen" {
+                openStream(on: descriptor)
+                continue
+            }
             guard withState({ $0.isSilent }) else {
                 write(answer(to: message, sessionID: head.sessionID), to: descriptor)
                 continue
@@ -175,6 +186,14 @@ final class ConnectionClosingServer: @unchecked Sendable {
             withState { $0.unanswered -= 1 }
             return
         }
+    }
+
+    /// Answers with a stream that stays open, and quiet, until the client leaves.
+    private func openStream(on descriptor: Int32) {
+        // It starts with a comment, like the real server's, because URLSession
+        // reports a response only once its body has begun.
+        let fields = "Content-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n"
+        write(Data("HTTP/1.1 200 OK\r\n\(fields)\r\nc\r\n: attached\n\n\r\n".utf8), to: descriptor)
     }
 
     private func answer(to message: JSONRPCMessage, sessionID: String?) -> Data {

@@ -12,7 +12,7 @@ import SwiftCross
 /// sent once more in two cases only:
 ///
 /// - The task's metrics show that it never went out in full, so the server
-///   cannot have run it.
+///   cannot have run it. They show it for HTTP/1.1 only.
 /// - Its caller says that the server may receive it twice (`isRepeatable`).
 ///
 /// Any other request may have run, a tool call with all its effects. Its error
@@ -53,12 +53,14 @@ extension MCPProxyHTTPSession {
         isRepeatable: Bool,
         _ operation: @escaping @Sendable (URLSession, (any URLSessionTaskDelegate)?) async throws -> Value
     ) async throws -> Value {
-        let transmission = RequestTransmission()
+        let transmission = RequestTransmission(bodySize: request.httpBody?.count ?? 0)
         do {
             return try await start { session in try await operation(session, transmission) }
         } catch let error as URLError where error.code == .networkConnectionLost
             && request.httpMethod == "POST"
             && (isRepeatable || transmission.wasCutShort) {
+            // A call cancelled in the meantime must not go out again.
+            try Task.checkCancellation()
             return try await start { session in
                 // The session's other idle connections lead to the same server
                 // and may be closing too. `flush()` is documented to drop them
@@ -76,8 +78,13 @@ extension MCPProxyHTTPSession {
 #if !canImport(FoundationNetworking)
 /// Learns from the task's metrics how far a request got.
 private final class RequestTransmission: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    private let bodySize: Int
     private let lock = NSLock()
     private var isKnownCutShort = false
+
+    init(bodySize: Int) {
+        self.bodySize = bodySize
+    }
 
     /// Whether the request certainly never went out in full. `false` does not
     /// mean that it did: when a write fails, the metrics record an end for the
@@ -88,7 +95,10 @@ private final class RequestTransmission: NSObject, URLSessionTaskDelegate, @unch
         // The lookup in the local cache is listed as a transaction of its own.
         let attempts = metrics.transactionMetrics.filter { $0.resourceFetchType != .localCache }
         let cutShort = !attempts.isEmpty && attempts.allSatisfy {
-            $0.resourceFetchType == .networkLoad && $0.requestEndDate == nil
+            // In HTTP/2 and HTTP/3 the end of a request can be a frame of its own after the last
+            // byte of the body, so there a missing end does not prove that anything is missing.
+            $0.resourceFetchType == .networkLoad && $0.networkProtocolName == "http/1.1"
+                && $0.requestEndDate == nil && $0.countOfRequestBodyBytesSent < bodySize
         }
         lock.withLock { isKnownCutShort = cutShort }
     }

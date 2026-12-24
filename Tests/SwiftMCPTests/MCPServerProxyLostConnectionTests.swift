@@ -108,5 +108,85 @@ struct MCPServerProxyLostConnectionTests {
         await #expect(throws: CancellationError.self) { try await ping.value }
         #expect(await HTTPTransportTestHelpers.waitForCondition { server.unanswered == 0 })
     }
+
+    @Test("A request cancelled just as its connection is lost is not sent again")
+    @available(macOS 15.0, iOS 18.0, tvOS 18.0, watchOS 11.0, visionOS 2.0, *)
+    func cancelledRequestIsNotRepeated() async throws {
+        let server = try ConnectionClosingServer()
+        defer { server.stop() }
+        server.closeEveryConnection()
+        let session = MCPProxyHTTPSession(configuration: .ephemeral)
+        defer { session.retire() }
+        let request = try server.request("ping")
+        let caller = StepwiseExecutor()
+        let ping = Task(executorPreference: caller) {
+            _ = try await session.data(for: request, isRepeatable: true)
+        }
+
+        await caller.runUntilSuspended()
+        #expect(await HTTPTransportTestHelpers.waitForCondition { caller.canContinue })
+        // The connection is lost, and the caller is the next to learn of it.
+        ping.cancel()
+        await caller.runUntilSuspended()
+
+        await #expect(throws: CancellationError.self) { try await ping.value }
+        #expect(session.startedTasks == 1)
+        #expect(server.closedUnderRequest == 1)
+    }
+
+    @Test("Disconnecting just as a repeated request is answered closes its connection")
+    @available(macOS 15.0, iOS 18.0, tvOS 18.0, watchOS 11.0, visionOS 2.0, *)
+    func disconnectDropsRepeatedResponse() async throws {
+        let server = try ConnectionClosingServer()
+        defer { server.stop() }
+        let session = MCPProxyHTTPSession(configuration: .ephemeral)
+        _ = try await session.data(for: server.request("ping"))
+        server.closeConnections(after: .body)
+        let request = try server.request("subscriptions/listen")
+        let caller = StepwiseExecutor()
+        let listen = Task(executorPreference: caller) {
+            _ = try await session.bytes(for: request, isRepeatable: true)
+        }
+
+        await caller.runUntilSuspended()
+        #expect(await HTTPTransportTestHelpers.waitForCondition { caller.canContinue })
+        #expect(server.closedUnderRequest == 1)
+        await caller.runUntilSuspended()
+        #expect(await HTTPTransportTestHelpers.waitForCondition { caller.canContinue })
+        // The second request is answered with a stream, which the caller does not have yet.
+        #expect(server.openConnections == 1)
+        session.retire()
+        await caller.runUntilSuspended()
+
+        await #expect(throws: CancellationError.self) { try await listen.value }
+        #expect(await HTTPTransportTestHelpers.waitForCondition { server.openConnections == 0 })
+    }
+}
+
+/// Runs a task only when told to, so that a test can act while it waits to go on.
+@available(macOS 15.0, iOS 18.0, tvOS 18.0, watchOS 11.0, visionOS 2.0, *)
+private final class StepwiseExecutor: TaskExecutor, @unchecked Sendable {
+    private let lock = NSLock()
+    private var jobs: [UnownedJob] = []
+
+    /// Whether what the task waited for has happened.
+    var canContinue: Bool { lock.withLock { !jobs.isEmpty } }
+
+    func enqueue(_ job: consuming ExecutorJob) {
+        let job = UnownedJob(job)
+        lock.withLock { jobs.append(job) }
+    }
+
+    /// Runs the task until it waits for something outside, or ends.
+    func runUntilSuspended() async {
+        await withCheckedContinuation { finished in
+            DispatchQueue.global().async { [self] in
+                while let job = lock.withLock({ jobs.isEmpty ? nil : jobs.removeFirst() }) {
+                    job.runSynchronously(on: asUnownedTaskExecutor())
+                }
+                finished.resume()
+            }
+        }
+    }
 }
 #endif
