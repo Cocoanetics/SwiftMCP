@@ -1,0 +1,234 @@
+//
+//  HTTPLoggerTests.swift
+//  SwiftMCP
+//
+//  What a connection's HTTP log contains at which level: bodies are only read when
+//  they are logged, and credentials are never written.
+//
+
+#if Server
+import Logging
+import NIOCore
+import NIOEmbedded
+import NIOHTTP1
+import Testing
+@testable import SwiftMCP
+
+@Suite("HTTP log", .tags(.unit))
+struct HTTPLoggerTests {
+    @Test("At info no body is copied, and only the start of an SSE stream is logged")
+    func infoLevel() throws {
+        let connection = LoggedConnection(level: .info)
+        defer { connection.close() }
+        let megabyte = String(repeating: "x", count: 1 << 20)
+
+        try connection.receive(.POST, "/mcp", body: [megabyte, megabyte])
+        try connection.send(body: [megabyte, megabyte])
+        try connection.receive(.GET, "/mcp")
+        try connection.send(headers: ["Content-Type": "text/event-stream"], body: ["data: 1\n\n", "data: 2\n\n"])
+        connection.close()
+
+        #expect(connection.copies.value == 0)
+        #expect(connection.log == [
+            LogLine(.info, "Connection Established:\nHTTP/1.1 200 OK\nContent-Type: text/event-stream\n\n")
+        ])
+    }
+
+    @Test("At trace whole messages are logged, and an SSE stream message by message")
+    func traceLevel() throws {
+        let connection = LoggedConnection(level: .trace)
+        defer { connection.close() }
+
+        try connection.receive(.POST, "/mcp", headers: ["Host": "localhost"], body: ["{\"id\":", "1}"])
+        try connection.send(headers: ["Content-Type": "application/json"], body: ["{\"result\":", "{}}"])
+        try connection.receive(.GET, "/sse")
+        try connection.send(headers: ["Content-Type": "text/event-stream"], body: ["data: 1\n\n", "data: 2\n\n"])
+
+        #expect(connection.log == [
+            LogLine(.trace, "POST /mcp HTTP/1.1\nHost: localhost\n\n{\"id\":1}\n"),
+            LogLine(.trace, "HTTP/1.1 200 OK\nContent-Type: application/json\n\n{\"result\":{}}\n"),
+            LogLine(.trace, "GET /sse HTTP/1.1\n\n"),
+            LogLine(.info, "Connection Established:\nHTTP/1.1 200 OK\nContent-Type: text/event-stream\n\n"),
+            LogLine(.trace, "SSE: data: 1\n\n"),
+            LogLine(.trace, "SSE: data: 2\n\n")
+        ])
+    }
+
+    @Test("Of a credential or session header only the name is logged", arguments: [Logger.Level.info, .trace])
+    func credentials(level: Logger.Level) throws {
+        let connection = LoggedConnection(level: level)
+        defer { connection.close() }
+        let request: HTTPHeaders = [
+            "authorization": "Bearer secret", "Proxy-Authorization": "Basic secret", "Cookie": "login=secret",
+            "Mcp-Session-Id": "secret", "Accept": "text/event-stream"
+        ]
+        let response: HTTPHeaders = [
+            "Set-Cookie": "login=secret", "SET-COOKIE": "theme=secret", "mcp-session-id": "secret", "Vary": "Origin"
+        ]
+
+        try connection.receive(.POST, "/mcp", headers: request)
+        try connection.send(headers: response)
+        try connection.receive(.GET, "/mcp", headers: request)
+        try connection.send(headers: response)
+
+        let requestLines = """
+            authorization: <redacted>
+            Proxy-Authorization: <redacted>
+            Cookie: <redacted>
+            Mcp-Session-Id: <redacted>
+            Accept: text/event-stream
+
+
+            """
+        let responseLines = """
+            HTTP/1.1 200 OK
+            Set-Cookie: <redacted>
+            SET-COOKIE: <redacted>
+            mcp-session-id: <redacted>
+            Vary: Origin
+
+
+            """
+        #expect(connection.log == [
+            LogLine(.trace, "POST /mcp HTTP/1.1\n" + requestLines),
+            LogLine(.trace, responseLines),
+            LogLine(.trace, "GET /mcp HTTP/1.1\n" + requestLines),
+            LogLine(.info, "Connection Established:\n" + responseLines)
+        ].filter { $0.level >= level })
+    }
+
+    @Test("A level raised inside a body is in force from there on")
+    func levelRaisedInsideBody() throws {
+        let connection = LoggedConnection(level: .info)
+        defer { connection.close() }
+
+        try connection.receive(.head(.init(version: .http1_1, method: .POST, uri: "/first")))
+        try connection.receive(.body(ByteBuffer(string: "missed ")))
+        connection.level.value = .trace
+        try connection.receive(.body(ByteBuffer(string: "logged")))
+        try connection.receive(.end(nil))
+
+        connection.level.value = .info
+        try connection.send(.head(.init(version: .http1_1, status: .ok)))
+        try connection.send(.body(.byteBuffer(ByteBuffer(string: "missed"))))
+        connection.level.value = .trace
+        try connection.send(.end(nil))
+
+        try connection.receive(.POST, "/second", body: ["whole"])
+        try connection.send(body: ["whole"])
+
+        #expect(connection.log == [
+            LogLine(.trace, "POST /first HTTP/1.1\n\n[7 bytes passed while trace was off]\nlogged\n"),
+            LogLine(.trace, "HTTP/1.1 200 OK\n\n[6 bytes passed while trace was off]\n"),
+            LogLine(.trace, "POST /second HTTP/1.1\n\nwhole\n"),
+            LogLine(.trace, "HTTP/1.1 200 OK\n\nwhole\n")
+        ])
+    }
+
+    @Test("A message during which trace is switched off is dropped, and leaves nothing for the next")
+    func levelLoweredInsideBody() throws {
+        let connection = LoggedConnection(level: .trace)
+        defer { connection.close() }
+
+        try connection.receive(.head(.init(version: .http1_1, method: .POST, uri: "/first")))
+        try connection.receive(.body(ByteBuffer(string: "first")))
+        connection.level.value = .info
+        try connection.receive(.end(nil))
+        connection.level.value = .trace
+        try connection.receive(.POST, "/second", body: ["second"])
+
+        #expect(connection.log == [LogLine(.trace, "POST /second HTTP/1.1\n\nsecond\n")])
+    }
+
+    @Test("Raising the level logs an open SSE stream from its next message on")
+    func levelRaisedInsideStream() throws {
+        let connection = LoggedConnection(level: .notice)
+        defer { connection.close() }
+
+        try connection.receive(.GET, "/mcp")
+        try connection.send(.head(.init(version: .http1_1, status: .ok)))
+        try connection.send(.body(.byteBuffer(ByteBuffer(string: "data: 1\n\n"))))
+        connection.level.value = .trace
+        try connection.send(.body(.byteBuffer(ByteBuffer(string: "data: 2\n\n"))))
+
+        #expect(connection.log == [LogLine(.trace, "SSE: data: 2\n\n")])
+        #expect(connection.copies.value == 1)
+    }
+}
+
+private struct LogLine: Equatable {
+    let level: Logger.Level
+    let message: String
+
+    init(_ level: Logger.Level, _ message: String) {
+        self.level = level
+        self.message = message
+    }
+}
+
+/// A server connection as its ``HTTPLogger`` sees it, with a level that can change while it is open.
+private final class LoggedConnection {
+    let level: HTTPTransportBox<Logger.Level>
+    /// How many parts of a body were copied for the log.
+    let copies = HTTPTransportBox(0)
+    private let lines = HTTPTransportBox<[LogLine]>([])
+    private let channel: EmbeddedChannel
+
+    var log: [LogLine] { lines.value }
+
+    init(level initialLevel: Logger.Level) {
+        level = HTTPTransportBox(initialLevel)
+        let handler = HTTPLogger(copyText: { [copies] buffer in
+            copies.modify { $0 += 1 }
+            return String(buffer: buffer)
+        })
+        let logger = Logger(label: "HTTP") { [level, lines] _ in
+            AdjustableLogHandler(level: level, lines: lines)
+        }
+        handler.httpLogger = logger
+        handler.sseLogger = logger
+        channel = EmbeddedChannel(handler: handler)
+    }
+
+    func receive(_ part: HTTPServerRequestPart) throws { try channel.writeInbound(part) }
+    func send(_ part: HTTPServerResponsePart) throws { try channel.writeOutbound(part) }
+
+    func receive(_ method: HTTPMethod, _ uri: String, headers: HTTPHeaders = [:], body: [String] = []) throws {
+        try receive(.head(.init(version: .http1_1, method: method, uri: uri, headers: headers)))
+        for part in body { try receive(.body(ByteBuffer(string: part))) }
+        try receive(.end(nil))
+    }
+
+    func send(headers: HTTPHeaders = [:], body: [String] = []) throws {
+        try send(.head(.init(version: .http1_1, status: .ok, headers: headers)))
+        for part in body { try send(.body(.byteBuffer(ByteBuffer(string: part)))) }
+        try send(.end(nil))
+    }
+
+    func close() {
+        _ = try? channel.finish(acceptAlreadyClosed: true)
+    }
+}
+
+/// Reads its level anew for each message, like the handler of a server whose log level
+/// is changed while it runs.
+private struct AdjustableLogHandler: LogHandler {
+    let level: HTTPTransportBox<Logger.Level>
+    let lines: HTTPTransportBox<[LogLine]>
+    var metadata: Logger.Metadata = [:]
+
+    var logLevel: Logger.Level {
+        get { level.value }
+        set { level.value = newValue }
+    }
+
+    subscript(metadataKey key: String) -> Logger.Metadata.Value? {
+        get { metadata[key] }
+        set { metadata[key] = newValue }
+    }
+
+    func log(event: LogEvent) {
+        lines.modify { $0.append(LogLine(event.level, event.message.description)) }
+    }
+}
+#endif
