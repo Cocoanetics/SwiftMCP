@@ -43,7 +43,7 @@ extension EmissionVisibilityServer {
     func emitCIFailed() -> Int { 0 }
 }
 
-@Suite("MCPServerProxy events client API")
+@Suite("MCPServerProxy events client API", .timeLimit(.minutes(1)))
 struct MCPServerProxyEventsTests {
     private static let webhookURL = "https://example.com/mcp-events/hook"
 

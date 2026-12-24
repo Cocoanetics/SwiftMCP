@@ -5,7 +5,7 @@ import Testing
 
 private typealias Note = MCPEventsExtension.Notification
 
-@Suite("MCPServerProxy events/stream client")
+@Suite("MCPServerProxy events/stream client", .timeLimit(.minutes(1)))
 struct MCPServerProxyEventStreamTests {
     @Test("Two concurrent streams each receive only the notifications carrying their subscription id")
     func demultiplexesConcurrentStreams() async throws {

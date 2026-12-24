@@ -31,7 +31,8 @@ extension MCPEventDeliveryTests {
         #expect(page.events.isEmpty)
     }
 
-    @Test("Every declared payload is signed as object data and agrees with poll and the replay log")
+    @Test("Every declared payload is signed as object data and agrees with poll and the replay log",
+          .timeLimit(.minutes(1)))
     func webhookPayloadRoundTrips() async throws {
         let receiver = try LocalWebhookReceiver { _, _ in (200, [:]) }
         defer { receiver.stop() }

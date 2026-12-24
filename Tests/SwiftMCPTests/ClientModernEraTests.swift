@@ -3,7 +3,7 @@ import Testing
 import Foundation
 @testable import SwiftMCP
 
-@Suite("Modern client era negotiation & request path")
+@Suite("Modern client era negotiation & request path", .timeLimit(.minutes(1)))
 struct ClientModernEraTests {
     init() {
         TestLoggingBootstrap.install()

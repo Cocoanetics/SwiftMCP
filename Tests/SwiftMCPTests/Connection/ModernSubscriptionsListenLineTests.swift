@@ -4,7 +4,7 @@ import Foundation
 @testable import SwiftMCP
 
 extension ModernSubscriptionsListenTests {
-    @Test("A line server that would apply listens out of order keeps the newest filter")
+    @Test("A line server that would apply listens out of order keeps the newest filter", .timeLimit(.minutes(1)))
     func lineListenReorderKeepsNewestFilter() async throws {
         let server = ListenReorderTestServer()
         let relay = ReorderingListenRelay(server: server)
@@ -39,7 +39,7 @@ extension ModernSubscriptionsListenTests {
         #expect(delivered, "The server keeps the newest filter, so the resource update arrives")
     }
 
-    @Test("A line listen the server never acknowledges does not hold back later filters")
+    @Test("A line listen the server never acknowledges does not hold back later filters", .timeLimit(.minutes(1)))
     func unacknowledgedLineListenReleasesTurn() async throws {
         let fake = FakeLineServer { message in
             guard case .request(let request) = message else { return nil }
