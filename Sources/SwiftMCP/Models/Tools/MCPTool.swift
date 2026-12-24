@@ -8,7 +8,7 @@
 import Foundation
 
 /// Represents a tool that can be used by an AI model
-public struct MCPTool: Sendable {
+public struct MCPTool: Sendable, Equatable {
     /// The name of the tool
     public let name: String
 
