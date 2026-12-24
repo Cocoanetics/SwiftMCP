@@ -15,7 +15,7 @@ struct MCPServerProxyHTTPRequestErrorTests {
     }
 
     @Test("Request transport failures preserve their URLError code", arguments: [
-        URLError.Code.cannotConnectToHost, .timedOut, .notConnectedToInternet
+        URLError.Code.cannotConnectToHost, .timedOut, .notConnectedToInternet, .networkConnectionLost
     ])
     func preservesTransportError(code: URLError.Code) async throws {
         let proxy = await proxy(path: String(code.rawValue))

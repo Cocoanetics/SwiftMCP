@@ -14,6 +14,17 @@ extension MCPServerProxy {
             ?? MCPServerProxyError.communicationError(error.localizedDescription)
     }
 
+    /// Requests the server may receive twice when a connection is lost under
+    /// them: the handshake, where a second `initialize` leaves at most an unused
+    /// session behind, and the protocol's own checks and listings. Tool calls and
+    /// everything else that runs code of the server's author are missing on
+    /// purpose, because nothing is known here about its effects.
+    private static let repeatableMethods: Set<String> = [
+        "initialize", "server/discover", "ping",
+        "tools/list", "resources/list", "resources/templates/list", "prompts/list",
+        MCPEventsExtension.listMethod
+    ]
+
     // Uses `URLSession.bytes(for:)` on every platform: native on Apple
     // (macOS 12 / iOS 15, the package floor) and via SwiftCross's shim on
     // Linux / Windows / Android.
@@ -36,6 +47,7 @@ extension MCPServerProxy {
         }
 
         let requestBody = try JSONRPCMessage.makeEncoder().encode(message)
+        let isRepeatable = message.method.map(Self.repeatableMethods.contains) ?? false
         let session = try sharedURLSession()
 
         // Run the whole exchange under the session so `disconnect()` also ends
@@ -50,7 +62,8 @@ extension MCPServerProxy {
                     requestBody: requestBody,
                     lastEventID: nil,
                     retryMilliseconds: 1000,
-                    extraHeaders: extraHeaders
+                    extraHeaders: extraHeaders,
+                    isRepeatable: isRepeatable
                 )
             }
         } catch {
@@ -70,7 +83,8 @@ extension MCPServerProxy {
         requestBody: Data?,
         lastEventID: String?,
         retryMilliseconds: Int,
-        extraHeaders: [String: String] = [:]
+        extraHeaders: [String: String] = [:],
+        isRepeatable: Bool = false
     ) async throws -> JSONRPCMessage {
         var request = URLRequest(url: endpointURL)
         request.httpMethod = requestBody == nil ? "GET" : "POST"
@@ -87,7 +101,7 @@ extension MCPServerProxy {
             configureSSEGETRequest(&request, sseConfig: sseConfig, lastEventID: lastEventID)
         }
 
-        let (asyncBytes, response) = try await session.bytes(for: request)
+        let (asyncBytes, response) = try await session.bytes(for: request, isRepeatable: isRepeatable)
         guard let httpResponse = response as? HTTPURLResponse else {
             throw MCPServerProxyError.communicationError("Invalid HTTP response")
         }

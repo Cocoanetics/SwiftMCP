@@ -362,7 +362,8 @@ extension MCPServerProxy {
         for (name, value) in extraHeaders {
             request.setValue(value, forHTTPHeaderField: name)
         }
-        let (_, response) = try await URLSession.shared.data(for: request)
+        // A notification only announces something, so a second one does no harm.
+        let (_, response) = try await sharedURLSession().data(for: request, isRepeatable: true)
         if let httpResponse = response as? HTTPURLResponse,
            !(200...299).contains(httpResponse.statusCode) {
             throw MCPServerProxyError.communicationError(
