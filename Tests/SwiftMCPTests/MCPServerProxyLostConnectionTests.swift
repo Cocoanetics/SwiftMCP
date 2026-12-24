@@ -1,0 +1,112 @@
+#if Client && Server && canImport(Darwin)
+import Foundation
+import Testing
+@testable import SwiftMCP
+
+/// A server may close a pooled connection at the very moment a POST goes out on
+/// it. URLSession fails that POST with `networkConnectionLost` and leaves it to
+/// the client to know whether the request can be sent again.
+@Suite("MCPServerProxy lost connections", .loopbackShared, .timeLimit(.minutes(1)))
+struct MCPServerProxyLostConnectionTests {
+    /// Connects, and leaves two idle connections in the proxy's pool: a request
+    /// that is repeated on the second one fails again.
+    private func connect(
+        to server: ConnectionClosingServer,
+        era: MCPClientEraPreference = .legacy
+    ) async throws -> MCPServerProxy {
+        let proxy = MCPServerProxy(config: .sse(config: MCPServerSseConfig(url: server.url)))
+        await proxy.setEraPreference(era)
+        try await proxy.connect()
+        server.gatherPings(2)
+        async let first: Void = proxy.ping()
+        async let second: Void = proxy.ping()
+        _ = try await (first, second)
+        return proxy
+    }
+
+    @Test("After a server restart, a ping reports the invalidated session and the proxy can reconnect",
+          arguments: [MCPClientEraPreference.legacy, .auto])
+    func pingAndReconnectAfterRestart(era: MCPClientEraPreference) async throws {
+        let server = try ConnectionClosingServer()
+        defer { server.stop() }
+        let proxy = try await connect(to: server, era: era)
+        defer { LoopbackTeardown.run { await proxy.disconnect() } }
+
+        server.restart()
+        await #expect {
+            try await proxy.ping()
+        } throws: { error in
+            guard case MCPServerProxyError.sessionInvalidated = error else { return false }
+            return true
+        }
+        #expect(server.closedUnderRequest == 1)
+
+        // The handshake goes out on another connection the restart left behind.
+        try await proxy.connect()
+        try await proxy.ping()
+        #expect(server.closedUnderRequest > 1)
+    }
+
+    @Test("A tool call that reached the server is never sent again")
+    func deliveredToolCallIsNotRepeated() async throws {
+        let server = try ConnectionClosingServer()
+        defer { server.stop() }
+        let proxy = try await connect(to: server)
+        defer { LoopbackTeardown.run { await proxy.disconnect() } }
+
+        server.closeConnections(after: .body)
+        await #expect {
+            _ = try await proxy.callTool("charge")
+        } throws: { ($0 as? URLError)?.code == .networkConnectionLost }
+        #expect(server.received("tools/call") == 1)
+        #expect(server.closedUnderRequest == 1)
+    }
+
+    @Test("A tool call that never arrived in full is sent again and runs once")
+    func undeliveredToolCallIsRepeated() async throws {
+        let server = try ConnectionClosingServer()
+        defer { server.stop() }
+        let proxy = try await connect(to: server)
+        defer { LoopbackTeardown.run { await proxy.disconnect() } }
+
+        // More than both socket buffers hold, so the server's kernel cannot have
+        // taken the whole request when the connection closes.
+        let argument = String(repeating: "x", count: 16 << 20)
+        server.closeConnections(after: .head)
+        #expect(try await proxy.callTool("charge", arguments: ["data": .string(argument)]) == "done")
+        #expect(server.received("tools/call") == 1)
+        #expect(server.closedUnderRequest == 1)
+    }
+
+    @Test("A request is repeated once, not for as long as connections are lost")
+    func repeatsOnlyOnce() async throws {
+        let server = try ConnectionClosingServer()
+        defer { server.stop() }
+        let proxy = try await connect(to: server)
+        defer { LoopbackTeardown.run { await proxy.disconnect() } }
+
+        server.closeEveryConnection()
+        await #expect {
+            try await proxy.ping()
+        } throws: { ($0 as? URLError)?.code == .networkConnectionLost }
+        #expect(server.closedUnderRequest == 2)
+    }
+
+    @Test("Disconnecting ends a repeated request and closes its connection")
+    func disconnectEndsRepeatedRequest() async throws {
+        let server = try ConnectionClosingServer()
+        defer { server.stop() }
+        let proxy = try await connect(to: server)
+
+        server.closeConnections(after: .body)
+        server.stopAnswering()
+        let ping = Task { try await proxy.ping() }
+        #expect(await HTTPTransportTestHelpers.waitForCondition { server.unanswered == 1 })
+        #expect(server.closedUnderRequest == 1)
+
+        await proxy.disconnect()
+        await #expect(throws: CancellationError.self) { try await ping.value }
+        #expect(await HTTPTransportTestHelpers.waitForCondition { server.unanswered == 0 })
+    }
+}
+#endif
