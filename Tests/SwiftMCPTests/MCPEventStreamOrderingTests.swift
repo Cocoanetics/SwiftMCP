@@ -19,7 +19,9 @@ actor GatedEventLog: MCPEventLog, CancellableWaiting {
         }
     }
 
+    /// Lets the parked append go on. If none is parked yet, it passes when it comes.
     func release() {
+        holdNext = false
         held?.resume()
         held = nil
     }
