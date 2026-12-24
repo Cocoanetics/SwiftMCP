@@ -20,6 +20,8 @@ public struct OAuthConfiguration: Sendable {
         /// metadata and forwards `/authorize`, `/oauth/*` (token and dynamic client
         /// registration), `/userinfo`, `/u/*`, `/.well-known/jwks.json` and
         /// `/.well-known/openid-configuration` to ``OAuthConfiguration/issuer``.
+        /// A forwarded request fails if the issuer has not answered it completely
+        /// after 30 seconds.
         /// With ``OAuthConfiguration/transparentProxy`` the metadata names the
         /// transport itself as the authorization server.
         case proxy
@@ -66,7 +68,9 @@ public struct OAuthConfiguration: Sendable {
     /// `/.well-known/oauth-authorization-server`, for clients of the 2025-03-26 MCP
     /// authorization spec, which look for it on the MCP host. The copy is the issuer's
     /// own document, so it keeps naming the issuer's endpoints, including its
-    /// `registration_endpoint`. ``Mode/proxy`` always serves its metadata.
+    /// `registration_endpoint`. It is fetched for each request; an issuer that has not
+    /// delivered it completely after 10 seconds is answered for with `502`.
+    /// ``Mode/proxy`` always serves its metadata.
     public let mirrorsAuthorizationServerMetadata: Bool
     /// The `typ` header JWT access tokens must carry; `"at+jwt"` rejects ID tokens
     /// presented as access tokens (RFC 9068 §4). Applies to the built-in JWT validation;
@@ -154,7 +158,8 @@ public struct OAuthConfiguration: Sendable {
     }
 
     /// Validate the provided bearer token either using the custom validator,
-    /// introspection, or by checking JWT claims against the issuer's JWKS.
+    /// introspection, or by checking JWT claims against the issuer's JWKS. A token is
+    /// refused if the issuer has not answered completely after 5 seconds.
     public func validate(token: String?) async -> Bool {
         await validation(of: token).isValid
     }
@@ -184,7 +189,8 @@ public struct OAuthConfiguration: Sendable {
             request.httpBody = Data("token=\(token)".utf8)
 
             do {
-                let (data, response) = try await URLSession.shared.data(for: request)
+                let (data, response) = try await URLSession.shared.data(
+                    for: request, timeLimit: IssuerTimeLimit.validation)
                 guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { return .invalid }
                 guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                       let active = json["active"] as? Bool else {
@@ -209,7 +215,8 @@ public struct OAuthConfiguration: Sendable {
     /// `{issuer}/userinfo`. With ``Mode/externalAuthorizationServer`` the issuer may be a
     /// pure OAuth authorization server without one, so this returns `nil` without a request.
     /// - Parameter token: The access token to use for the request
-    /// - Returns: User information as a UserInfo struct, or nil in external mode or if the request fails
+    /// - Returns: User information as a UserInfo struct, or nil in external mode, if the request
+    ///   fails, or if it is not complete after 5 seconds
     public func fetchUserInfo(token: String) async -> UserInfo? {
         // A pure OAuth resource server does not assume an OIDC userinfo endpoint.
         guard mode == .proxy else { return nil }
@@ -224,7 +231,8 @@ public struct OAuthConfiguration: Sendable {
         // print("[OAuthConfiguration] Fetching user info from: \(userinfoURL.absoluteString)")
 
         do {
-            let (data, response) = try await URLSession.shared.data(for: request)
+            let (data, response) = try await URLSession.shared.data(
+                for: request, timeLimit: IssuerTimeLimit.validation)
             guard let http = response as? HTTPURLResponse else {
                 // print("[OAuthConfiguration] Invalid response type for userinfo request")
                 return nil

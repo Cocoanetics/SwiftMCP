@@ -67,6 +67,65 @@ struct HTTPTransportAdditionalHostsTests {
         #expect(transport.port == shadow.port)
         try await transport.stop()
     }
+
+    @Test(
+        "Port 0 moves to another port when a loopback address is taken on the first one",
+        arguments: ["127.0.0.1", "::1"]
+    )
+    func takenEphemeralPortIsReplaced(takenHost: String) async throws {
+        let transport = makeTransport(port: 0)
+        let adapter = NIOHTTPServerAdapter(engine: transport, logger: transport.logger)
+        let shadow = HTTPTransportBox<ShadowListener?>(nil)
+        defer { if let shadow = shadow.value { close(shadow.descriptor) } }
+        let port = try await adapter.start(primaryHostBound: { port in
+            // The wildcard has the port the kernel picked; take the loopback address on it.
+            if shadow.value == nil { shadow.value = ShadowListener(host: takenHost, port: port) }
+        })
+        do {
+            let takenPort = try #require(shadow.value?.port)
+            #expect(port != takenPort)
+            for host in ["::", "127.0.0.1", "::1"] {
+                #expect(shadowBind(host: host, port: port) == EADDRINUSE, "\(host)")
+            }
+            // The hosts bound before the taken one have let go of the first port.
+            for host in ["::", "127.0.0.1"] where host != takenHost {
+                #expect(shadowBind(host: host, port: takenPort) == 0, "\(host)")
+            }
+            try await adapter.shutdown()
+        } catch {
+            try? await adapter.shutdown()
+            throw error
+        }
+    }
+
+    @Test("A start whose every port is taken fails after a bounded number of ports and releases them")
+    func takenPortsRunOut() async throws {
+        let explicit = try #require(ShadowListener(host: "127.0.0.1"))
+        defer { close(explicit.descriptor) }
+        // An explicit port is never exchanged for another one.
+        for (port, attempts) in [(0, NIOHTTPServerAdapter.ephemeralPortAttempts), (explicit.port, 1)] {
+            let transport = makeTransport(port: port)
+            let adapter = NIOHTTPServerAdapter(engine: transport, logger: transport.logger)
+            let triedPorts = HTTPTransportBox<[Int]>([])
+            let shadows = HTTPTransportBox<[ShadowListener]>([])
+            defer { for shadow in shadows.value { close(shadow.descriptor) } }
+            do {
+                _ = try await adapter.start(primaryHostBound: { port in
+                    triedPorts.modify { $0.append(port) }
+                    guard let shadow = ShadowListener(host: "127.0.0.1", port: port) else { return }
+                    shadows.modify { $0.append(shadow) }
+                })
+                Issue.record("start() succeeded although 127.0.0.1 was taken on every port")
+                try await adapter.shutdown()
+            } catch let TransportError.bindingFailed(message) {
+                #expect(message.contains("in use on 127.0.0.1"), "\(message)")
+            }
+            #expect(triedPorts.value.count == attempts)
+            for port in triedPorts.value {
+                #expect(shadowBind(host: "::", port: port) == 0, "\(port)")
+            }
+        }
+    }
 }
 
 /// A listening socket bound the way a shadowing process would bind it.

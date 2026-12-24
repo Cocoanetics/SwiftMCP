@@ -124,6 +124,15 @@ public final class HTTPSSETransport: Transport, MCPTransport, Service, MCPHTTPEn
     /// decides per request whether it wants it. `nil` (the default) costs nothing.
     public var exchangeObserver: (any HTTPExchangeObserver)?
 
+    /// The request header fields that server code can read as
+    /// ``RequestContext/httpHeaders`` while it handles a message.
+    ///
+    /// Every other field is withheld, because any custom header can carry a credential.
+    /// Before adding one to the ``defaultExposedRequestHeaders``, make sure that its
+    /// values may appear in logs. `Authorization`, `Proxy-Authorization`, `Cookie` and
+    /// `Mcp-Session-Id` are withheld even when listed here. Set it before `start()`.
+    public var exposedRequestHeaders = HTTPSSETransport.defaultExposedRequestHeaders
+
     /// The current keep-alive mode for the transport.
     public var keepAliveMode: KeepAliveMode = .ping {
         didSet {
@@ -269,16 +278,29 @@ public final class HTTPSSETransport: Transport, MCPTransport, Service, MCPHTTPEn
         return maxMessageSize
     }
 
-    /// Route and dispatch one request, returning the response the adapter writes.
+    /// Route and dispatch one request from an unknown peer.
     public func handle(head: HTTPRequest, bodyStream: AsyncStream<Data>) async -> EngineResponse {
-        guard let recorder = HTTPExchangeRecorder(observer: exchangeObserver, request: head) else {
-            return await route(head: head, bodyStream: bodyStream)
-        }
-        let response = await route(head: head, bodyStream: recorder.recordingRequest(bodyStream))
-        return recorder.recordingResponse(response)
+        await handle(head: head, bodyStream: bodyStream, peerAddress: nil)
     }
 
-    private func route(head: HTTPRequest, bodyStream: AsyncStream<Data>) async -> EngineResponse {
+    /// Route and dispatch one request, returning the response the adapter writes.
+    public func handle(
+        head: HTTPRequest,
+        bodyStream: AsyncStream<Data>,
+        peerAddress: String?
+    ) async -> EngineResponse {
+        guard let recorder = HTTPExchangeRecorder(observer: exchangeObserver, request: head) else {
+            return await route(head: head, bodyStream: bodyStream, peerAddress: peerAddress)
+        }
+        let recorded = recorder.recordingRequest(bodyStream)
+        return recorder.recordingResponse(await route(head: head, bodyStream: recorded, peerAddress: peerAddress))
+    }
+
+    private func route(
+        head: HTTPRequest,
+        bodyStream: AsyncStream<Data>,
+        peerAddress: String?
+    ) async -> EngineResponse {
         let uri = head.path ?? "/"
         let (path, queryParams) = Self.parseURI(uri)
 
@@ -306,7 +328,7 @@ public final class HTTPSSETransport: Transport, MCPTransport, Service, MCPHTTPEn
         let request = HTTPRouteRequest<AsyncStream<Data>>(
             method: head.method, uri: uri, path: path,
             headerFields: Self.requestHeaderFields(from: head), body: bodyStream,
-            pathParams: routeMatch.pathParams, queryParams: queryParams
+            pathParams: routeMatch.pathParams, queryParams: queryParams, peerAddress: peerAddress
         )
 
         do {
@@ -357,38 +379,6 @@ public final class HTTPSSETransport: Transport, MCPTransport, Service, MCPHTTPEn
         if !suppressDebug {
             logger.debug("Request SSE stream removed")
         }
-    }
-
-    // MARK: - Request helpers (NIO-free, shared by every adapter)
-
-    /// The request's header fields, re-exposing the `Host` header that the HTTP/1
-    /// codec lifts into the `:authority` pseudo-header, so routes that read
-    /// `header("Host")` keep working.
-    static func requestHeaderFields(from request: HTTPRequest) -> HTTPFields {
-        var fields = request.headerFields
-        // `HTTPField.Name.host` is unavailable (HTTP/2 maps Host to `:authority`),
-        // so reconstruct the literal `Host` field name to re-expose it.
-        let hostName = HTTPField.Name("Host")!
-        if let authority = request.authority, fields[hostName] == nil {
-            fields[hostName] = authority
-        }
-        return fields
-    }
-
-    /// Split a URI into its path and decoded query parameters.
-    static func parseURI(_ uri: String) -> (path: String, queryParams: [(String, String)]) {
-        guard let questionMark = uri.firstIndex(of: "?") else {
-            return (uri, [])
-        }
-        let path = String(uri[..<questionMark])
-        let queryString = String(uri[uri.index(after: questionMark)...])
-        let queryParams = queryString.split(separator: "&").compactMap { pair -> (String, String)? in
-            let parts = pair.split(separator: "=", maxSplits: 1)
-            guard let key = parts.first.flatMap({ String($0).removingPercentEncoding }) else { return nil }
-            let value = parts.count > 1 ? (String(parts[1]).removingPercentEncoding ?? "") : ""
-            return (key, value)
-        }
-        return (path, queryParams)
     }
 }
 #endif

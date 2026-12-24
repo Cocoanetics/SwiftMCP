@@ -107,7 +107,8 @@ extension HTTPSSETransport {
 			return await dispatchStreamable(
 				messages: messages,
 				token: token,
-				context: context
+				context: context,
+				origin: origin(of: request)
 			)
 		} catch {
 			return decodeFailureResponse(error: error, sessionHeader: sessionHeader)
@@ -233,7 +234,8 @@ extension HTTPSSETransport {
 	private func dispatchStreamable(
 		messages: [JSONRPCMessage],
 		token: String?,
-		context: StreamableHTTPContext
+		context: StreamableHTTPContext,
+		origin: HTTPRequestOrigin
 	) async -> RouteResponse {
 		if let pong = sessionlessPingResponse(context: context, messages: messages) {
 			return pong
@@ -242,7 +244,7 @@ extension HTTPSSETransport {
 			return await handleSubscriptionsListen(listen, token: token, context: context)
 		}
 		guard batchContainsRequests(messages) else {
-			return await dispatchNotifications(messages, token: token, context: context)
+			return await dispatchNotifications(messages, token: token, context: context, origin: origin)
 		}
 
 		// Validate Accept BEFORE materializing a session, so a rejection mints
@@ -271,7 +273,7 @@ extension HTTPSSETransport {
 		Task {
 			// A client disconnected since has none of the batch run: its stream just ends.
 			let responses = await session.workUnlessDisconnected(onStream: streamContext) { _ in
-				await self.processInbound(messages)
+				await self.processInbound(messages, origin: origin)
 			} ?? []
 
 			for response in responses {
@@ -310,12 +312,15 @@ extension HTTPSSETransport {
 	private func dispatchNotifications(
 		_ messages: [JSONRPCMessage],
 		token: String?,
-		context: StreamableHTTPContext
+		context: StreamableHTTPContext,
+		origin: HTTPRequestOrigin
 	) async -> RouteResponse {
 		let session = await admittedSession(for: context)
 		await bindBearerTokenIfNeeded(token, to: context.sessionID)
 		// Admitted as they begin, so none runs for a client disconnected meanwhile.
-		guard await session.workUnlessDisconnected({ _ in await self.processInbound(messages) }) != nil else {
+		guard await session.workUnlessDisconnected({ _ in
+			await self.processInbound(messages, origin: origin)
+		}) != nil else {
 			return unknownSessionResponse()
 		}
 
@@ -346,18 +351,24 @@ extension HTTPSSETransport {
 	/// Process an inbound HTTP payload: through the connected ``MCPDispatcher``
 	/// (decoupled mode, where the gate lives) or the transport's own server
 	/// (server-coupled mode, gated upstream at the HTTP layer). Bind the session
-	/// (and any request-stream scope) before calling.
-	internal func processInbound(_ messages: [JSONRPCMessage]) async -> [JSONRPCMessage] {
-		if let dispatcher = self.dispatcher {
-			if messages.count == 1 {
-				if let reply = await dispatcher.handle(messages[0]) {
-					return [reply]
+	/// (and any request-stream scope) before calling. Every message's
+	/// ``RequestContext`` carries `origin`, the request the payload arrived in.
+	internal func processInbound(
+		_ messages: [JSONRPCMessage],
+		origin: HTTPRequestOrigin
+	) async -> [JSONRPCMessage] {
+		await HTTPRequestOrigin.$current.withValue(origin) {
+			if let dispatcher = self.dispatcher {
+				if messages.count == 1 {
+					if let reply = await dispatcher.handle(messages[0]) {
+						return [reply]
+					}
+					return []
 				}
-				return []
+				return await dispatcher.handle(messages)
 			}
-			return await dispatcher.handle(messages)
+			return await self.server?.processBatch(messages, ignoringEmptyResponses: true) ?? []
 		}
-		return await self.server?.processBatch(messages, ignoringEmptyResponses: true) ?? []
 	}
 
 	/// Handle DELETE /mcp — remove a session.

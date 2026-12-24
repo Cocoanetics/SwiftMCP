@@ -127,9 +127,11 @@ nonisolated private let __mcpPromptMetadata_\(functionName) = MCPPromptMetadata(
 
         let tryPrefix = metadata.isThrowing ? "try " : ""
         let awaitPrefix = metadata.isAsync ? "await " : ""
+        // `as Any` spelled out: without it an Optional result is a warning
+        // in the module that uses the macro.
         wrapperFunc += """
         let result = \(tryPrefix)\(awaitPrefix)\(functionName)(\(parameterList))
-        return PromptMessage.fromResult(result)
+        return PromptMessage.fromResult(result as Any)
     }
     """
         return wrapperFunc

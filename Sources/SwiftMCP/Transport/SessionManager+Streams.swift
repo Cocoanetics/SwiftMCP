@@ -306,13 +306,10 @@ extension SessionManager {
         hub.remove(streamID: streamID)
         retireAnnouncedConnection(streamID, remember: true)
 
-        if var streamIDs = sessionStreams[meta.sessionID] {
-            streamIDs.remove(streamID)
-            if streamIDs.isEmpty {
-                sessionStreams.removeValue(forKey: meta.sessionID)
-            } else {
-                sessionStreams[meta.sessionID] = streamIDs
-            }
+        // Changed in place: a set taken out and stored back is copied for every stream.
+        sessionStreams[meta.sessionID]?.remove(streamID)
+        if sessionStreams[meta.sessionID]?.isEmpty == true {
+            sessionStreams.removeValue(forKey: meta.sessionID)
         }
 
         if primaryGeneralStreamIDs[meta.sessionID] == streamID {

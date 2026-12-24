@@ -31,6 +31,10 @@ public struct HTTPRouteRequest<Body: Sendable>: Sendable {
 	/// For example, `?tag=a&tag=b` yields `[("tag", "a"), ("tag", "b")]`.
 	public let queryParams: [(String, String)]
 
+	/// The numeric IP address at the other end of the TCP connection, `nil` if the adapter
+	/// has none. Behind a reverse proxy it is the proxy's: see ``RequestContext/peerAddress``.
+	public let peerAddress: String?
+
 	public init(
 		method: HTTPRequest.Method,
 		uri: String,
@@ -38,7 +42,8 @@ public struct HTTPRouteRequest<Body: Sendable>: Sendable {
 		headerFields: HTTPFields,
 		body: Body,
 		pathParams: [String: String],
-		queryParams: [(String, String)]
+		queryParams: [(String, String)],
+		peerAddress: String? = nil
 	) {
 		self.method = method
 		self.uri = uri
@@ -47,6 +52,7 @@ public struct HTTPRouteRequest<Body: Sendable>: Sendable {
 		self.body = body
 		self.pathParams = pathParams
 		self.queryParams = queryParams
+		self.peerAddress = peerAddress
 	}
 
 	// MARK: - Convenience

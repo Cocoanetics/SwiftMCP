@@ -95,7 +95,7 @@ public struct EngineResponse: Sendable {
 ///
 /// The adapter owns the socket, HTTP framing, and the read/write loops; the
 /// engine owns routing, sessions, and SSE. For each inbound request the adapter
-/// calls ``handle(head:bodyStream:)`` and writes back the ``EngineResponse``,
+/// calls ``handle(head:bodyStream:peerAddress:)`` and writes back the ``EngineResponse``,
 /// reporting a buffered one through ``EngineResponse/ended(written:)``; for
 /// an SSE response it binds the live connection via ``registerConnection(_:for:)``
 /// and reports the socket closing through ``connectionDisconnected(_:)``. Swapping
@@ -117,9 +117,11 @@ public protocol MCPHTTPEngine: AnyObject, Sendable {
     /// to that address. Listing the loopback addresses here makes the server
     /// hold them itself, so such a later bind fails with `EADDRINUSE`. Starting
     /// fails when one cannot be bound: a listener that took the address first
-    /// stops the start instead of silently receiving clients. Linux already
-    /// refuses a specific bind beside a listening wildcard on the same port,
-    /// so these binds fail there too.
+    /// stops the start instead of silently receiving clients. With an ephemeral
+    /// port the address may merely be taken on the port picked for
+    /// `configuredHost`, so the adapter tries a few other ports before it fails.
+    /// Linux already refuses a specific bind beside a listening wildcard on the
+    /// same port, so these binds fail there too.
     var additionalHosts: [String] { get }
 
     /// The maximum request-body size for the route matching `head`, in bytes.
@@ -128,6 +130,13 @@ public protocol MCPHTTPEngine: AnyObject, Sendable {
 
     /// Route and dispatch one request, returning the response to write back.
     func handle(head: HTTPRequest, bodyStream: AsyncStream<Data>) async -> EngineResponse
+
+    /// Route and dispatch one request, returning the response to write back.
+    ///
+    /// `peerAddress` is the numeric IP address at the other end of the request's TCP
+    /// connection, `nil` when the adapter has none. An engine that does not implement
+    /// this gets the request without it, through ``handle(head:bodyStream:)``.
+    func handle(head: HTTPRequest, bodyStream: AsyncStream<Data>, peerAddress: String?) async -> EngineResponse
 
     /// Bind a live connection to a freshly-opened SSE stream, returning the token
     /// a later disconnect must present. `nil` if the stream is already gone.
@@ -142,6 +151,14 @@ public protocol MCPHTTPEngine: AnyObject, Sendable {
 
 extension MCPHTTPEngine {
     public var additionalHosts: [String] { [] }
+
+    public func handle(
+        head: HTTPRequest,
+        bodyStream: AsyncStream<Data>,
+        peerAddress: String?
+    ) async -> EngineResponse {
+        await handle(head: head, bodyStream: bodyStream)
+    }
 }
 
 /// HTTP response-shaping shared by every adapter, so a buffered reply gets the
