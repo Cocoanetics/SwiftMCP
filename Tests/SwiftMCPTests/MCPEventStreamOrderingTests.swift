@@ -4,17 +4,19 @@ import Testing
 @testable import SwiftMCP
 
 /// A replay log whose next append can be parked until released.
-actor GatedEventLog: MCPEventLog {
+actor GatedEventLog: MCPEventLog, CancellableWaiting {
     private let log = MCPRingBufferEventLog()
     private var holdNext = false
     private var held: CheckedContinuation<Void, Never>?
-    private var heldWaiters: [CheckedContinuation<Void, Never>] = []
+    var waiters: [UUID: CheckedContinuation<Void, Never>] = [:]
 
     func holdNextAppend() { holdNext = true }
 
+    /// Waits until an append is parked, or until the task is cancelled.
     func waitUntilHeld() async {
-        if held != nil { return }
-        await withCheckedContinuation { heldWaiters.append($0) }
+        while held == nil, !Task.isCancelled {
+            await waitForChange()
+        }
     }
 
     func release() {
@@ -27,8 +29,7 @@ actor GatedEventLog: MCPEventLog {
             holdNext = false
             await withCheckedContinuation { continuation in
                 held = continuation
-                heldWaiters.forEach { $0.resume() }
-                heldWaiters = []
+                notifyWaiters()
             }
         }
         return try await log.append(occurrence, attributes: attributes, at: date)
@@ -63,7 +64,7 @@ private final class Flag: @unchecked Sendable {
     func set() { lock.withLock { value = true } }
 }
 
-@Suite("MCPEvent: events/stream ordering, cancellation and close")
+@Suite("MCPEvent: events/stream ordering, cancellation and close", .timeLimit(.minutes(1)))
 struct MCPEventStreamOrderingTests {
 
     private func summary(_ messages: [JSONRPCMessage]) -> [String] {
