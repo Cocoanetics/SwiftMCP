@@ -97,6 +97,7 @@ let modernKeys = [MCPMetaKey.protocolVersion, MCPMetaKey.clientInfo, MCPMetaKey.
 func makeModernProxy(_ fake: FakeLineServer, preference: MCPClientEraPreference) async -> MCPServerProxy {
     let proxy = MCPServerProxy(config: .stdioHandles(server: ClientDiscoverTestServer()))
     await proxy.setEraPreference(preference)
+    await proxy.disableModernTimeouts()
     await proxy.startLinePeer(transport: fake.clientTransport)
     return proxy
 }

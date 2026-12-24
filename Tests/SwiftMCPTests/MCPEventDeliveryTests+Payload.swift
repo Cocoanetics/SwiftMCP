@@ -62,6 +62,7 @@ extension MCPEventDeliveryTests {
             let proxy = MCPServerProxy(config: .stdioHandles(server: server))
             defer { LoopbackTeardown.run { await proxy.disconnect() } }
             await proxy.setEraPreference(.modern)
+            await proxy.disableModernTimeouts()
             await proxy.setMeta(["accessToken": .string("alice")])
             try await proxy.connect()
             let page = try await proxy.pollEvents(name: fixture.rawValue, cursor: origin)

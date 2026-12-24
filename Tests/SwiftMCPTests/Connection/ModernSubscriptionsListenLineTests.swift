@@ -13,6 +13,7 @@ extension ModernSubscriptionsListenTests {
         await proxy.setResourceNotificationHandler(recorder)
         await proxy.setNotificationHandler("notifications/tools/list_changed", as: JSONValue.self) { _ in }
         await proxy.setEraPreference(.modern)
+        await proxy.disableModernTimeouts()
         await proxy.startLinePeer(transport: relay.clientTransport)
         defer {
             LoopbackTeardown.run {
