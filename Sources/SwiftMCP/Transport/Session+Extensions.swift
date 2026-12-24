@@ -120,9 +120,12 @@ extension Session {
     }
 
     /// Send a notification that the list of available tools changed.
+    ///
+    /// On a line transport, a modern client gets it only while its `subscriptions/listen` asks for it.
     public func sendToolListChanged() async throws {
         guard let notification = listenNotification(
             method: "notifications/tools/list_changed",
+            withoutListen: hasReceivedInitializeRequest,
             accepts: { $0.toolsListChanged }
         ) else {
             return
@@ -131,9 +134,12 @@ extension Session {
     }
 
     /// Send a notification that the list of available resources changed.
+    ///
+    /// On a line transport, a modern client gets it only while its `subscriptions/listen` asks for it.
     public func sendResourceListChanged() async throws {
         guard let notification = listenNotification(
             method: "notifications/resources/list_changed",
+            withoutListen: hasReceivedInitializeRequest,
             accepts: { $0.resourcesListChanged }
         ) else {
             return
@@ -142,9 +148,12 @@ extension Session {
     }
 
     /// Send a notification that the list of available prompts changed.
+    ///
+    /// On a line transport, a modern client gets it only while its `subscriptions/listen` asks for it.
     public func sendPromptListChanged() async throws {
         guard let notification = listenNotification(
             method: "notifications/prompts/list_changed",
+            withoutListen: hasReceivedInitializeRequest,
             accepts: { $0.promptsListChanged }
         ) else {
             return
@@ -180,12 +189,10 @@ extension Session {
     /// - Parameter uri: The URI of the resource that was updated.
     public func sendResourceUpdated(uri: URL) async throws {
         let resource = ResourceURI(uri.absoluteString)
-        guard lineListen != nil || !knowsSubscriptions || subscribedResourceURIs.cover(resource) else {
-            return
-        }
         guard let notification = listenNotification(
             method: "notifications/resources/updated",
             params: ["uri": .string(resource.text)],
+            withoutListen: subscribedResourceURIs.cover(resource),
             accepts: { $0.resourceSubscriptions.cover(resource) }
         ) else {
             return

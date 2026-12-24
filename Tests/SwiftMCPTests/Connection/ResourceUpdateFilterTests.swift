@@ -4,7 +4,8 @@ import Foundation
 import HTTPTypes
 @testable import SwiftMCP
 
-/// Reports whatever resource it is told to as updated, to the client that calls it.
+/// Reports whatever resource it is told to as updated, or its lists as changed, to the client
+/// that calls it.
 @MCPServer(name: "Touching", version: "1.0")
 private actor TouchServer {
     /// A resource, so that the server supports subscriptions.
@@ -13,11 +14,25 @@ private actor TouchServer {
         "ok"
     }
 
+    /// A prompt, so that the server has a list of them.
+    @MCPPrompt
+    func greeting() -> String {
+        "Hello"
+    }
+
     /// Reports a resource as updated.
     /// - Parameter uri: The resource's URI, percent-encoded.
     @MCPTool(description: "Reports a resource as updated")
     func touch(uri: String) async throws {
         try await Session.current?.sendResourceUpdated(uri: try #require(URL(string: uri)))
+    }
+
+    /// Reports all three lists as changed.
+    @MCPTool(description: "Reports the lists as changed")
+    func changeLists() async throws {
+        try await Session.current?.sendToolListChanged()
+        try await Session.current?.sendResourceListChanged()
+        try await Session.current?.sendPromptListChanged()
     }
 }
 
@@ -43,6 +58,8 @@ private struct RelayingServer: MCPServer, Sendable {
         case "initialize" where answersEverything:
             await Session.current?.markInitializeRequestReceived()
             await Session.current?.setNegotiatedProtocolVersion(MCPProtocolVersion.latest)
+        case "tools/call" where answersEverything && request.params?["name"] == "changeLists":
+            try? await inner.changeLists()
         case "tools/call" where answersEverything:
             await report(request.params?["arguments"]?["uri"]?.stringValue ?? "")
         default:
@@ -99,14 +116,18 @@ private struct LineClient {
         try await request("tools/call", ["name": "touch", "arguments": .object(["uri": .string(uri)])])
     }
 
+    mutating func changeLists() async throws -> [String] {
+        try await request("tools/call", ["name": "changeLists", "arguments": .object([:])])
+    }
+
     @discardableResult
-    private mutating func listen(_ filter: JSONDictionary) async throws -> [String] {
+    mutating func listen(_ filter: JSONDictionary) async throws -> [String] {
         try await request("subscriptions/listen", ["notifications": .object(filter)])
     }
 
-    /// Sends a request and returns the URIs reported as updated until its answer: the line keeps
-    /// its order, so these are all the server sent before that. A listen is answered by its
-    /// acknowledgement.
+    /// Sends a request and returns what was reported until its answer, the URIs of the updated
+    /// resources and the methods for the changed lists: the line keeps its order, so this is all
+    /// the server sent before that. A listen is answered by its acknowledgement.
     @discardableResult
     private mutating func request(_ method: String, _ params: JSONDictionary) async throws -> [String] {
         lastID += 1
@@ -116,21 +137,21 @@ private struct LineClient {
         }
         try loopback.clientTransport.send(.request(id: lastID, method: method, params: .object(params)))
 
-        var updated: [String] = []
+        var reported: [String] = []
         while let message = try await inbound.next() {
-            if message.method == "notifications/resources/updated" {
-                updated.append(message.params?["uri"]?.stringValue ?? "")
+            if let method = message.method, method.hasSuffix("/updated") || method.hasSuffix("/list_changed") {
+                reported.append(message.params?["uri"]?.stringValue ?? method)
             } else if message.id == .integer(lastID)
                         || message.params?["_meta"]?[MCPMetaKey.subscriptionId]?.intValue == lastID {
                 #expect(message.error == nil)
                 break
             }
         }
-        return updated
+        return reported
     }
 }
 
-@Suite("Which resource updates the server sends a client", .timeLimit(.minutes(1)))
+@Suite("Which resource updates and list changes the server sends a client", .timeLimit(.minutes(1)))
 struct ResourceUpdateFilterTests {
     static let eras: [MCPClientEraPreference] = [.legacy, .modern]
 
@@ -188,6 +209,32 @@ struct ResourceUpdateFilterTests {
         #expect(try await client.subscribe("line://status") == ["line://early"])
         #expect(try await client.touch("line://status") == ["line://status"])
         #expect(try await client.touch("line://other") == ["line://other"])
+        #expect(try await client.changeLists() == Self.listChanges)
+    }
+
+    static let lists = ["tools", "resources", "prompts"]
+    static let listChanges = lists.map { "notifications/\($0)/list_changed" }
+
+    @Test("Of the lists that change, a modern client hears of the one its listen names", arguments: lists)
+    func modernListChanges(list: String) async throws {
+        var client = try await LineClient(.modern, server: TouchServer())
+        defer { client.stop() }
+
+        #expect(try await client.changeLists() == [])
+
+        try await client.listen(["\(list)ListChanged": true])
+        #expect(try await client.changeLists() == ["notifications/\(list)/list_changed"])
+
+        try await client.listen([:])
+        #expect(try await client.changeLists() == [])
+    }
+
+    @Test("Of the lists that change, a legacy client hears unasked")
+    func legacyListChanges() async throws {
+        var client = try await LineClient(.legacy, server: TouchServer())
+        defer { client.stop() }
+
+        #expect(try await client.changeLists() == Self.listChanges)
     }
 
     @Test("Over HTTP, those its own modern request reports: its listen is another request")
