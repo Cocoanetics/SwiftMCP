@@ -223,7 +223,7 @@ public struct OAuthConfiguration: Sendable {
         // Construct the userinfo endpoint URL (standard OIDC endpoint)
         let userinfoURL = issuer.appendingPathComponent("userinfo")
 
-        var request = URLRequest(url: userinfoURL)
+        var request = URLRequest(url: userinfoURL, cachePolicy: .reloadIgnoringLocalCacheData)
         request.httpMethod = "GET"
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
