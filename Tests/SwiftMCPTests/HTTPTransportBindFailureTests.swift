@@ -18,6 +18,30 @@ import Testing
 @Suite("HTTP transport bind failures", .serialized)
 struct HTTPTransportBindFailureTests {
 
+    @Test("A bind error is recognised in the domain NIO reports it in")
+    func bindFailureIsRecognised() {
+        #if os(Windows)
+        // WSAEADDRINUSE, WSAEACCES, WSAEADDRNOTAVAIL and WSAECONNREFUSED:
+        // reading `errnoCode` of any of them ends the process.
+        let cases: [(IOError, NIOHTTPServerAdapter.BindFailure)] = [
+            (IOError(winsock: 10048, reason: "bind"), .addressInUse),
+            (IOError(winsock: 10013, reason: "bind"), .noPermission),
+            (IOError(winsock: 10049, reason: "bind"), .addressNotAvailable),
+            (IOError(winsock: 10061, reason: "bind"), .other)
+        ]
+        #else
+        let cases: [(IOError, NIOHTTPServerAdapter.BindFailure)] = [
+            (IOError(errnoCode: EADDRINUSE, reason: "bind"), .addressInUse),
+            (IOError(errnoCode: EACCES, reason: "bind"), .noPermission),
+            (IOError(errnoCode: EADDRNOTAVAIL, reason: "bind"), .addressNotAvailable),
+            (IOError(errnoCode: ECONNREFUSED, reason: "bind"), .other)
+        ]
+        #endif
+        for (error, failure) in cases {
+            #expect(NIOHTTPServerAdapter.BindFailure(error) == failure, "\(error)")
+        }
+    }
+
     @Test("A second server on a port in use fails with \"already in use\"")
     func portInUseIsReported() async throws {
         let occupant = HTTPSSETransport(host: "127.0.0.1", port: 0)

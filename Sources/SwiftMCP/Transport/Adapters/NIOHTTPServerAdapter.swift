@@ -161,7 +161,7 @@ final class NIOHTTPServerAdapter: @unchecked Sendable {
                 try await bindAdditionalHosts(with: bootstrap, port: port)
                 return (channel, port)
             } catch let failure as AdditionalHostFailure
-                where failure.error.errnoCode == EADDRINUSE && attemptsLeft > 0 {
+                where BindFailure(failure.error) == .addressInUse && attemptsLeft > 0 {
                 logger.info("Port \(port) is already in use on \(failure.host); trying another port")
                 await closeListeners()
             }
@@ -297,15 +297,15 @@ final class NIOHTTPServerAdapter: @unchecked Sendable {
 
     private func bindingError(for error: IOError, host: String, port: Int) -> TransportError {
         let errorMessage: String
-        switch error.errnoCode {
-        case EADDRINUSE:
+        switch BindFailure(error) {
+        case .addressInUse:
             errorMessage = "Port \(port) is already in use on \(host). "
                 + "Please choose a different port or ensure no other service is using this port."
-        case EACCES:
+        case .noPermission:
             errorMessage = "Permission denied to bind to port \(port). This port may require elevated privileges."
-        case EADDRNOTAVAIL:
+        case .addressNotAvailable:
             errorMessage = "The address \(host) is not available for binding."
-        default:
+        case .other:
             errorMessage = "Failed to bind to \(host):\(port). Error: \(error.localizedDescription)"
         }
         logger.error("\(errorMessage)")
