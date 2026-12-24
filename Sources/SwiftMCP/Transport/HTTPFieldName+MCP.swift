@@ -38,11 +38,18 @@ extension HTTPField.Name {
 }
 
 extension HTTPField.Name {
-	/// The headers that authenticate a client or name its session, whose values must not get
-	/// into a log. Knowing the session ID is enough to send requests in a session.
+	/// The headers that authenticate a client or name its session. Their values reach neither
+	/// the log nor server code. Knowing the session ID is enough to send requests in a session.
 	static let credentials: Set<Self> = [
 		.authorization, .proxyAuthorization, .cookie, .setCookie, .mcpSessionID
 	]
+
+	/// Whether the name says that the value is a secret, as those of `X-API-Key`, `Api-Key`
+	/// and `X-Auth-Token` do. Such a value does not get into the log, but server code can
+	/// read it if the transport exposes the header.
+	var soundsSecret: Bool {
+		["api-key", "apikey", "token", "secret", "password"].contains { canonicalName.contains($0) }
+	}
 }
 
 extension HTTPField.Name {

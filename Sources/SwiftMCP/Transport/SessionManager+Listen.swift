@@ -40,7 +40,8 @@ extension SessionManager {
         listenSubscriptions[streamID] = ListenSubscription(
             sessionID: session.id, subscriptionID: subscriptionID, filter: honored
         )
-        logger.info("subscribe session=\(session.id) stream=\(streamID) subscriptions=\(listenSubscriptions.count)")
+        let subscriptions = listenSubscriptions.count
+        logger.info("subscribe session=\(session.id.abbreviated) stream=\(streamID) subscriptions=\(subscriptions)")
         return opened
     }
 
@@ -50,7 +51,7 @@ extension SessionManager {
         guard let subscription = listenSubscriptions.removeValue(forKey: streamID) else {
             return
         }
-        logger.info("unsubscribe session=\(subscription.sessionID)", metadata: [
+        logger.info("unsubscribe session=\(subscription.sessionID.abbreviated)", metadata: [
             "stream": "\(streamID)", "subscriptions": "\(listenSubscriptions.count)"
         ])
         // The hub already finished the stream: drop the session before suspending, so

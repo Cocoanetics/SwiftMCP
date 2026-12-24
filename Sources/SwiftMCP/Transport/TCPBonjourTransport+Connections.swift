@@ -13,7 +13,7 @@ extension TCPBonjourTransport {
         let tracker = ConnectionTaskTracker()
         let output = ConnectionOutput(stallTimeout: sendStallTimeout, queue: queue) { [weak self] in
             guard let self else { return }
-            self.logger.warning("TCP client stopped reading (\(connectionID)); closing its connection")
+            self.logger.warning("TCP client stopped reading (\(connectionID.abbreviated)); closing its connection")
             Task { await self.cleanupConnection(id: connectionID) }
         }
 
@@ -23,9 +23,9 @@ extension TCPBonjourTransport {
             guard let self else { return }
             switch state {
             case .ready:
-                self.logger.info("TCP connection ready: \(connectionID)")
+                self.logger.info("TCP connection ready: \(connectionID.abbreviated)")
             case .failed(let error):
-                self.logger.error("TCP connection failed (\(connectionID)): \(error)")
+                self.logger.error("TCP connection failed (\(connectionID.abbreviated)): \(error)")
                 Task {
                     await self.cleanupConnection(id: connectionID)
                     await self.escalateIfDescriptorExhaustion(error)
@@ -98,7 +98,7 @@ extension TCPBonjourTransport {
             }
 
             if let error {
-                self.logger.error("TCP receive error (\(connectionID)): \(error)")
+                self.logger.error("TCP receive error (\(connectionID.abbreviated)): \(error)")
                 self.dispatchLines(lines, session: session, tracker: tracker)
                 Task {
                     await self.cleanupConnection(id: connectionID)

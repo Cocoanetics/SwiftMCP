@@ -181,7 +181,7 @@ extension HTTPSSETransport {
 		case .existing(let session):
 			if await sessionNeedsInitialize(session),
 			   !SessionInitializationGate.batchStartsWithPreInitMethod(messages) {
-				logger.warning("Rejected request for uninitialized session \(session.id)")
+				logger.warning("Rejected request for uninitialized session \(session.id.abbreviated)")
 				throw StreamableHTTPError.uninitializedSession(session.id)
 			}
 			return StreamableHTTPContext(

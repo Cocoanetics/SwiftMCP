@@ -21,16 +21,11 @@ extension HTTPSSETransport {
         "X-Real-IP", "Via", "User-Agent", "Origin", "Host", "X-Request-ID", "Traceparent", "Tracestate"
     ].map { HTTPField.Name($0)! })
 
-    /// Credentials that never reach server code, not even when ``exposedRequestHeaders``
-    /// names them. Knowing the session ID is enough to send requests in a session.
-    static let withheldRequestHeaders: Set<HTTPField.Name> = [
-        .authorization, .proxyAuthorization, .cookie, .mcpSessionID
-    ]
-
-    /// What the messages in `request` get to tell server code about it.
+    /// What the messages in `request` get to tell server code about it: the fields in
+    /// ``exposedRequestHeaders``, but no credentials, not even when they are named there.
     func origin<Body: Sendable>(of request: HTTPRouteRequest<Body>) -> HTTPRequestOrigin {
         let headers = request.headerFields.filter {
-            exposedRequestHeaders.contains($0.name) && !Self.withheldRequestHeaders.contains($0.name)
+            exposedRequestHeaders.contains($0.name) && !HTTPField.Name.credentials.contains($0.name)
         }
         return HTTPRequestOrigin(headers: headers, peerAddress: request.peerAddress)
     }

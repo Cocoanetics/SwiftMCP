@@ -99,9 +99,9 @@ extension UnixSocketTransport {
             throw TransportError.bindingFailed("No active session for send")
         }
         guard let channel = connections.channel(for: session.id) else {
-            throw TransportError.bindingFailed("Unix socket connection unavailable for session \(session.id)")
+            throw TransportError.bindingFailed("No Unix socket connection for session \(session.id.abbreviated)")
         }
-        logger.trace("Unix socket OUT:\n\n\(String(bytes: data, encoding: .utf8) ?? "")")
+        logger.trace("Unix socket OUT:\n\n\((String(bytes: data, encoding: .utf8) ?? "").redactedMessage)")
         var buffer = channel.allocator.buffer(capacity: data.count + 1)
         buffer.writeBytes(data)
         buffer.writeInteger(UInt8(ascii: "\n"))

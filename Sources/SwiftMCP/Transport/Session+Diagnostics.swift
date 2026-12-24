@@ -12,6 +12,6 @@ extension Session {
 
     internal func logSubscriptions(_ action: String) {
         Logger(label: "com.cocoanetics.SwiftMCP.Session").info(
-            "\(action) session=\(id) subscriptions=\(resourceSubscriptionCount)")
+            "\(action) session=\(id.abbreviated) subscriptions=\(resourceSubscriptionCount)")
     }
 }
