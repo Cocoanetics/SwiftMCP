@@ -38,7 +38,8 @@ struct HTTPRoute: Sendable {
 			let request = HTTPRouteRequest<Body>(
 				method: streamingRequest.method, uri: streamingRequest.uri, path: streamingRequest.path,
 				headerFields: streamingRequest.headerFields, body: body,
-				pathParams: streamingRequest.pathParams, queryParams: streamingRequest.queryParams
+				pathParams: streamingRequest.pathParams, queryParams: streamingRequest.queryParams,
+				peerAddress: streamingRequest.peerAddress
 			)
 			return try await handler(transport, request)
 		}

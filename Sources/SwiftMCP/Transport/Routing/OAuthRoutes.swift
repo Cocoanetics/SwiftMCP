@@ -27,8 +27,10 @@ extension HTTPSSETransport {
 			}
 			// GET /.well-known/oauth-authorization-server — the issuer's own document
 			return protectedResourceRoutes + [
-				HTTPRoute(.get, "/.well-known/oauth-authorization-server",
-					calling: HTTPSSETransport.handleMirroredAuthorizationServerMetadata)
+				HTTPRoute(method: .get, pathPattern: "/.well-known/oauth-authorization-server",
+					handler: { transport, request in
+						try await transport.handleMirroredAuthorizationServerMetadata(request: request)
+					})
 			]
 		case .proxy:
 			return proxyRoutes(protectedResourceRoutes: protectedResourceRoutes)
@@ -111,7 +113,13 @@ extension HTTPSSETransport {
 
 	/// Serve a copy of the issuer's authorization server metadata (RFC 8414 §3), fetched
 	/// from `{issuer origin}/.well-known/oauth-authorization-server{issuer path}`.
-	func handleMirroredAuthorizationServerMetadata(request: HTTPRouteRequest<Data?>) async throws -> RouteResponse {
+	///
+	/// A client is waiting for this answer, so an issuer that has not delivered the
+	/// whole document within `timeLimit` seconds counts as unavailable.
+	func handleMirroredAuthorizationServerMetadata(
+		request: HTTPRouteRequest<Data?>,
+		timeLimit: TimeInterval = 10
+	) async throws -> RouteResponse {
 
 		guard let config = oauthConfiguration,
 		      let metadataURL = config.authorizationServerMetadataURL else {
@@ -125,7 +133,7 @@ extension HTTPSSETransport {
 			// libcurl's sigpipe_restore writes back the disposition it saved.
 			// Set SIG_IGN first. This does not block SIGPIPE on this thread.
 			POSIXSignalShield.ignoreSIGPIPE()
-			let (data, response) = try await URLSession.shared.data(for: upstreamRequest)
+			let (data, response) = try await URLSession.shared.data(for: upstreamRequest, timeLimit: timeLimit)
 			guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
 				logger.error("Issuer metadata at \(metadataURL.absoluteString) was not available")
 				return RouteResponse(status: .badGateway)

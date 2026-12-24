@@ -65,7 +65,8 @@ public struct JWTTokenValidator: Sendable {
     /// 1. Claims validation (issuer, audience, timing, token type, scopes, etc.)
     /// 2. Signature verification using JWKS (if issuer is specified)
     /// 
-    /// The validation uses cached JWKS when possible to improve performance.
+    /// The validation uses cached JWKS when possible to improve performance. When it has to
+    /// fetch them and the issuer has not delivered them after 5 seconds, the token is invalid.
     /// 
     /// - Parameter token: The JWT token to validate
     /// - Returns: true if the token is valid, false otherwise

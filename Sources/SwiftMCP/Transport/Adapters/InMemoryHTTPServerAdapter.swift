@@ -42,11 +42,13 @@ public final class InMemoryHTTPServerAdapter: Sendable {
     /// is fed up front; for an SSE response the returned stream yields each event
     /// the engine writes and ends when the engine finishes the stream (a buffered
     /// per-request reply) or when the connection is terminated (a general stream).
+    /// There is no TCP connection, so `peerAddress` stands in for its peer.
     public func send(
         method: HTTPRequest.Method,
         path: String,
         headerFields: HTTPFields = [:],
-        body: Data? = nil
+        body: Data? = nil,
+        peerAddress: String? = nil
     ) async -> Exchange {
         // The engine reads the target from the request's `:path` pseudo-header and
         // reconstructs `Host` from `:authority` — mirroring what the HTTP/1 codec
@@ -76,7 +78,7 @@ public final class InMemoryHTTPServerAdapter: Sendable {
         }
         bodyContinuation.finish()
 
-        let response = await engine.handle(head: head, bodyStream: bodyStream)
+        let response = await engine.handle(head: head, bodyStream: bodyStream, peerAddress: peerAddress)
 
         // Apply the same default response fields the NIO adapter writes (CORS
         // origin, and `Content-Type`/`Content-Length` for buffered replies), so a

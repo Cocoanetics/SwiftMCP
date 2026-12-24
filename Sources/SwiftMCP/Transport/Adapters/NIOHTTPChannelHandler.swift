@@ -155,10 +155,11 @@ final class NIOHTTPChannelHandler: ChannelInboundHandler, @unchecked Sendable {
         let channel = context.channel
         let engine = self.engine
         let generation = requestGeneration
+        let peerAddress = channel.remoteAddress?.peerAddress
         // Cancelled when this channel closes, including while a quiet response
         // waits for its next chunk. Shutdown still joins the task's cleanup.
         connections.spawn(on: channel) {
-            let response = await engine.handle(head: head, bodyStream: body.stream)
+            let response = await engine.handle(head: head, bodyStream: body.stream, peerAddress: peerAddress)
             // An aborted body means the channel-read layer owns the
             // connection: it already answered (413 oversize) or the peer is
             // gone. Writing a second response for the same request trips
