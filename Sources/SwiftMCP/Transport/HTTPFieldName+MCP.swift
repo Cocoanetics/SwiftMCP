@@ -38,6 +38,14 @@ extension HTTPField.Name {
 }
 
 extension HTTPField.Name {
+	/// The headers that authenticate a client or name its session, whose values must not get
+	/// into a log. Knowing the session ID is enough to send requests in a session.
+	static let credentials: Set<Self> = [
+		.authorization, .proxyAuthorization, .cookie, .setCookie, .mcpSessionID
+	]
+}
+
+extension HTTPField.Name {
 	/// The request headers a cross-origin MCP client may send: the legacy set plus
 	/// the modern routing headers (`Mcp-Method`, `Mcp-Name`) and `Last-Event-ID`.
 	/// `Mcp-Param-*` is a dynamic family, so it is covered by the `*` wildcard —

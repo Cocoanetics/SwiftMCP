@@ -311,6 +311,7 @@ let package = Package(
 				),
 				.product(name: "NIOCore", package: "swift-nio", condition: .when(traits: ["Server"])),
 				.product(name: "NIOEmbedded", package: "swift-nio", condition: .when(traits: ["Server"])),
+				.product(name: "NIOHTTP1", package: "swift-nio", condition: .when(traits: ["Server"])),
 				.product(name: "NIOPosix", package: "swift-nio", condition: .when(traits: ["Server"])),
 				.product(name: "NIOHTTPTypes", package: "swift-nio-extras", condition: .when(traits: ["Server"])),
 				.product(name: "SwiftCross", package: "SwiftCross"),
