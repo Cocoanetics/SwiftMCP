@@ -154,9 +154,17 @@ struct InProcessLoopbackNotificationTests {
         await proxy.disconnect()
     }
 
+    /// A resource a client subscribes to and one the server then reports as updated: the same,
+    /// one below it, and the same with the ü decomposed, as in a `URL` made from a file path.
+    static let updates = [
+        ("loopback://status", "loopback://status"),
+        ("file:///project/", "file:///project/a.swift"),
+        ("file:///tmp/M%C3%BCller.txt", "file:///tmp/Mu%CC%88ller.txt")
+    ]
+
     @Test("STDIO in-process: resource updates arrive while subscribed, not before or after",
-          .timeLimit(.minutes(1)), arguments: [MCPClientEraPreference.legacy, .modern])
-    func updatesFollowTheSubscription(era: MCPClientEraPreference) async throws {
+          .timeLimit(.minutes(1)), arguments: [MCPClientEraPreference.legacy, .modern], updates)
+    func updatesFollowTheSubscription(era: MCPClientEraPreference, resources: (String, String)) async throws {
         let server = LoopbackNotificationServer()
         let proxy = MCPServerProxy(config: .stdioHandles(server: server))
         await proxy.setEraPreference(era)
@@ -166,7 +174,7 @@ struct InProcessLoopbackNotificationTests {
         try await proxy.connect()
         #expect(await proxy.negotiatedEra == (era == .legacy ? .legacy : .modern))
 
-        try await expectUpdatesOnlyWhileSubscribed(proxy, server: server, recorder: recorder)
+        try await expectUpdatesOnlyWhileSubscribed(proxy, to: resources, server: server, recorder: recorder)
 
         await proxy.disconnect()
     }
@@ -185,24 +193,26 @@ struct InProcessLoopbackNotificationTests {
         try await proxy.establishConnection(clientName: "tester", clientVersion: "1")
         #expect(await proxy.negotiatedEra == .legacy)
 
-        try await expectUpdatesOnlyWhileSubscribed(proxy, server: server, recorder: recorder)
+        try await expectUpdatesOnlyWhileSubscribed(proxy, to: Self.updates[0], server: server, recorder: recorder)
 
         await proxy.disconnect()
         relay.stop()
     }
 
-    /// Reports the resource as updated before, during and after a subscription,
+    /// Reports a resource as updated before, during and after a subscription,
     /// and expects the client to hear only of the one in between. The line keeps
     /// its order, so once a ping is answered, the client has handled whatever the
     /// server sent before it.
     private func expectUpdatesOnlyWhileSubscribed(
-        _ proxy: MCPServerProxy, server: LoopbackNotificationServer, recorder: NotificationRecorder
+        _ proxy: MCPServerProxy, to resources: (subscribed: String, updated: String),
+        server: LoopbackNotificationServer, recorder: NotificationRecorder
     ) async throws {
-        let uri = try #require(URL(string: "loopback://status"))
+        let uri = try #require(URL(string: resources.subscribed))
+        let updated = try #require(URL(string: resources.updated))
         _ = try await proxy.callTool("saveSession")
         let session = try #require(await server.savedSession)
         func reportUpdate() async throws {
-            try await session.work { try await $0.sendResourceUpdated(uri: uri) }
+            try await session.work { try await $0.sendResourceUpdated(uri: updated) }
             try await proxy.ping()
         }
 

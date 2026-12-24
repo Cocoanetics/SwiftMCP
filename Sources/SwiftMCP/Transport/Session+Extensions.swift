@@ -29,6 +29,11 @@ extension Session {
         try? await transport?.send(notification)
     }
 
+    /// Update the minimum log level for this session.
+    public func setMinimumLogLevel(_ level: LogLevel) {
+        self.minimumLogLevel = level
+    }
+
     /// Send a log message notification to the client associated with this session.
     ///
     /// - Note: Logging is deprecated (SEP-2577) in favor of the host's own
@@ -149,35 +154,39 @@ extension Session {
 
     /// Subscribe this session to resource-updated notifications for a URI.
     public func subscribeResource(uri: String) {
-        if subscribedResourceURIs.insert(uri).inserted { logSubscriptions("subscribe") }
+        if subscribedResourceURIs.insert(ResourceURI(uri)).inserted { logSubscriptions("subscribe") }
     }
 
     /// Unsubscribe this session from resource-updated notifications for a URI.
     public func unsubscribeResource(uri: String) {
-        if subscribedResourceURIs.remove(uri) != nil { logSubscriptions("unsubscribe") }
+        if subscribedResourceURIs.remove(ResourceURI(uri)) != nil { logSubscriptions("unsubscribe") }
     }
 
     /// Returns `true` if this session is subscribed to updates for the given URI.
     public func isSubscribedToResource(uri: String) -> Bool {
-        subscribedResourceURIs.contains(uri) || lineListen?.filter.resourceSubscriptions.contains(uri) == true
+        isSubscribed(to: ResourceURI(uri))
     }
 
     /// Send a notification that a subscribed resource has been updated.
     ///
-    /// A legacy client gets it only while it is subscribed to the resource
-    /// (`resources/subscribe`), a client that listens on a line transport
-    /// (`subscriptions/listen`) only when its filter names the resource.
+    /// The client gets it only while it is subscribed to the resource (`resources/subscribe`, or
+    /// `subscriptions/listen` on a line transport) or to one above it, as `file:///project/` is
+    /// above `file:///project/a.swift`. To send a legacy client updates that it did not ask for
+    /// itself, subscribe its session with ``subscribeResource(uri:)``.
+    ///
+    /// Two clients get every update, because SwiftMCP does not know what they subscribed to: one
+    /// whose subscription requests the server answers in its own ``MCPServer/handleMessage(_:)``,
+    /// and one whose modern request over HTTP this session serves, as it listens on another.
     /// - Parameter uri: The URI of the resource that was updated.
     public func sendResourceUpdated(uri: URL) async throws {
-        let uriString = uri.absoluteString
-        // Only `initialize` sets a version, so this is a legacy session.
-        guard negotiatedProtocolVersion == nil || isSubscribedToResource(uri: uriString) else {
+        let resource = ResourceURI(uri.absoluteString)
+        guard lineListen != nil || !knowsSubscriptions || subscribedResourceURIs.cover(resource) else {
             return
         }
         guard let notification = listenNotification(
             method: "notifications/resources/updated",
-            params: ["uri": .string(uriString)],
-            accepts: { $0.resourceSubscriptions.contains(uriString) }
+            params: ["uri": .string(resource.text)],
+            accepts: { $0.resourceSubscriptions.cover(resource) }
         ) else {
             return
         }
