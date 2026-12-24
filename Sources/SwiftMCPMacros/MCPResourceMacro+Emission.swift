@@ -118,10 +118,12 @@ nonisolated private let __mcpResourceMetadata_\(functionName) = MCPResourceMetad
                 return result
             """
         default:
+            // `as Any` spelled out: without it an Optional result is a warning
+            // in the module that uses the macro.
             return """
                 let result = \(concreteFunctionCall)
                 return GenericResourceContent.fromResult(
-                    result,
+                    result as Any,
                     uri: requestedUri,
                     mimeType: overrideMimeType
                 )
