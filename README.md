@@ -159,7 +159,9 @@ for any RFC 8414 / OAuth 2.1 provider, the transport is a pure protected
 resource: it serves only the protected resource metadata and forwards nothing.
 `mirrorsAuthorizationServerMetadata: true` additionally serves a copy of the
 issuer's `/.well-known/oauth-authorization-server` document on the MCP host, for
-clients of the 2025-03-26 spec; it keeps naming the issuer's own endpoints.
+clients of the 2025-03-26 spec; it keeps naming the issuer's own endpoints. An
+issuer that has not delivered it completely after 10 seconds is reported to the
+client as `502 Bad Gateway`.
 `expectedTokenType: "at+jwt"` and `requiredScopes` tighten token validation in
 either mode.
 

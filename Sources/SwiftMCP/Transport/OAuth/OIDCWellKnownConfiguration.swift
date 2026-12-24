@@ -66,7 +66,9 @@ public struct OAuthConfiguration: Sendable {
     /// `/.well-known/oauth-authorization-server`, for clients of the 2025-03-26 MCP
     /// authorization spec, which look for it on the MCP host. The copy is the issuer's
     /// own document, so it keeps naming the issuer's endpoints, including its
-    /// `registration_endpoint`. ``Mode/proxy`` always serves its metadata.
+    /// `registration_endpoint`. It is fetched for each request; an issuer that has not
+    /// delivered it completely after 10 seconds is answered for with `502`.
+    /// ``Mode/proxy`` always serves its metadata.
     public let mirrorsAuthorizationServerMetadata: Bool
     /// The `typ` header JWT access tokens must carry; `"at+jwt"` rejects ID tokens
     /// presented as access tokens (RFC 9068 §4). Applies to the built-in JWT validation;
