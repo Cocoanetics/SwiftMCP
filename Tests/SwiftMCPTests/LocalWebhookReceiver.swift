@@ -80,6 +80,50 @@ final class RefusingEndpoint: @unchecked Sendable {
     }
 }
 
+/// A loopback endpoint that never reacts to a connection attempt, like a host
+/// behind a firewall that silently drops packets.
+final class SilentEndpoint: @unchecked Sendable {
+    private let lock = NSLock()
+    private var descriptors: [Int32] = []
+    let url: URL
+
+    init() throws {
+        #if canImport(Darwin)
+        // Darwin routes all of 127/8 to the loopback interface, which only holds
+        // 127.0.0.1, and drops what arrives there for any other address.
+        url = URL(string: "http://127.91.17.5:8080")!
+        #else
+        // Linux drops connection attempts while a listener's queue is full. One
+        // connection fills this one, and nobody accepts it.
+        let (listener, port) = try bindLoopbackSocket()
+        url = URL(string: "http://127.0.0.1:\(port)")!
+        descriptors.append(listener)
+        guard listen(listener, 0) == 0 else { stop(); throw POSIXError(.EADDRINUSE) }
+        let filler = socket(AF_INET, streamSocket, 0)
+        guard filler >= 0 else { stop(); throw POSIXError(.EIO) }
+        descriptors.append(filler)
+        var address = sockaddr_in()
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_addr.s_addr = inet_addr("127.0.0.1")
+        address.sin_port = UInt16(port).bigEndian
+        let connected = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                connect(filler, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        guard connected == 0 else { stop(); throw POSIXError(.ECONNREFUSED) }
+        #endif
+    }
+
+    func stop() {
+        lock.lock()
+        let held = descriptors
+        descriptors = []
+        lock.unlock()
+        held.forEach { close($0) }
+    }
+}
+
 /// A minimal HTTP/1.1 receiver on an ephemeral loopback port.
 ///
 /// Each receiver only accepts requests for its own random path and answers
