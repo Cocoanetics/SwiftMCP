@@ -150,6 +150,11 @@ when set), for servers that keep their own
 credentials next to OAuth. Enable it only together with a handler that checks
 those credentials: the default handler authorizes every request.
 
+A provider that stalls does not hold up a request for long. If its signing keys,
+introspection answer or user info are not there completely after 5 seconds, they
+count as unavailable, and a token that cannot be validated without them is
+refused. A request the transport forwards to it (see `mode`) fails after 30 seconds.
+
 `mode` decides what else the transport serves. `.proxy`, the default, keeps the
 behaviour of earlier versions: the transport fronts the provider (Auth0) and
 forwards `/authorize`, `/oauth/*` (token and dynamic client registration),

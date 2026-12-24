@@ -191,12 +191,14 @@ public struct JSONWebKeySet: Codable, Sendable {
     }
 
     /// Initialize JSONWebKeySet by fetching it from a JWKS URL, such as an
-    /// authorization server's `jwks_uri`.
+    /// authorization server's `jwks_uri`. The fetch fails if the key set has not arrived
+    /// completely after 5 seconds.
     ///
     /// - Parameter url: The URL of the key set
     /// - Throws: JWTError if fetch fails
     public init(fromURL url: URL) async throws {
-        let (data, response) = try await URLSession.shared.data(from: url)
+        let (data, response) = try await URLSession.shared.data(
+            for: URLRequest(url: url), timeLimit: IssuerTimeLimit.validation)
 
         guard let httpResponse = response as? HTTPURLResponse,
               httpResponse.statusCode == 200 else {
