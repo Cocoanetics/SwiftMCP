@@ -50,6 +50,11 @@ final class NIOHTTPServerAdapter: @unchecked Sendable {
     /// that they are holding it. It keeps waiting: the loops outlive every task.
     static let slowHandlerWarningDelay: TimeInterval = 5
 
+    /// How many ports a start on port `0` tries before it fails because an
+    /// additional host's address is taken. macOS hands ephemeral ports out in
+    /// sequence, so the tries have to get past a few taken neighbors.
+    static let ephemeralPortAttempts = 10
+
     init(engine: any MCPHTTPEngine, logger: Logger) {
         // Re-assert SIG_IGN without blocking this thread. Event-loop threads
         // inherit a SIGPIPE block only while they are created, then this
@@ -67,7 +72,9 @@ final class NIOHTTPServerAdapter: @unchecked Sendable {
 
     /// Bind the listener and return the actually-bound port (resolving an
     /// ephemeral `0`). The caller (engine) records it as its public `port`.
-    func start() async throws -> Int {
+    /// `primaryHostBound` is an internal seam for deterministic tests: it gets
+    /// each port the primary host was bound on, before the additional hosts are.
+    func start(primaryHostBound: (@Sendable (_ port: Int) -> Void)? = nil) async throws -> Int {
         let engine = self.engine
         let logger = self.logger
         let connections = self.connections
@@ -92,11 +99,11 @@ final class NIOHTTPServerAdapter: @unchecked Sendable {
         bootstrap = Self.withKeepAlive(bootstrap)
 
         do {
-            let channel = try await bootstrap.bind(host: engine.configuredHost, port: engine.configuredPort).get()
-            self.channel = channel
-            let boundPort = channel.localAddress?.port ?? engine.configuredPort
+            let (channel, boundPort) = try await bindListeners(with: bootstrap, primaryHostBound: primaryHostBound)
             logger.info("Server started and listening on \(engine.configuredHost):\(boundPort)")
-            try await bindAdditionalHosts(with: bootstrap, port: boundPort)
+            for host in engine.additionalHosts {
+                logger.info("Server also listening on \(host):\(boundPort)")
+            }
 
             // Attached now, while the listener's loop is up: attaching to a
             // future from off its loop schedules onto that loop, which
@@ -122,11 +129,41 @@ final class NIOHTTPServerAdapter: @unchecked Sendable {
             switch error {
             case let ioError as IOError:
                 throw bindingError(for: ioError, host: engine.configuredHost, port: engine.configuredPort)
-            case let transportError as TransportError:
-                throw transportError
+            case let failure as AdditionalHostFailure:
+                throw bindingError(for: failure.error, host: failure.host, port: failure.port)
             default:
                 logger.error("Server error: \(error)")
                 throw TransportError.bindingFailed(error.localizedDescription)
+            }
+        }
+    }
+
+    /// Binds the primary host and, on the same port, the additional ones.
+    ///
+    /// For port `0` the kernel picks a port that is free for the primary host,
+    /// and an additional host's address can still be taken on it: `SO_REUSEADDR`
+    /// lets a wildcard listener bind beside a socket that has the port on one
+    /// address, such as another server listening on `127.0.0.1` alone. The caller
+    /// asked for any free port, so the start then moves to a new one. An explicit
+    /// port fails at once.
+    private func bindListeners(
+        with bootstrap: ServerBootstrap,
+        primaryHostBound: (@Sendable (_ port: Int) -> Void)?
+    ) async throws -> (channel: Channel, port: Int) {
+        var attemptsLeft = engine.configuredPort == 0 ? Self.ephemeralPortAttempts : 1
+        while true {
+            attemptsLeft -= 1
+            let channel = try await bootstrap.bind(host: engine.configuredHost, port: engine.configuredPort).get()
+            self.channel = channel
+            let port = channel.localAddress?.port ?? engine.configuredPort
+            primaryHostBound?(port)
+            do {
+                try await bindAdditionalHosts(with: bootstrap, port: port)
+                return (channel, port)
+            } catch let failure as AdditionalHostFailure
+                where failure.error.errnoCode == EADDRINUSE && attemptsLeft > 0 {
+                logger.info("Port \(port) is already in use on \(failure.host); trying another port")
+                await closeListeners()
             }
         }
     }
@@ -139,10 +176,27 @@ final class NIOHTTPServerAdapter: @unchecked Sendable {
             do {
                 additionalChannels.append(try await bootstrap.bind(host: host, port: port).get())
             } catch let ioError as IOError {
-                throw bindingError(for: ioError, host: host, port: port)
+                throw AdditionalHostFailure(host: host, port: port, error: ioError)
             }
-            logger.info("Server also listening on \(host):\(port)")
         }
+    }
+
+    /// The additional host that could not be bound, and why.
+    private struct AdditionalHostFailure: Error {
+        let host: String
+        let port: Int
+        let error: IOError
+    }
+
+    /// Closes every listener; returns once their port is free again.
+    private func closeListeners() async {
+        for listener in additionalChannels {
+            listener.close(promise: nil)
+            try? await listener.closeFuture.get()
+        }
+        additionalChannels = []
+        channel?.close(promise: nil)
+        try? await channel?.closeFuture.get()
     }
 
     private static func configurePipeline(
@@ -198,12 +252,7 @@ final class NIOHTTPServerAdapter: @unchecked Sendable {
         let shutdown = lock.withLock { () -> Task<Void, Error> in
             if let shutdownTask { return shutdownTask }
             let task = Task { [self] in
-                for listener in additionalChannels {
-                    listener.close(promise: nil)
-                    try? await listener.closeFuture.get()
-                }
-                channel?.close(promise: nil)
-                try? await channel?.closeFuture.get()
+                await closeListeners()
                 await settleInFlightAccepts()
                 await connections.quiesce(slowHandlerWarningAfter: Self.slowHandlerWarningDelay)
                 try await shutDownGroup()
