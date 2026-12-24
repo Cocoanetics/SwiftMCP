@@ -5,10 +5,15 @@ public extension MCPServer {
     /**
      Creates a response listing all available tools.
 
-     - Parameter id: The request ID to include in the response
+     - Parameters:
+       - id: The request ID to include in the response
+       - cache: Holds the JSON of tools that were listed before
      - Returns: A JSON-RPC message containing the tools list
      */
-    internal func createToolsListResponse(id: JSONRPCID) async -> JSONRPCMessage {
+    internal func createToolsListResponse(
+        id: JSONRPCID,
+        cache: EncodedToolCache = .shared
+    ) async -> JSONRPCMessage {
         guard let toolProvider = self as? MCPToolProviding else {
             return JSONRPCMessage.response(id: id, result: [
                 "content": [
@@ -25,7 +30,7 @@ public extension MCPServer {
         // Sorted by name so the list is byte-stable across runs.
         let toolMetadata = await toolProvider.mcpToolMetadata.sorted { $0.name < $1.name }
         let tools = toolMetadata.convertedToTools(includeOutputSchema: includeOutputSchema)
-        if var encoded = try? JSONValue(encoding: tools) {
+        if var encoded = try? await cache.json(for: tools) {
             if includeHeaderAnnotations {
                 encoded = Self.annotatingHeaderParameters(encoded, metadata: toolMetadata)
             }
