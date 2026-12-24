@@ -43,14 +43,11 @@ extension UnixSocketTransport {
         }
         listening.listener.closeFuture.whenComplete { [weak self] _ in
             // The listener only closes on its own when it fails; stop cleanly then.
-            guard let self else { return }
-            Task { try? await self.stop() }
+            self?.requestStop()
         }
         logger.info("Listening on Unix socket \(path)")
-        if !lifecycle.finishStarting(listening) {
-            // `stop()` was called while starting.
-            try await stop()
-        }
+        // There is a teardown to wait for when `stop()` was called while starting.
+        await lifecycle.finishStarting(listening, startTeardown)?.value
     }
 
     /// Starts the transport and returns once it has stopped: through ``stop()``,
@@ -61,10 +58,10 @@ extension UnixSocketTransport {
             await withTaskCancellationHandler {
                 await lifecycle.waitUntilStopped()
             } onCancel: {
-                Task { try? await self.stop() }
+                self.requestStop()
             }
         } onGracefulShutdown: { [weak self] in
-            Task { [weak self] in try? await self?.stop() }
+            self?.requestStop()
         }
     }
 
@@ -72,10 +69,19 @@ extension UnixSocketTransport {
     /// requests — removes the socket file and shuts the event loop down.
     /// Idempotent; a concurrent call waits for the first.
     public func stop() async throws {
-        let teardown = lifecycle.stop { listening in
-            Task { await self.tearDown(listening) }
-        }
-        await teardown?.value
+        await requestStop()?.value
+    }
+
+    /// Begins to stop, unless that has begun already, and returns the teardown to wait for.
+    /// Whatever stops the transport from inside calls this right away: from a task of its own,
+    /// the call could come after the next `start()`, and would stop the transport again.
+    @discardableResult
+    private func requestStop() -> Task<Void, Never>? {
+        lifecycle.stop(startTeardown)
+    }
+
+    private func startTeardown(of listening: UnixSocketLifecycle.Listening) -> Task<Void, Never> {
+        Task { await self.tearDown(listening) }
     }
 
     // MARK: - Disconnect
@@ -293,19 +299,24 @@ final class UnixSocketLifecycle: @unchecked Sendable {
         }
     }
 
-    /// Records the listener. `false` when `stop()` was called meanwhile, and the
-    /// caller should stop again now that there is something to stop.
-    func finishStarting(_ listening: Listening) -> Bool {
+    /// Records the listener, or starts its teardown if `stop()` was called meanwhile, and returns that.
+    func finishStarting(
+        _ listening: Listening, _ makeTeardown: (Listening) -> Task<Void, Never>
+    ) -> Task<Void, Never>? {
         lock.withLock {
-            let stopRequested: Bool
-            if case .starting(let requested) = phase {
-                stopRequested = requested
-            } else {
-                stopRequested = false
+            guard case .starting(stopRequested: true) = phase else {
+                phase = .running(listening)
+                return nil
             }
-            phase = .running(listening)
-            return !stopRequested
+            let teardown = makeTeardown(listening)
+            phase = .stopping(teardown)
+            return teardown
         }
+    }
+
+    /// Test seam: what the transport holds while it listens, `nil` at any other time.
+    var listening: Listening? {
+        lock.withLock { if case .running(let listening) = phase { listening } else { nil } }
     }
 
     func failStarting() {
