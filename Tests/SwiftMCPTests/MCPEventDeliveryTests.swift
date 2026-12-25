@@ -53,6 +53,7 @@ struct MCPEventDeliveryTests {
         resolver: WebhookURLPolicy.Resolver? = nil,
         delays: HTTPTransportBox<[TimeInterval]> = .init([]),
         maxAttempts: Int = 4,
+        timeout: TimeInterval = 10,
         maxConcurrentDeliveries: Int = 16,
         disableAfterConsecutiveFailures: Int = 3
     ) -> MCPEventDeliveryConfiguration {
@@ -61,6 +62,7 @@ struct MCPEventDeliveryTests {
             transport: ChallengeEchoingTransport(base: LoopbackTransport(target: target)),
             maxAttempts: maxAttempts,
             initialBackoff: 1,
+            timeout: timeout,
             maxConcurrentDeliveries: maxConcurrentDeliveries,
             disableAfterConsecutiveFailures: disableAfterConsecutiveFailures,
             jitter: { 1 },
@@ -172,7 +174,10 @@ struct MCPEventDeliveryTests {
         let delays = HTTPTransportBox<[TimeInterval]>([])
         let server = DeliveryTestServer(
             store: MCPInMemoryEventSubscriptionStore(),
-            configuration: configuration(target: endpoint.target, delays: delays, maxAttempts: 3)
+            // Not every system refuses at once: macOS drops attempts at a port that is only bound, and
+            // in CI on Windows this test ended as late as 50 seconds into the run. Webhook tests that
+            // wait until no delivery is in flight wait for this one too (#457).
+            configuration: configuration(target: endpoint.target, delays: delays, maxAttempts: 3, timeout: 1)
         )
         _ = try await subscribe(server)
 
