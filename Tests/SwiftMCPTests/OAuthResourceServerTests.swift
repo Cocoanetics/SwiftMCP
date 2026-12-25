@@ -226,7 +226,9 @@ struct OAuthResourceServerTests {
     @Test("A forced key refresh keeps a set fetched or attempted within the last minute")
     func forcedRefreshIsRateLimited() async throws {
         let cache = JWKSCache()
-        let url = URL(string: "https://keys.invalid/jwks.json")!
+        // Nobody listens there. An unknown host name would need a lookup, which can block every
+        // URLSession on Linux and Android (#403).
+        let url = URL(string: "http://127.0.0.1:9/jwks.json")!
         let keySet = try Signer().keySet
 
         await cache.seed(keySet, for: url)
