@@ -91,7 +91,7 @@ final class ConnectionClosingServer: @unchecked Sendable {
         withState {
             $0.pingsToGather = 0
             for descriptor in $0.connections { shutdown(descriptor, SHUT_RDWR) }
-            if $0.listener >= 0 { shutdown($0.listener, SHUT_RDWR); close($0.listener) }
+            if $0.listener >= 0 { stopListening(on: $0.listener) }
             $0.listener = -1
         }
     }
@@ -130,9 +130,10 @@ final class ConnectionClosingServer: @unchecked Sendable {
     }
 
     private func accept(on listener: Int32) {
-        while true {
+        defer { close(listener) }
+        while withState({ $0.listener >= 0 }) {
             let descriptor = Darwin.accept(listener, nil, nil)
-            guard descriptor >= 0 else { return }
+            guard descriptor >= 0 else { continue }
             var noSignal: Int32 = 1
             setsockopt(descriptor, SOL_SOCKET, SO_NOSIGPIPE, &noSignal, socklen_t(MemoryLayout<Int32>.size))
             let number = withState {

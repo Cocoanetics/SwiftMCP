@@ -15,19 +15,14 @@ import Testing
 
 #if canImport(Glibc)
 import Glibc
-private let lifecycleStreamSocket = Int32(SOCK_STREAM.rawValue)
 #elseif canImport(Musl)
 import Musl
-private let lifecycleStreamSocket = SOCK_STREAM
 #elseif canImport(Android)
 import Android
-private let lifecycleStreamSocket = SOCK_STREAM
 #elseif canImport(Bionic)
 import Bionic
-private let lifecycleStreamSocket = SOCK_STREAM
 #else
 import Darwin
-private let lifecycleStreamSocket = SOCK_STREAM
 #endif
 
 @Suite("Server HTTP session lifecycle", .tags(.unit), .loopbackShared, .timeLimit(.minutes(1)))
@@ -200,49 +195,32 @@ internal final class KeepAliveTestServer: @unchecked Sendable {
 
     init(trickleHeaders: Bool = false) throws {
         self.trickleHeaders = trickleHeaders
-        let socketFD = socket(AF_INET, lifecycleStreamSocket, 0)
-        guard socketFD >= 0 else { throw POSIXError(.EIO) }
-        var yes: Int32 = 1
-        setsockopt(socketFD, SOL_SOCKET, SO_REUSEADDR, &yes, socklen_t(MemoryLayout<Int32>.size))
-        var addr = sockaddr_in()
-        addr.sin_family = sa_family_t(AF_INET)
-        addr.sin_addr.s_addr = inet_addr("127.0.0.1")
-        addr.sin_port = 0
-        let bound = withUnsafePointer(to: &addr) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                bind(socketFD, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
-            }
+        (listenFD, port) = try bindLoopbackSocket()
+        guard listen(listenFD, 64) == 0 else { close(listenFD); throw POSIXError(.EADDRINUSE) }
+        // The threads that it starts inherit the block.
+        POSIXSignalShield.withSIGPIPEBlockedForNewThreads {
+            Thread.detachNewThread { [self] in acceptLoop() }
         }
-        guard bound == 0, listen(socketFD, 64) == 0 else { close(socketFD); throw POSIXError(.EADDRINUSE) }
-        var actual = sockaddr_in()
-        var len = socklen_t(MemoryLayout<sockaddr_in>.size)
-        _ = withUnsafeMutablePointer(to: &actual) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(socketFD, $0, &len) }
-        }
-        listenFD = socketFD
-        port = Int(UInt16(bigEndian: actual.sin_port))
-        Thread.detachNewThread { [self] in acceptLoop() }
     }
 
     func stop() {
-        let fds: [Int32] = lock.withLock {
+        lock.withLock {
+            guard !stopped else { return }
             stopped = true
-            let current = clientFDs
-            clientFDs = []
-            return current
+            // Under the lock, because a connection's thread takes it off the list before closing it.
+            clientFDs.forEach { shutdown($0, Int32(SHUT_RDWR)) }
+            stopListening(on: listenFD)
         }
-        fds.forEach { shutdown($0, Int32(SHUT_RDWR)) }
-        shutdown(listenFD, Int32(SHUT_RDWR))
-        close(listenFD)
     }
 
     private func acceptLoop() {
-        while true {
+        defer { close(listenFD) }
+        while !lock.withLock({ stopped }) {
             let clientFD = accept(listenFD, nil, nil)
-            guard clientFD >= 0 else { return }
+            guard clientFD >= 0 else { continue }
             #if canImport(Darwin)
             // A client may leave in the middle of an answer. Without this the next write
-            // ends the whole test process; on Linux SwiftMCP ignores the signal.
+            // ends the whole test process; on Linux and Android the thread blocks the signal.
             var noSignal: Int32 = 1
             setsockopt(clientFD, SOL_SOCKET, SO_NOSIGPIPE, &noSignal, socklen_t(MemoryLayout<Int32>.size))
             #endif
