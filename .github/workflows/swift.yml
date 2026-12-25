@@ -80,21 +80,15 @@ jobs:
       - name: Test (Linux)
         run: swift test --build-system swiftbuild -v --skip-build
 
-  # Windows runs in two parts within a single job:
+  # Windows runs in two parts within a single job, and both have to pass:
   #
-  # 1. Real, enforced (no `continue-on-error`): the NIO-free configuration
-  #    (`Server` trait off, so no swift-nio in the graph — the server demo CLIs
-  #    are gated `#if Server` and compile to a no-op stub) builds AND tests on
-  #    Windows today. If swift-nio ever leaks back into the core/client, or a
-  #    non-server test regresses on Windows, these steps fail the job.
+  # 1. The NIO-free configuration (`Server` trait off, so no swift-nio in the
+  #    graph; the server demo CLIs are gated `#if Server` and compile to a no-op
+  #    stub) builds and tests. If swift-nio ever leaks back into the core or
+  #    the client, these steps fail.
   #
-  # 2. Aspirational (`continue-on-error`): the full, default-traits build pulls
-  #    swift-nio (NIOPosix), which does not currently compile on Windows
-  #    (IPPROTO / Sendable errors in System.swift, Thread.swift,
-  #    ThreadWindows.swift — an upstream issue, not in SwiftMCP). These steps
-  #    stay visible without failing the job; drop the two `continue-on-error`
-  #    flags once swift-nio builds on Windows. See
-  #    https://github.com/apple/swift-nio.
+  # 2. The full, default-traits package builds, and the whole suite runs,
+  #    server tests included (#429).
   build-windows:
     runs-on: windows-latest
     timeout-minutes: 45
@@ -113,16 +107,36 @@ jobs:
           if (-not ($version | Select-String -Pattern 'Swift version 6\.4(\.[0-9]+)?(\s|$)' -Quiet)) {
             throw "Expected Swift 6.4.x"
           }
+      # The C++ library of the runner's newest MSVC toolset (14.52) wants Clang 22,
+      # and Swift 6.4 brings Clang 21, so swift-crypto stops at STL1000. Toolset
+      # 14.44 is on the image too, but Swift Build always takes the newest one it
+      # finds and ignores a selected one
+      # (https://github.com/swiftlang/swift-build/issues/2097). So the newer ones
+      # are moved out of its sight, on this throwaway machine. The variable is for
+      # the compilers SwiftPM starts without Swift Build. Remove this step when
+      # the job's Swift version comes with Clang 22 or newer.
+      - name: Use the MSVC toolset that fits Swift's Clang
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $tools = Join-Path (& $vswhere -latest -products * -property installationPath) 'VC\Tools'
+          $toolsets = Get-ChildItem "$tools\MSVC" -Directory
+          "Installed: $($toolsets.Name -join ', ')"
+          $toolset = $toolsets | Where-Object Name -Like '14.44.*' | Select-Object -Last 1
+          if (-not $toolset) { throw "MSVC toolset 14.44 is not on this image" }
+          New-Item -ItemType Directory "$tools\MSVC-newer" | Out-Null
+          $toolsets | Where-Object { [version]$_.Name -gt [version]$toolset.Name } |
+            Move-Item -Destination "$tools\MSVC-newer" -ErrorAction Stop
+          "VCToolsInstallDir=$($toolset.FullName)\" >> $env:GITHUB_ENV
+          "Using: $($toolset.Name)"
       - name: Build SwiftMCP library — Client trait only (no swift-nio)
         run: swift build --build-system swiftbuild --target SwiftMCP --traits Client
       - name: Test — non-server suite (Client + OpenAPI, no swift-nio)
         run: swift test --build-system swiftbuild --traits "Client,OpenAPI"
       - name: Build — full (default traits, with swift-nio)
         run: swift build --build-system swiftbuild --build-tests -v
-        continue-on-error: true
       - name: Test — full (default traits)
         run: swift test --build-system swiftbuild -v --skip-build
-        continue-on-error: true
 
   # Trait matrix: the tool/schema core and the `Client` feature must build
   # WITHOUT the `Server` trait, i.e. without swift-nio / swift-crypto /
