@@ -19,6 +19,8 @@ extension MCPServerProxy {
             )
         }
 
+        connectedSessionGeneration = nil
+        isSessionInvalidated = false
         isDisconnecting = false
         streamFailure = nil
         endpointURL = nil
@@ -41,6 +43,7 @@ extension MCPServerProxy {
         // `handleStreamTermination` fail this connection's requests. (#125)
         retireStream()
 
+        let connectionGeneration = streamGeneration
         switch config {
         case .stdio(let stdioConfig):
             #if os(macOS) || os(Linux) || os(Windows)
@@ -80,6 +83,9 @@ extension MCPServerProxy {
 
         case .sse(let sseConfig):
             try await connectSSE(sseConfig: sseConfig, clientName: clientName, clientVersion: clientVersion)
+        }
+        if connectionGeneration == streamGeneration, !isDisconnecting, streamFailure == nil {
+            connectedSessionGeneration = connectionGeneration
         }
     }
 
@@ -142,6 +148,7 @@ extension MCPServerProxy {
 
     /// Disconnects from the MCP server.
     public func disconnect() async {
+        connectedSessionGeneration = nil
         isDisconnecting = true
         let disconnectError = CancellationError()
         streamFailure = disconnectError
@@ -254,6 +261,7 @@ extension MCPServerProxy {
             streamFailure = failure
         }
 
+        recordSessionInvalidationIfNeeded(error, generation: generation)
         let terminalError = streamFailure ?? failure
         failPendingResponseTasks(with: terminalError)
         completeGeneralSSEReadiness(.failure(terminalError), generation: generation)

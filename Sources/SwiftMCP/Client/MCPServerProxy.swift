@@ -74,6 +74,15 @@ public final actor MCPServerProxy {
     internal let responses = RequestCorrelator<JSONRPCID, JSONRPCMessage>()
     internal var streamFailure: Error?
     internal var isDisconnecting = false
+    internal var connectedSessionGeneration: Int?
+
+    /// Whether the server ended the current Streamable HTTP session. Reset by `connect()`.
+    /// A handler installed after invalidation can read this state; events are not replayed.
+    public internal(set) var isSessionInvalidated = false
+
+    /// Receives session invalidation once per established connection, in a separate task.
+    /// Not called for local disconnects, failed connects, or other transport failures.
+    public var sessionInvalidationHandler: (any MCPServerProxySessionInvalidationHandler)?
     /// The shared HTTP connection pool for every SSE / streamable-HTTP request
     /// made by this proxy. Created lazily per connection and retired by
     /// `disconnect()`; a request keeps the one it started on.
