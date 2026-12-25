@@ -49,7 +49,9 @@ public struct OAuthConfiguration: Sendable {
     /// Optional JWKS endpoint for validating JWTs when no introspection endpoint is available.
     /// Without it the keys are read from `{issuer}/.well-known/jwks.json`.
     public let jwksEndpoint: URL?
-    /// Expected audience ("aud" claim) for JWT validation. Defaults to ``resource``.
+    /// Expected audience ("aud" claim) for JWT and introspection validation. Defaults to
+    /// ``resource``. If an introspection issuer puts another value in `aud` (such as a client ID),
+    /// set this to match it.
     public let audience: String?
     /// Optional client identifier for introspection requests, which most issuers answer
     /// only for a client of theirs (RFC 7662 §2.1).

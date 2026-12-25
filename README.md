@@ -141,11 +141,16 @@ transport.oauthConfiguration = OAuthConfiguration(
 )
 ```
 
-`resource` is the server's canonical URL. A JWT must carry it as its audience (or
+`resource` is the server's canonical URL. Tokens must carry it as their audience (or
 `audience`, when set), so one issued for another server is refused. Without either,
 JWT validation denies every token. An introspected token is accepted if the provider
-calls it active and it grants the `requiredScopes`; its audience is not compared. With
-`fallsBackToAuthorizationHandler: true`, a token the provider does not vouch for
+calls it active, it grants the `requiredScopes`, and any `aud` the provider returns
+(a string or a list) includes `audience` (falling back to `resource`); responses
+without `aud`, or configurations without `audience` and `resource`, are accepted. If
+your provider puts another value in `aud` (such as a client ID), set `audience` to
+that value — both `.proxy` and `.externalAuthorizationServer` modes enforce this
+check, and a mismatch logs the expected and returned audiences at most once a minute.
+With `fallsBackToAuthorizationHandler: true`, a token the provider does not vouch for
 may still be accepted by `authorizationHandler` (or `asyncAuthorizationHandler`,
 when set), for servers that keep their own
 credentials next to OAuth. Enable it only together with a handler that checks
