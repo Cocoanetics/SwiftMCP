@@ -30,7 +30,9 @@ struct BroadcastRealProxyTests {
 
     static let subscribedURIs: [String] = (0..<10).map { "push://resource/\($0)" }
 
-    @Test(.timeLimit(.minutes(10)))
+    /// Keeps the server and the machine busy for as long as it runs, so it takes the gate like the
+    /// other churn tests: next to all of them, one acknowledgement once took more than 10 s (#458).
+    @Test(.loopbackExclusive, .timeLimit(.minutes(10)))
     func proxyConnectingAtBootReceivesBroadcasts() async throws {
         for iteration in 0..<4 {
             let (transport, baseURL) = try await HTTPTransportTestHelpers.startTransport(
@@ -81,9 +83,11 @@ struct BroadcastRealProxyTests {
                 proxy: proxy, recorder: recorder, transport: transport, iteration: iteration
             )
         } catch {
+            let sessionID = await proxy.sessionID ?? "nil"
+            let state = await BroadcastResourceUpdatedTests.dumpRoutingState(transport: transport, sessionID: sessionID)
             await quiesce()
             try? await transport.stop()
-            throw error
+            throw TestError("iteration \(iteration) failed: \(error); \(state)")
         }
 
         await quiesce()
