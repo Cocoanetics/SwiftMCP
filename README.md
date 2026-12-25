@@ -413,7 +413,8 @@ confidential. At every level the library leaves out the secrets it knows:
 - of a session ID, all but the first eight characters, which find the lines of a session
 
 If your clients authenticate with another header, name it in the transport's
-`redactedLogHeaders`.
+`redactedLogHeaders`, before the server starts or while it runs. That changes only the
+log: a tool can still read the header if it is in `exposedRequestHeaders` as well.
 
 ## Typed Client Proxy
 

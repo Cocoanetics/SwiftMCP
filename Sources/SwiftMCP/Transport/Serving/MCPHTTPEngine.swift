@@ -126,7 +126,8 @@ public protocol MCPHTTPEngine: AnyObject, Sendable {
     var additionalHosts: [String] { get }
 
     /// Header fields whose values an adapter that logs its messages leaves out, besides
-    /// those that carry credentials by their definition or by their name. Empty by default.
+    /// those that carry credentials by their definition or by their name. It is asked for with
+    /// every message, from any thread, because it can change. Empty by default.
     var redactedLogHeaders: Set<HTTPField.Name> { get }
 
     /// The maximum request-body size for the route matching `head`, in bytes.

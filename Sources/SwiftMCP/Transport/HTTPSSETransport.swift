@@ -133,18 +133,13 @@ public final class HTTPSSETransport: Transport, MCPTransport, Service, MCPHTTPEn
     ///
     /// Every other field is withheld, because any custom header can carry a credential.
     /// Before adding one to the ``defaultExposedRequestHeaders``, make sure that its
-    /// values may appear in logs. `Authorization`, `Proxy-Authorization`, `Cookie` and
-    /// `Mcp-Session-Id` are withheld even when listed here. Set it before `start()`.
+    /// values may appear in the logs of server code. The transport's own log leaves them out if
+    /// the field is in ``redactedLogHeaders`` too. `Authorization`, `Proxy-Authorization`,
+    /// `Cookie` and `Mcp-Session-Id` are withheld even when listed here. Set it before `start()`.
     public var exposedRequestHeaders = HTTPSSETransport.defaultExposedRequestHeaders
 
-    /// Further header fields, of requests and responses, whose values the log leaves out.
-    ///
-    /// At `trace` the transport logs whole HTTP messages. Name every header here that
-    /// authenticates a client and that the log does not leave out anyway: `Authorization`,
-    /// `Proxy-Authorization`, `Cookie`, `Set-Cookie`, and headers with `api-key`, `apikey`,
-    /// `token`, `secret` or `password` in their name. Of `Mcp-Session-Id` the log shows eight
-    /// characters. Set it before `start()`.
-    public var redactedLogHeaders: Set<HTTPField.Name> = []
+    /// Holds ``redactedLogHeaders``.
+    let logRedaction = HTTPLogRedaction()
 
     /// The current keep-alive mode for the transport.
     public var keepAliveMode: KeepAliveMode = .ping {
