@@ -302,4 +302,29 @@ struct OAuthModeTests {
         }
     }
 }
+
+extension OAuthModeTests {
+    @Test("An external authorization server's keys check tokens, but are not the metadata's jwks_uri",
+          arguments: [nil, URL(string: "https://as.example.test/keys")])
+    func externalMetadataHasNoKeySet(jwksEndpoint: URL?) async throws {
+        let configuration = OAuthConfiguration(
+            issuer: URL(string: "https://as.example.test")!,
+            authorizationEndpoint: URL(string: "https://as.example.test/authorize")!,
+            tokenEndpoint: URL(string: "https://as.example.test/token")!,
+            jwksEndpoint: jwksEndpoint,
+            resource: URL(string: "https://mcp.example.test/mcp")!,
+            mode: .externalAuthorizationServer)
+        let transport = HTTPSSETransport(server: Calculator(), port: 0)
+        transport.oauthConfiguration = configuration
+
+        let response = try await transport.handleOAuthProtectedResource(
+            request: Self.request(.get, "/.well-known/oauth-protected-resource/mcp"))
+        let document = try JSONSerialization.jsonObject(with: try #require(response.body))
+        let metadata = try #require(document as? [String: Any])
+        #expect(metadata["jwks_uri"] == nil)
+
+        let validator = try #require(configuration.jwtValidator)
+        #expect(validator.jwksURL == jwksEndpoint)
+    }
+}
 #endif

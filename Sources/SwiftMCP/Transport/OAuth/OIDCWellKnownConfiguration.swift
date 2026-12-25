@@ -228,8 +228,14 @@ public struct OAuthConfiguration: Sendable {
 
     /// Metadata for the `/.well-known/oauth-protected-resource` endpoint (RFC 9728).
     ///
-    /// `issuer`, `token_endpoint` and `jwks_uri` are not RFC 9728 fields; they stay for
-    /// clients that read them from here.
+    /// `issuer` and `token_endpoint` are not RFC 9728 fields; they stay for clients that
+    /// read them from here.
+    ///
+    /// `jwks_uri` is an RFC 9728 field, for the protected resource's own keys (§2), which
+    /// the transport does not have. Only ``Mode/proxy`` fills it, as earlier versions did,
+    /// with the authorization server's key set. With ``Mode/externalAuthorizationServer``
+    /// it is left out; clients find that key set in the authorization server's metadata
+    /// (RFC 8414).
     public struct ProtectedResourceMetadata: Encodable {
         public let resource: String
         public let authorization_servers: [String]
@@ -287,13 +293,14 @@ public struct OAuthConfiguration: Sendable {
     /// The protected resource metadata. `resourceBaseURL` is the server's base URL as the
     /// request saw it; it names the resource when ``resource`` is not configured.
     public func protectedResourceMetadata(resourceBaseURL: String? = nil) -> ProtectedResourceMetadata {
-        ProtectedResourceMetadata(
+        let issuerKeySet = jwksEndpoint ?? issuer.appendingPathComponent(".well-known/jwks.json")
+        return ProtectedResourceMetadata(
             resource: resource?.absoluteString ?? resourceBaseURL ?? issuer.absoluteString,
             authorization_servers: [issuer.absoluteString],
             bearer_methods_supported: ["header"],
             issuer: issuer.absoluteString,
             token_endpoint: tokenEndpoint.absoluteString,
-            jwks_uri: (jwksEndpoint ?? issuer.appendingPathComponent(".well-known/jwks.json")).absoluteString,
+            jwks_uri: mode == .proxy ? issuerKeySet.absoluteString : nil,
             scopes_supported: advertisedScopes
         )
     }
