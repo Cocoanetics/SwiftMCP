@@ -123,7 +123,8 @@ extension HTTPSSETransport {
 			// libcurl's sigpipe_restore writes back the disposition it saved.
 			// Set SIG_IGN first. This does not block SIGPIPE on this thread.
 			POSIXSignalShield.ignoreSIGPIPE()
-			let (data, response) = try await URLSession.shared.data(for: upstreamRequest, timeLimit: timeLimit)
+			// The document is fetched for each request; the HTTP cache must not hide a changed endpoint.
+			let (data, response) = try await URLSession.uncached.data(for: upstreamRequest, timeLimit: timeLimit)
 			guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
 				logger.error("Issuer metadata at \(metadataURL.absoluteString) was not available")
 				return RouteResponse(status: .badGateway)
