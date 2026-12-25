@@ -13,6 +13,10 @@ import Testing
 import Foundation
 @testable import SwiftMCP
 
+/// How many seconds these tests wait at most for something that normally takes milliseconds. A
+/// loaded runner has needed more than five for the start of a tool. A passing test never waits this long.
+let requestCancellationPatience: TimeInterval = 30
+
 /// Observes a hanging tool from the outside: when its body started running,
 /// and whether it exited through the cancellation path.
 actor ToolRunObserver {
@@ -22,7 +26,7 @@ actor ToolRunObserver {
     func markStarted() { started = true }
     func markCancelled() { cancelled = true }
 
-    func waitUntilStarted(timeout: TimeInterval = 5) async -> Bool {
+    func waitUntilStarted(timeout: TimeInterval = requestCancellationPatience) async -> Bool {
         let deadline = Date().addingTimeInterval(timeout)
         while !started, Date() < deadline {
             try? await Task.sleep(nanoseconds: 5_000_000)
@@ -30,7 +34,7 @@ actor ToolRunObserver {
         return started
     }
 
-    func waitUntilCancelled(timeout: TimeInterval = 5) async -> Bool {
+    func waitUntilCancelled(timeout: TimeInterval = requestCancellationPatience) async -> Bool {
         let deadline = Date().addingTimeInterval(timeout)
         while !cancelled, Date() < deadline {
             try? await Task.sleep(nanoseconds: 5_000_000)
@@ -97,7 +101,7 @@ struct RequestCancellationTests {
 
         // Bounded: if cancellation never reaches the tool, fail instead of hanging.
         let watchdog = Task {
-            try? await Task.sleep(nanoseconds: 10_000_000_000)
+            try? await Task.sleep(for: .seconds(requestCancellationPatience))
             processing.cancel()
         }
         defer { watchdog.cancel() }
@@ -195,7 +199,7 @@ struct RequestCancellationTests {
         _ = await session.work { _ in await server.handleMessage(cancelNotification) }
 
         let watchdog = Task {
-            try? await Task.sleep(nanoseconds: 10_000_000_000)
+            try? await Task.sleep(for: .seconds(requestCancellationPatience))
             processing.cancel()
         }
         defer { watchdog.cancel() }

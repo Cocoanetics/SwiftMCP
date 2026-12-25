@@ -18,6 +18,8 @@ import Musl
 import Android
 #elseif canImport(Bionic)
 import Bionic
+#elseif os(Windows)
+import WinSDK
 #endif
 
 /// Sends one signed webhook POST. Implementations must not follow redirects.
@@ -284,17 +286,35 @@ internal final class ResponseCollector: NSObject, URLSessionDataDelegate, @unche
         completionHandler(nil)
     }
 }
+
+#if os(Windows)
+private typealias AddressInfo = ADDRINFOA
+private typealias TextLength = Int
+
+/// Winsock has to be started once per process before the first call; it stays up until the process ends.
+private let winsockStartup: Int32 = {
+    var data = WSADATA()
+    return WSAStartup(0x0202, &data)
+}()
+#else
+private typealias AddressInfo = addrinfo
+private typealias TextLength = socklen_t
 #endif
 
-#if Server && (canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android) || canImport(Bionic))
 extension WebhookURLPolicy {
     /// Resolves a host with `getaddrinfo` to numeric address strings (IPv4 and IPv6).
     public static let systemResolver: Resolver = { host in
         try await withCheckedThrowingContinuation { continuation in
             DispatchQueue.global().async {
-                var hints = addrinfo()
+                #if os(Windows)
+                guard winsockStartup == 0 else {
+                    continuation.resume(throwing: WebhookURLPolicyError.resolutionFailed(host))
+                    return
+                }
+                #endif
+                var hints = AddressInfo()
                 hints.ai_family = AF_UNSPEC
-                var list: UnsafeMutablePointer<addrinfo>?
+                var list: UnsafeMutablePointer<AddressInfo>?
                 let status = getaddrinfo(host, nil, &hints, &list)
                 guard status == 0, let first = list else {
                     continuation.resume(throwing: WebhookURLPolicyError.resolutionFailed(host))
@@ -303,23 +323,23 @@ extension WebhookURLPolicy {
                 defer { freeaddrinfo(list) }
 
                 var addresses: [String] = []
-                var cursor: UnsafeMutablePointer<addrinfo>? = first
+                var cursor: UnsafeMutablePointer<AddressInfo>? = first
                 while let entry = cursor {
-                    // inet_ntop has the same signature everywhere, unlike getnameinfo's buffer length.
+                    // Of inet_ntop only the length's type differs by platform, of getnameinfo more.
                     var buffer = [CChar](repeating: 0, count: 64)
                     var text: String?
                     if let address = entry.pointee.ai_addr {
                         if entry.pointee.ai_family == AF_INET {
                             var source = UnsafeRawPointer(address).assumingMemoryBound(to: sockaddr_in.self)
                                 .pointee.sin_addr
-                            if inet_ntop(AF_INET, &source, &buffer, socklen_t(buffer.count)) != nil {
+                            if inet_ntop(AF_INET, &source, &buffer, TextLength(buffer.count)) != nil {
                                 let bytes = buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }
                                 text = String(bytes: bytes, encoding: .utf8)
                             }
                         } else if entry.pointee.ai_family == AF_INET6 {
                             var source = UnsafeRawPointer(address).assumingMemoryBound(to: sockaddr_in6.self)
                                 .pointee.sin6_addr
-                            if inet_ntop(AF_INET6, &source, &buffer, socklen_t(buffer.count)) != nil {
+                            if inet_ntop(AF_INET6, &source, &buffer, TextLength(buffer.count)) != nil {
                                 let bytes = buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }
                                 text = String(bytes: bytes, encoding: .utf8)
                             }
@@ -332,9 +352,5 @@ extension WebhookURLPolicy {
             }
         }
     }
-}
-#elseif Server
-extension WebhookURLPolicy {
-    public static let systemResolver: Resolver = { host in throw WebhookURLPolicyError.resolutionFailed(host) }
 }
 #endif

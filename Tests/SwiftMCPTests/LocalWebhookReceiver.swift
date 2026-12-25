@@ -4,19 +4,16 @@ import Foundation
 
 #if canImport(Glibc)
 import Glibc
-private let streamSocket = Int32(SOCK_STREAM.rawValue)
 #elseif canImport(Musl)
 import Musl
-private let streamSocket = SOCK_STREAM
 #elseif canImport(Android)
 import Android
-private let streamSocket = SOCK_STREAM
 #elseif canImport(Bionic)
 import Bionic
-private let streamSocket = SOCK_STREAM
+#elseif os(Windows)
+import WinSDK
 #else
 import Darwin
-private let streamSocket = SOCK_STREAM
 #endif
 
 /// One request seen by ``LocalWebhookReceiver``.
@@ -38,59 +35,26 @@ struct LoopbackTarget: Sendable {
     static let unused = LoopbackTarget(port: 1, path: "/unused")
 }
 
-/// Binds a TCP socket to an ephemeral port on 127.0.0.1, without `SO_REUSEADDR`,
-/// so the kernel never hands out a port another socket still holds.
-func bindLoopbackSocket() throws -> (descriptor: Int32, port: Int) {
-    let socketFD = socket(AF_INET, streamSocket, 0)
-    guard socketFD >= 0 else { throw POSIXError(.EIO) }
-    var address = sockaddr_in()
-    address.sin_family = sa_family_t(AF_INET)
-    address.sin_addr.s_addr = inet_addr("127.0.0.1")
-    address.sin_port = 0
-    let bound = withUnsafePointer(to: &address) {
-        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-            bind(socketFD, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
-        }
-    }
-    guard bound == 0 else { close(socketFD); throw POSIXError(.EADDRINUSE) }
-    var length = socklen_t(MemoryLayout<sockaddr_in>.size)
-    _ = withUnsafeMutablePointer(to: &address) {
-        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(socketFD, $0, &length) }
-    }
-    return (socketFD, Int(UInt16(bigEndian: address.sin_port)))
-}
-
-/// Closes the port of a listener whose connections another thread accepts.
-///
-/// The descriptor's number stays taken until that thread closes it. If it became free here, the
-/// next server could get it, and the thread, on its way back to `accept`, would take that server's clients.
-func stopListening(on listener: Int32) {
-    shutdown(listener, Int32(SHUT_RDWR)) // Ends a waiting `accept` on Linux.
-    let placeholder = socket(AF_INET, streamSocket, 0)
-    dup2(placeholder, listener) // And on Apple platforms.
-    close(placeholder)
-}
-
 /// A loopback port that is held but never listened on, so every connection is
 /// refused for as long as the endpoint lives. Unlike a stopped receiver's port,
 /// a parallel test cannot bind it in the meantime.
 final class RefusingEndpoint: @unchecked Sendable {
     private let lock = NSLock()
-    private var descriptor: Int32
+    private var socket: LoopbackSocket?
     let target: LoopbackTarget
 
     init() throws {
-        let (descriptor, port) = try bindLoopbackSocket()
-        self.descriptor = descriptor
+        let (socket, port) = try bindLoopbackSocket()
+        self.socket = socket
         self.target = LoopbackTarget(port: port, path: "/refused")
     }
 
     func stop() {
         lock.lock()
-        let held = descriptor
-        descriptor = -1
+        let held = socket
+        socket = nil
         lock.unlock()
-        if held >= 0 { close(held) }
+        if let held { closeSocket(held) }
     }
 }
 
@@ -98,7 +62,7 @@ final class RefusingEndpoint: @unchecked Sendable {
 /// behind a firewall that silently drops packets.
 final class SilentEndpoint: @unchecked Sendable {
     private let lock = NSLock()
-    private var descriptors: [Int32] = []
+    private var sockets: [LoopbackSocket] = []
     let url: URL
 
     init() throws {
@@ -107,34 +71,31 @@ final class SilentEndpoint: @unchecked Sendable {
         // 127.0.0.1, and drops what arrives there for any other address.
         url = URL(string: "http://127.91.17.5:8080")!
         #else
-        // Linux drops connection attempts while a listener's queue is full. One
-        // connection fills this one, and nobody accepts it.
         let (listener, port) = try bindLoopbackSocket()
         url = URL(string: "http://127.0.0.1:\(port)")!
-        descriptors.append(listener)
-        guard listen(listener, 0) == 0 else { stop(); throw POSIXError(.EADDRINUSE) }
-        let filler = socket(AF_INET, streamSocket, 0)
-        guard filler >= 0 else { stop(); throw POSIXError(.EIO) }
-        descriptors.append(filler)
-        var address = sockaddr_in()
-        address.sin_family = sa_family_t(AF_INET)
-        address.sin_addr.s_addr = inet_addr("127.0.0.1")
-        address.sin_port = UInt16(port).bigEndian
-        let connected = withUnsafePointer(to: &address) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                connect(filler, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
-            }
-        }
-        guard connected == 0 else { stop(); throw POSIXError(.ECONNREFUSED) }
+        sockets.append(listener)
+        #if os(Windows)
+        // Windows refuses attempts while a listener's queue is full, but leaves
+        // them waiting when the listener wants to decide about each one itself.
+        guard holdConnectionAttempts(of: listener) else { stop(); throw POSIXError(.EIO) }
+        guard listen(listener, 1) == 0 else { stop(); throw POSIXError(.EIO) }
+        #else
+        // Linux drops connection attempts while a listener's queue is full. One
+        // connection fills this one, and nobody accepts it.
+        guard listen(listener, 0) == 0 else { stop(); throw POSIXError(.EIO) }
+        let filler = try openStreamSocket()
+        sockets.append(filler)
+        guard connectToLoopback(filler, port: port) else { stop(); throw POSIXError(.EIO) }
+        #endif
         #endif
     }
 
     func stop() {
         lock.lock()
-        let held = descriptors
-        descriptors = []
+        let held = sockets
+        sockets = []
         lock.unlock()
-        held.forEach { close($0) }
+        held.forEach { closeSocket($0) }
     }
 }
 
@@ -150,7 +111,7 @@ final class LocalWebhookReceiver: @unchecked Sendable {
 
     private let lock = NSLock()
     private var received: [ReceivedWebhook] = []
-    private var descriptor: Int32 = -1
+    private var listener: LoopbackSocket?
     private let handler: Handler
     private let responseBody: BodyHandler?
     private let acceptsSubpaths: Bool
@@ -168,41 +129,40 @@ final class LocalWebhookReceiver: @unchecked Sendable {
         self.handler = handler
         self.acceptsSubpaths = acceptsSubpaths
         self.responseBody = responseBody
-        let (socketFD, port) = try bindLoopbackSocket()
-        guard listen(socketFD, 16) == 0 else { close(socketFD); throw POSIXError(.EADDRINUSE) }
+        let (listener, port) = try bindLoopbackSocket()
+        guard listen(listener, 16) == 0 else { closeSocket(listener); throw POSIXError(.EIO) }
         self.port = port
-        self.descriptor = socketFD
+        self.listener = listener
         // A client may leave before its answer. The process does not always ignore the signal that
         // raises: the curl 8.9.1 in Swift's SDK for Android restores the default action.
         POSIXSignalShield.withSIGPIPEBlockedForNewThreads {
-            Thread.detachNewThread { [self] in serve(socketFD) }
+            Thread.detachNewThread { [self] in serve(listener) }
         }
     }
 
     func stop() {
         lock.withLock {
-            guard descriptor >= 0 else { return }
-            stopListening(on: descriptor)
-            descriptor = -1
+            guard let listener else { return }
+            stopListening(on: listener)
+            self.listener = nil
         }
     }
 
-    private func serve(_ listener: Int32) {
-        defer { close(listener) }
-        while lock.withLock({ descriptor >= 0 }) {
-            let connection = accept(listener, nil, nil)
-            guard connection >= 0 else { continue }
+    private func serve(_ listener: LoopbackSocket) {
+        defer { closeSocket(listener) }
+        while lock.withLock({ self.listener != nil }) {
+            guard let connection = acceptConnection(on: listener) else { continue }
             handle(connection)
-            close(connection)
+            closeSocket(connection)
         }
     }
 
-    private func handle(_ connection: Int32) {
+    private func handle(_ connection: LoopbackSocket) {
         var data = Data()
         var buffer = [UInt8](repeating: 0, count: 4096)
         let separator = Data("\r\n\r\n".utf8)
         while data.range(of: separator) == nil {
-            let count = read(connection, &buffer, buffer.count)
+            let count = receiveBytes(from: connection, into: &buffer)
             if count <= 0 { return }
             data.append(contentsOf: buffer[0..<count])
         }
@@ -218,7 +178,7 @@ final class LocalWebhookReceiver: @unchecked Sendable {
         var body = Data(data[split.upperBound...])
         let expected = Int(headers["content-length"] ?? "") ?? 0
         while body.count < expected {
-            let count = read(connection, &buffer, buffer.count)
+            let count = receiveBytes(from: connection, into: &buffer)
             if count <= 0 { break }
             body.append(contentsOf: buffer[0..<count])
         }
@@ -243,17 +203,11 @@ final class LocalWebhookReceiver: @unchecked Sendable {
         respond(on: connection, status: status, headers: extra, body: responseBody?(request) ?? Data())
     }
 
-    private func respond(on connection: Int32, status: Int, headers: [String: String], body: Data = Data()) {
+    private func respond(on connection: LoopbackSocket, status: Int, headers: [String: String], body: Data = Data()) {
         var response = "HTTP/1.1 \(status) X\r\nContent-Length: \(body.count)\r\nConnection: close\r\n"
         for (name, value) in headers { response += "\(name): \(value)\r\n" }
         response += "\r\n"
-        let bytes = Array(response.utf8) + Array(body)
-        var offset = 0
-        while offset < bytes.count {
-            let count = bytes[offset...].withUnsafeBytes { write(connection, $0.baseAddress, $0.count) }
-            if count <= 0 { break }
-            offset += count
-        }
+        sendBytes(Array(response.utf8) + Array(body), to: connection)
     }
 }
 #endif

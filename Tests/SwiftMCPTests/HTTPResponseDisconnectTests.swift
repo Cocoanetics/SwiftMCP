@@ -83,7 +83,7 @@ struct HTTPResponseDisconnectTests {
             } else {
                 // A zero linger timeout makes close() abort with RST.
                 let provider = try #require(channel as? SocketOptionProvider)
-                try await provider.setSoLinger(linger(l_onoff: 1, l_linger: 0)).get()
+                try await provider.setSoLinger(NIOLinger(l_onoff: 1, l_linger: 0)).get()
                 try await channel.close().get()
             }
             let ended = await HTTPTransportTestHelpers.waitForCondition(timeoutNanoseconds: 5_000_000_000) {
@@ -129,7 +129,7 @@ struct HTTPResponseDisconnectTests {
                 try await channel.close(mode: .output).get()
             } else {
                 let provider = try #require(channel as? SocketOptionProvider)
-                try await provider.setSoLinger(linger(l_onoff: 1, l_linger: 0)).get()
+                try await provider.setSoLinger(NIOLinger(l_onoff: 1, l_linger: 0)).get()
                 try await channel.close().get()
             }
             let ended = await HTTPTransportTestHelpers.waitForCondition(timeoutNanoseconds: 5_000_000_000) {
