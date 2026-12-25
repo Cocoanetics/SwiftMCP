@@ -29,4 +29,19 @@ await Session.current?.sendLogNotification(LogMessage(level: .info, data: [
 ]))
 ```
 
+### Broadcasting Server Logs
+
+Multi-client transports (`HTTPSSETransport`, `TCPBonjourTransport`, and `UnixSocketTransport`) also expose `broadcastLog(_:onlyToSessionsThatAsked:)` to push a log message to connected sessions at or above each session's `minimumLogLevel` (default `.info`).
+
+By default, `onlyToSessionsThatAsked` is `false` and the broadcast goes to every connected session. Pass `onlyToSessionsThatAsked: true` to deliver only to sessions whose client explicitly asked for logs via `logging/setLevel` (tracked by `Session.hasRequestedLogging`):
+
+```swift
+await transport.broadcastLog(
+    LogMessage(level: .info, message: "Background sweep completed"),
+    onlyToSessionsThatAsked: true
+)
+```
+
+A legacy client asks with `MCPServerProxy.setLogLevel(_:)`, including when it asks for `.info` (the default minimum level). The session's `minimumLogLevel` filter still applies. Modern (`2026-07-28`) sessions have no `logging/setLevel` request and use per-request `requestLogLevel` instead.
+
 These capabilities let SwiftMCP servers provide rich feedback channels for clients during tool execution.
