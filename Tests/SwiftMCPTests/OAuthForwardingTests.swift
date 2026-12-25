@@ -64,7 +64,6 @@ struct OAuthForwardingTests {
                 let answer = try await Self.userInfo(of: "user-\(number)", through: proxy)
                 #expect(answer == #"{"sub":"user-\#(number)"}"#)
             }
-            // A session that nobody invalidates keeps its connection to the issuer.
             #expect(await HTTPTransportTestHelpers.waitForCondition { issuer.adapterConnectionCount == 0 })
         }
     }

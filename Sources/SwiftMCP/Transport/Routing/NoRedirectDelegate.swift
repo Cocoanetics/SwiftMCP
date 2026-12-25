@@ -5,7 +5,7 @@ import SwiftCross
 
 /// A URLSession delegate that prevents automatic redirect following,
 /// allowing the proxy to return redirect responses to the client.
-final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate {
+final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
 	func urlSession(
 		_ session: URLSession,
 		task: URLSessionTask,

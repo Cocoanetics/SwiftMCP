@@ -2,6 +2,16 @@
 import SwiftCross
 import HTTPTypes
 
+#if canImport(FoundationNetworking)
+private enum OAuthForwardingSession {
+	/// Process-wide isolated session for forwarded OAuth requests on
+	/// swift-corelibs-foundation: releasing a session that still holds a pooled
+	/// TLS connection aborts with `_MultiHandle deallocated with non-zero retain
+	/// count` under libcurl 8.11+ (swiftlang/swift-corelibs-foundation#5203).
+	static let shared = SharedFoundationSessions.makeIsolatedSession(delegate: NoRedirectDelegate())
+}
+#endif
+
 extension HTTPSSETransport {
 	/// Handle OAuth proxy requests: /authorize redirects, /oauth/* proxy, /userinfo, jwks, /u/* redirects.
 	func handleOAuthProxy(request: HTTPRouteRequest<Data?>) async throws -> RouteResponse {
@@ -164,6 +174,10 @@ extension HTTPSSETransport {
 		if let requestBody = request.body {
 			proxyRequest.httpBody = requestBody
 		}
+		#if canImport(FoundationNetworking)
+		// Avoid reusing HTTP/1.1 connections for single-use codes and refresh tokens.
+		proxyRequest.setValue("close", forHTTPHeaderField: "Connection")
+		#endif
 		return proxyRequest
 	}
 
@@ -179,12 +193,21 @@ extension HTTPSSETransport {
 			// libcurl's sigpipe_restore writes back the disposition it saved.
 			// Set SIG_IGN first. This does not block SIGPIPE on this thread.
 			POSIXSignalShield.ignoreSIGPIPE()
+			#if canImport(FoundationNetworking)
+			// Reuse one isolated, never-invalidated session for the process:
+			// releasing a session with a pooled TLS connection aborts on
+			// libcurl 8.11+. Forwarded HTTP/1.1 requests ask the issuer to
+			// close the connection so later token requests use a fresh socket.
+			let (data, response) = try await OAuthForwardingSession.shared.data(
+				for: proxyRequest, timeLimit: IssuerTimeLimit.forwarding)
+			#else
 			// A session of its own, because a token request on a connection that the issuer is just
 			// closing would fail. An ephemeral one, so that no cookie and no cached response of one
 			// client gets to another. It keeps its delegate until it is invalidated.
 			let session = URLSession(configuration: .ephemeral, delegate: NoRedirectDelegate(), delegateQueue: nil)
 			let (data, response) = try await session.data(
 				for: proxyRequest, timeLimit: IssuerTimeLimit.forwarding, thenInvalidate: true)
+			#endif
 
 			guard let httpResponse = response as? HTTPURLResponse else {
 				let err = JSONRPCMessage.errorResponse(
