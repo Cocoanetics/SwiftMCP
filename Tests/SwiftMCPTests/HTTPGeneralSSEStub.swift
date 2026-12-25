@@ -25,6 +25,14 @@ final class HTTPGeneralSSEStub: @unchecked Sendable {
     private var nextSubscriptionBroadcast: URL?
     private var heldRejections: [HTTPGeneralSSEStubProtocol] = []
     private var holdsRejections = false
+    private var invalidatesNextSubscription = false
+
+    func invalidateOnNextSubscription() {
+        lock.withLock {
+            invalidatesNextSubscription = true
+            order.removeAll()
+        }
+    }
 
     var pendingRejections: Int { lock.withLock { heldRejections.count } }
 
@@ -159,6 +167,18 @@ final class HTTPGeneralSSEStub: @unchecked Sendable {
         }
     }
 
+    private func rejectsSession(for method: String) -> Bool {
+        lock.withLock {
+            if method == "initialize" {
+                sessionInvalidated = false
+            } else if method == "resources/subscribe", invalidatesNextSubscription {
+                invalidatesNextSubscription = false
+                sessionInvalidated = true
+            }
+            return sessionInvalidated
+        }
+    }
+
     private func respondToPOST(on stream: HTTPGeneralSSEStubProtocol) throws {
         guard let body = Self.body(of: stream.request) else {
             throw URLError(.badServerResponse)
@@ -170,9 +190,7 @@ final class HTTPGeneralSSEStub: @unchecked Sendable {
             return
         }
         lock.withLock { order.append(request.method) }
-        if request.method == "initialize" {
-            lock.withLock { sessionInvalidated = false }
-        } else if lock.withLock({ sessionInvalidated }) {
+        if rejectsSession(for: request.method) {
             if holdRejection(stream) { return }
             stream.respond(status: 404, contentType: "text/plain")
             stream.finish()

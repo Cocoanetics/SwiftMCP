@@ -84,9 +84,9 @@ extension MCPServerProxy {
         case .sse(let sseConfig):
             try await connectSSE(sseConfig: sseConfig, clientName: clientName, clientVersion: clientVersion)
         }
-        if connectionGeneration == streamGeneration, !isDisconnecting, streamFailure == nil {
-            connectedSessionGeneration = connectionGeneration
-        }
+        guard connectionGeneration == streamGeneration, !isDisconnecting else { return }
+        if let streamFailure { throw streamFailure }
+        connectedSessionGeneration = connectionGeneration
     }
 
     private func connectTCP(

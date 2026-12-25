@@ -98,6 +98,29 @@ struct MCPServerProxySessionInvalidationTests {
         #expect(recorder.count == 0)
     }
 
+    @Test("Invalidation during subscription replay fails connect without notifying, and can be retried")
+    func invalidationDuringReplay() async throws {
+        let fixture = try await fixture()
+        let (stub, proxy) = (fixture.stub, fixture.proxy)
+        let recorder = fixture.recorder
+        defer { LoopbackTeardown.run { await proxy.disconnect(); stub.unregister() } }
+        let uri = URL(string: "test://replay-failure")!
+        try await proxy.subscribeResource(uri: uri)
+        stub.invalidateOnNextSubscription()
+
+        await #expect { try await proxy.connect() } throws: { isSessionInvalidation($0) }
+        #expect(stub.requestOrder == ["initialize", "GET", "GET answered", "resources/subscribe"])
+        #expect(await proxy.connectedSessionGeneration == nil)
+        #expect(await !proxy.isSessionInvalidated)
+        #expect(recorder.count == 0)
+
+        try await proxy.connect()
+        try await proxy.ping()
+        #expect(await proxy.connectedSessionGeneration != nil)
+        #expect(stub.requestOrder.filter { $0 == "resources/subscribe" }.count == 2)
+        #expect(recorder.count == 0)
+    }
+
     @Test("The handler can reconnect immediately and replay resource subscriptions")
     func handlerReconnects() async throws {
         let fixture = try await fixture()
