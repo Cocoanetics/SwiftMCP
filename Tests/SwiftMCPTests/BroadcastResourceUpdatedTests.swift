@@ -142,23 +142,39 @@ struct BroadcastResourceUpdatedTests {
     /// Runs one request. If it fails, the error says which one it was and what the server knew by
     /// then: on Windows a request once got no answer for a minute, and only the URL error was left (#457).
     private static func naming<T: Sendable>(
-        _ step: String, on transport: HTTPSSETransport, sessionID: String = "",
+        _ step: String, on transport: HTTPSSETransport, sessionID: String? = nil,
         _ request: @Sendable () async throws -> T
     ) async throws -> T {
         do {
             return try await request()
         } catch {
             let state = await dumpRoutingState(transport: transport, sessionID: sessionID)
-            throw TestError("\(step) failed: \(error); connections=\(transport.adapterConnectionCount) \(state)")
+            throw TestError("\(step) failed: \(error); \(state)")
         }
     }
 
-    /// Snapshot the session-manager routing state for a failed iteration.
-    static func dumpRoutingState(transport: HTTPSSETransport, sessionID: String) async -> String {
-        guard let sessionUUID = UUID(uuidString: sessionID) else {
-            return "malformed session id"
-        }
+    /// Snapshot the transport and session-manager routing state for a failed iteration.
+    static func dumpRoutingState(transport: HTTPSSETransport, sessionID: String? = nil) async -> String {
         let manager = transport.sessionManager
+        let listenSubscriptions = await manager.listenSubscriptions
+        let attached = Set(await manager.attachedStreamIDs())
+        let activeListenStreams = listenSubscriptions.keys.filter { attached.contains($0) }.count
+        let listenResources = listenSubscriptions.values.reduce(0) { $0 + $1.filter.resourceSubscriptions.count }
+        var parts = [
+            "connections=\(transport.adapterConnectionCount)",
+            "attachedStreams=\(attached.count)",
+            "sessions=\(await manager.sessionIDs.count)",
+            "listenStreams=\(listenSubscriptions.count)",
+            "listenActive=\(activeListenStreams)",
+            "listenResources=\(listenResources)"
+        ]
+        guard let sessionID, !sessionID.isEmpty else {
+            return parts.joined(separator: " ")
+        }
+        guard let sessionUUID = UUID(uuidString: sessionID) else {
+            parts.append("session=malformed(\(sessionID))")
+            return parts.joined(separator: " ")
+        }
         let hasSession = await manager.hasSession(id: sessionUUID)
         let primary = await manager.primaryGeneralStreamID(for: sessionUUID)
         let active = await manager.hasActivePrimaryGeneralConnection(for: sessionUUID)
@@ -169,8 +185,11 @@ struct BroadcastResourceUpdatedTests {
                 subscribed.insert(uri)
             }
         }
-        return "hasSession=\(hasSession) primaryStream=\(String(describing: primary)) "
-            + "primaryActive=\(active) subscriptionsRecorded=\(subscribed.count)/\(subscribedURIs.count)"
+        parts.append("hasSession=\(hasSession)")
+        parts.append("primaryStream=\(String(describing: primary))")
+        parts.append("primaryActive=\(active)")
+        parts.append("subscriptionsRecorded=\(subscribed.count)/\(subscribedURIs.count)")
+        return parts.joined(separator: " ")
     }
 }
 #endif
