@@ -243,4 +243,128 @@ extension OAuthIntrospectionTests {
         }
     }
 }
+
+// MARK: - Audience in introspection responses
+
+extension OAuthIntrospectionTests {
+    /// Runs `body` with an issuer whose introspection endpoint answers every request with `json`.
+    private static func withIntrospectionAnswer(
+        _ json: String,
+        _ body: (_ issuer: URL) async throws -> Void
+    ) async throws {
+        let issuer = HTTPSSETransport(host: "127.0.0.1", port: 0)
+        issuer.addRoute(.post, "/introspect", handler: { _ in
+            HTTPRouteResponse<Data?>(status: .ok, headerFields: [:], body: Data(json.utf8))
+        })
+        try await issuer.start()
+        do {
+            try await body(URL(string: "http://127.0.0.1:\(issuer.port)")!)
+            try await issuer.stop()
+        } catch {
+            try? await issuer.stop()
+            throw error
+        }
+    }
+
+    private static func audienceConfiguration(
+        issuer: URL,
+        audience: String? = nil,
+        resource: URL? = nil,
+        mode: OAuthConfiguration.Mode = .proxy
+    ) -> OAuthConfiguration {
+        OAuthConfiguration(
+            issuer: issuer,
+            authorizationEndpoint: issuer.appendingPathComponent("authorize"),
+            tokenEndpoint: issuer.appendingPathComponent("token"),
+            introspectionEndpoint: issuer.appendingPathComponent("introspect"),
+            audience: audience,
+            resource: resource,
+            mode: mode)
+    }
+
+    @Test("An introspected token with the expected audience is accepted, whether aud is a string or a list",
+          arguments: [
+            #"{"active":true,"aud":"https://mcp.example.com/mcp"}"#,
+            #"{"active":true,"aud":["https://other.example.com","https://mcp.example.com/mcp"]}"#
+          ])
+    func matchingAudience(answer: String) async throws {
+        let resource = try #require(URL(string: "https://mcp.example.com/mcp"))
+        try await Self.withIntrospectionAnswer(answer) { issuer in
+            for mode in [OAuthConfiguration.Mode.proxy, .externalAuthorizationServer] {
+                let byAudience = Self.audienceConfiguration(
+                    issuer: issuer, audience: resource.absoluteString, mode: mode)
+                #expect(await byAudience.validate(token: Self.token))
+
+                let byResource = Self.audienceConfiguration(
+                    issuer: issuer, resource: resource, mode: mode)
+                #expect(await byResource.validate(token: Self.token))
+            }
+        }
+    }
+
+    @Test("An explicit audience overrides resource when checking an introspected aud")
+    func explicitAudienceOverridesResource() async throws {
+        let resource = try #require(URL(string: "https://mcp.example.com/mcp"))
+        try await Self.withIntrospectionAnswer(#"{"active":true,"aud":"client-123"}"#) { issuer in
+            let withResourceOnly = Self.audienceConfiguration(issuer: issuer, resource: resource)
+            #expect(await !withResourceOnly.validate(token: Self.token))
+
+            let withAudienceOverride = Self.audienceConfiguration(
+                issuer: issuer, audience: "client-123", resource: resource)
+            #expect(await withAudienceOverride.validate(token: Self.token))
+        }
+    }
+
+    @Test("An introspected token for another audience is refused in both modes",
+          arguments: [
+            #"{"active":true,"aud":"https://other.example.com/mcp"}"#,
+            #"{"active":true,"aud":["https://other.example.com/mcp","https://third.example.com"]}"#,
+            #"{"active":true,"aud":[]}"#,
+            #"{"active":true,"aud":123}"#,
+            #"{"active":true,"aud":["https://mcp.example.com/mcp",123]}"#
+          ])
+    func mismatchedAudience(answer: String) async throws {
+        let resource = try #require(URL(string: "https://mcp.example.com/mcp"))
+        try await Self.withIntrospectionAnswer(answer) { issuer in
+            for mode in [OAuthConfiguration.Mode.proxy, .externalAuthorizationServer] {
+                let byAudience = Self.audienceConfiguration(
+                    issuer: issuer, audience: resource.absoluteString, mode: mode)
+                #expect(await !byAudience.validate(token: Self.token))
+
+                let byResource = Self.audienceConfiguration(
+                    issuer: issuer, resource: resource, mode: mode)
+                #expect(await !byResource.validate(token: Self.token))
+            }
+        }
+    }
+
+    @Test("An introspection answer without aud is accepted",
+          arguments: [#"{"active":true}"#, #"{"active":true,"aud":null}"#])
+    func missingAudience(answer: String) async throws {
+        let resource = try #require(URL(string: "https://mcp.example.com/mcp"))
+        try await Self.withIntrospectionAnswer(answer) { issuer in
+            for mode in [OAuthConfiguration.Mode.proxy, .externalAuthorizationServer] {
+                let configuration = Self.audienceConfiguration(
+                    issuer: issuer, audience: resource.absoluteString, mode: mode)
+                #expect(await configuration.validate(token: Self.token))
+            }
+        }
+    }
+
+    @Test("Without audience or resource configured, an introspected token is accepted whatever aud says",
+          arguments: [
+            #"{"active":true,"aud":"https://other.example.com/mcp"}"#,
+            #"{"active":true,"aud":["a","b"]}"#,
+            #"{"active":true,"aud":[]}"#,
+            #"{"active":true,"aud":123}"#
+          ])
+    func unconfiguredAudience(answer: String) async throws {
+        try await Self.withIntrospectionAnswer(answer) { issuer in
+            for mode in [OAuthConfiguration.Mode.proxy, .externalAuthorizationServer] {
+                let configuration = Self.audienceConfiguration(issuer: issuer, mode: mode)
+                #expect(await configuration.validate(token: Self.token))
+            }
+        }
+    }
+}
 #endif

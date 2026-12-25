@@ -234,7 +234,7 @@ struct HTTPLoggerTests {
             })
     }
 
-    @Test("A character that is split between two parts of a body is logged whole")
+    @Test("A character that is split between two parts of a body or a stream is logged whole")
     func splitCharacters() throws {
         let connection = LoggedConnection(level: .trace)
         defer { connection.close() }
@@ -246,10 +246,18 @@ struct HTTPLoggerTests {
         try connection.send(.head(.init(version: .http1_1, status: .ok)))
         for byte in text.utf8 { try connection.send(.body(.byteBuffer(ByteBuffer(bytes: [byte])))) }
         try connection.send(.end(nil))
+        // The library writes its own streams one whole event at a time, but another route may not.
+        try connection.receive(.GET, "/events")
+        let headers: HTTPHeaders = ["Content-Type": "text/event-stream"]
+        try connection.send(.head(.init(version: .http1_1, status: .ok, headers: headers)))
+        for byte in text.utf8 { try connection.send(.body(.byteBuffer(ByteBuffer(bytes: [byte])))) }
+        try connection.send(.end(nil))
 
         #expect(connection.log == [
             LogLine(.trace, "POST /mcp HTTP/1.1\n\n\(text)\n"),
-            LogLine(.trace, "HTTP/1.1 200 OK\n\n\(text)\n")
+            LogLine(.trace, "HTTP/1.1 200 OK\n\n\(text)\n"),
+            LogLine(.trace, "GET /events HTTP/1.1\n\n"),
+            LogLine(.trace, "HTTP/1.1 200 OK\nContent-Type: text/event-stream\n\n\(text)\n")
         ])
     }
 }
@@ -268,6 +276,8 @@ struct LogLine: Equatable {
 /// A server connection as its ``HTTPLogger`` sees it, with a level that can change while it is open.
 final class LoggedConnection {
     let level: HTTPTransportBox<Logger.Level>
+    /// The headers that the server's owner named. They can change while the connection is open.
+    let redactedHeaders: HTTPTransportBox<Set<HTTPField.Name>>
     /// How many parts of a body were copied for the log.
     let copies = HTTPTransportBox(0)
     private let lines = HTTPTransportBox<[LogLine]>([])
@@ -282,12 +292,15 @@ final class LoggedConnection {
             .reduce(0) { $0 + $1.readableBytes }
     }
 
-    init(level initialLevel: Logger.Level, redactedHeaders: Set<HTTPField.Name> = []) {
+    init(level initialLevel: Logger.Level, redactedHeaders names: Set<HTTPField.Name> = []) {
         level = HTTPTransportBox(initialLevel)
-        handler = HTTPLogger(redactedHeaders: redactedHeaders, copyText: { [copies] buffer in
-            copies.modify { $0 += 1 }
-            return String(buffer: buffer)
-        })
+        redactedHeaders = HTTPTransportBox(names)
+        handler = HTTPLogger(
+            redactedHeaders: { [redactedHeaders] in redactedHeaders.value },
+            copyText: { [copies] buffer in
+                copies.modify { $0 += 1 }
+                return String(buffer: buffer)
+            })
         let logger = Logger(label: "HTTP") { [level, lines] _ in
             AdjustableLogHandler(level: level, lines: lines)
         }

@@ -115,6 +115,8 @@ Without proper documentation:
 
 When the message arrived over HTTP, ``RequestContext/httpHeaders`` and ``RequestContext/peerAddress`` tell about its HTTP request, so that a server behind a reverse proxy can log the real client. Forwarded headers such as `X-Forwarded-For` can be sent by any client: they are only trustworthy when `peerAddress` is the address of a proxy you trust. Credentials are never included, and other header fields only when ``HTTPSSETransport/exposedRequestHeaders`` names them. With every other transport both are `nil`.
 
+At `trace` the transport logs whole HTTP messages, but not the secrets it knows: the values of `Authorization`, `Cookie` and headers whose name says that they hold a key or a token, the query of a URL, the bodies at the OAuth endpoints, and all but the first eight characters of a session ID. If your clients authenticate with another header, name it in ``HTTPSSETransport/redactedLogHeaders``. A header can be in both sets: tools can then read it, and the log leaves its value out.
+
 ## Best Practices
 
 1. Always document your server class with:

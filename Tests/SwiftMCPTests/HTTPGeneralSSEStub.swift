@@ -23,6 +23,40 @@ final class HTTPGeneralSSEStub: @unchecked Sendable {
     private var broadcastAttempts = 0
     private var sessionInvalidated = false
     private var nextSubscriptionBroadcast: URL?
+    private var heldRejections: [HTTPGeneralSSEStubProtocol] = []
+    private var holdsRejections = false
+    private var invalidatesNextSubscription = false
+
+    func invalidateOnNextSubscription() {
+        lock.withLock {
+            invalidatesNextSubscription = true
+            order.removeAll()
+        }
+    }
+
+    var pendingRejections: Int { lock.withLock { heldRejections.count } }
+
+    func invalidateSession(holdPOSTs: Bool = false, closeStream: Bool = true) {
+        let stream = lock.withLock {
+            sessionInvalidated = true
+            holdsRejections = holdPOSTs
+            return generalStream
+        }
+        if closeStream { stream?.finish() }
+    }
+
+    func releaseRejections() {
+        let streams = lock.withLock {
+            let streams = heldRejections
+            heldRejections = []
+            holdsRejections = false
+            return streams
+        }
+        for stream in streams {
+            stream.respond(status: 404, contentType: "text/plain")
+            stream.finish()
+        }
+    }
 
     init(outcome: GETOutcome = .stream, delay: TimeInterval = 1, holdGET: Bool = false) {
         self.outcome = outcome
@@ -126,6 +160,25 @@ final class HTTPGeneralSSEStub: @unchecked Sendable {
         }
     }
 
+    private func holdRejection(_ stream: HTTPGeneralSSEStubProtocol) -> Bool {
+        lock.withLock {
+            if holdsRejections { heldRejections.append(stream) }
+            return holdsRejections
+        }
+    }
+
+    private func rejectsSession(for method: String) -> Bool {
+        lock.withLock {
+            if method == "initialize" {
+                sessionInvalidated = false
+            } else if method == "resources/subscribe", invalidatesNextSubscription {
+                invalidatesNextSubscription = false
+                sessionInvalidated = true
+            }
+            return sessionInvalidated
+        }
+    }
+
     private func respondToPOST(on stream: HTTPGeneralSSEStubProtocol) throws {
         guard let body = Self.body(of: stream.request) else {
             throw URLError(.badServerResponse)
@@ -137,9 +190,8 @@ final class HTTPGeneralSSEStub: @unchecked Sendable {
             return
         }
         lock.withLock { order.append(request.method) }
-        if request.method == "initialize" {
-            lock.withLock { sessionInvalidated = false }
-        } else if lock.withLock({ sessionInvalidated }) {
+        if rejectsSession(for: request.method) {
+            if holdRejection(stream) { return }
             stream.respond(status: 404, contentType: "text/plain")
             stream.finish()
             return

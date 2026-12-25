@@ -22,16 +22,18 @@ struct OAuthIntrospectionWarningTests {
 
     /// - Parameter uptime: Stands in for the system's uptime, which decides when to warn again
     private static func configuration(
-        issuer: URL, requiredScopes: [String] = [], validationTimeLimit: TimeInterval = 20,
-        uptime: HTTPTransportBox<TimeInterval>? = nil
+        issuer: URL, audience: String? = nil, resource: URL? = nil, requiredScopes: [String] = [],
+        validationTimeLimit: TimeInterval = 20, uptime: HTTPTransportBox<TimeInterval>? = nil
     ) -> OAuthConfiguration {
         var configuration = OAuthConfiguration(
             issuer: issuer,
             authorizationEndpoint: issuer.appendingPathComponent("authorize"),
             tokenEndpoint: issuer.appendingPathComponent("token"),
             introspectionEndpoint: issuer.appendingPathComponent("introspect"),
+            audience: audience,
             clientID: "client",
             clientSecret: clientSecret,
+            resource: resource,
             requiredScopes: requiredScopes,
             validationTimeLimit: validationTimeLimit)
         if let uptime { configuration.introspectionWarnings = IntrospectionWarnings { uptime.value } }
@@ -82,7 +84,7 @@ struct OAuthIntrospectionWarningTests {
             }
         }.filter {
             $0.hasPrefix("warning com.cocoanetics.SwiftMCP.OAuth: ")
-                && $0.contains(" \(configuration.issuer.absoluteString) failed: ")
+                && $0.contains(" \(configuration.issuer.absoluteString) ")
         }
     }
 
@@ -166,13 +168,41 @@ struct OAuthIntrospectionWarningTests {
     }
 
     @Test("An issuer that refuses the token itself is not logged", arguments: [
-        #"{"active":false}"#, #"{"active":true,"scope":"other"}"#
+        #"{"active":false}"#,
+        #"{"active":false,"aud":"other"}"#,
+        #"{"active":true,"scope":"other"}"#,
+        #"{"active":true,"scope":"other","aud":"other"}"#
     ])
     func refusedToken(answer: String) async throws {
         try await Self.withIssuer(answering: .ok, answer) { issuer in
             let warnings = try await Self.warnings(
-                with: Self.configuration(issuer: issuer, requiredScopes: ["mcp"]))
+                with: Self.configuration(issuer: issuer, audience: "api", requiredScopes: ["mcp"]))
             #expect(warnings == [])
+        }
+    }
+
+    @Test("A mismatched audience is logged once a minute with expected and issuer audiences, never the token",
+          arguments: [
+            (#"{"active":true,"aud":"client-123"}"#, #""client-123""#),
+            (#"{"active":true,"aud":["other","third"]}"#, #"["other", "third"]"#),
+            (#"{"active":true,"aud":[]}"#, "[]"),
+            (#"{"active":true,"aud":42}"#, "neither a string nor a list of strings")
+          ])
+    func mismatchedAudienceWarning(answer: String, reported: String) async throws {
+        let uptime = HTTPTransportBox<TimeInterval>(1_000)
+        let resource = try #require(URL(string: "https://mcp.example.com/mcp"))
+        try await Self.withIssuer(answering: .ok, answer) { issuer in
+            let configuration = Self.configuration(issuer: issuer, resource: resource, uptime: uptime)
+            for (now, expected) in [(1_000, 1), (1_059, 0), (1_060, 1)] {
+                uptime.value = TimeInterval(now)
+                let warnings = try await Self.warnings(introspecting: 5, with: configuration)
+                #expect(warnings.count == expected, "at \(now)")
+                for line in warnings {
+                    #expect(line.contains(#"expected "https://mcp.example.com/mcp", issuer gave \#(reported)."#))
+                    #expect(!line.contains(Self.token))
+                    #expect(!line.contains(Self.clientSecret))
+                }
+            }
         }
     }
 

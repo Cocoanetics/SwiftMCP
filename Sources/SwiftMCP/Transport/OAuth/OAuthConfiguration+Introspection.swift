@@ -10,7 +10,10 @@ import SwiftCross
 
 extension OAuthConfiguration {
     /// Validates `token` at the issuer's introspection `endpoint`, keeping the subject the
-    /// response names. If the issuer does not tell whether the token is active, the log says why.
+    /// response names. Checks `active`, `scope` against ``requiredScopes``, and — when
+    /// ``expectedAudience`` is set and the response names `aud` — that `aud` includes it.
+    /// If the issuer does not tell whether the token is active or names another audience,
+    /// the log says why, at most once a minute.
     internal func introspect(_ token: String, at endpoint: URL) async -> TokenValidation {
         let failure: String
         do {
@@ -21,6 +24,7 @@ extension OAuthConfiguration {
             if status == 200, let active = json?["active"] as? Bool {
                 let granted = Set(((json?["scope"] as? String) ?? "").split(separator: " ").map(String.init))
                 guard active && granted.isSuperset(of: requiredScopes) else { return .invalid }
+                guard acceptsAudience(in: json) else { return .invalid }
                 return TokenValidation(isValid: true, subject: json?["sub"] as? String)
             }
             failure = refusal(status: status, error: json?["error"] as? String)
@@ -38,6 +42,65 @@ extension OAuthConfiguration {
             \(failure). This is logged at most once a minute.
             """)
         return .invalid
+    }
+
+    /// Whether the `aud` claim in an introspection response permits this server to accept the token.
+    ///
+    /// When ``expectedAudience`` is set and the response names `aud` (as a string or a list of
+    /// strings, RFC 7662 §2.2), it must include ``expectedAudience``. A response without `aud`
+    /// or a configuration without an expected audience is accepted. A mismatch logs the expected
+    /// audience and the one the issuer gave, never the token, at most once a minute.
+    private func acceptsAudience(in json: [String: Any]?) -> Bool {
+        guard let expectedAudience, let rawAudience = json?["aud"], !(rawAudience is NSNull) else {
+            return true
+        }
+        let actual = IntrospectedAudience(rawValue: rawAudience)
+        guard actual.contains(expectedAudience) else {
+            introspectionWarnings.log("""
+                OAuth refused a token because its introspection at \(issuer.absoluteString.redactedURL) \
+                named another audience: expected \(String(reflecting: expectedAudience)), issuer gave \
+                \(actual.description). Set audience on OAuthConfiguration if this issuer uses a \
+                different value. This is logged at most once a minute.
+                """)
+            return false
+        }
+        return true
+    }
+
+    /// The `aud` claim in an RFC 7662 introspection response: a string or a list of strings.
+    private enum IntrospectedAudience {
+        case single(String)
+        case multiple([String])
+        case invalid
+
+        init(rawValue: Any) {
+            if let single = rawValue as? String {
+                self = .single(single)
+            } else if let multiple = rawValue as? [String] {
+                self = .multiple(multiple)
+            } else {
+                self = .invalid
+            }
+        }
+
+        func contains(_ audience: String) -> Bool {
+            switch self {
+            case .single(let value): value == audience
+            case .multiple(let values): values.contains(audience)
+            case .invalid: false
+            }
+        }
+
+        var description: String {
+            switch self {
+            case .single(let value):
+                String(reflecting: value)
+            case .multiple(let values):
+                "[\(values.map { String(reflecting: $0) }.joined(separator: ", "))]"
+            case .invalid:
+                "neither a string nor a list of strings"
+            }
+        }
     }
 
     /// The error codes that OAuth defines: RFC 6749 §4.1.2.1 and §5.2, RFC 6750 §3.1 and

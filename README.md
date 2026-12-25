@@ -141,11 +141,16 @@ transport.oauthConfiguration = OAuthConfiguration(
 )
 ```
 
-`resource` is the server's canonical URL. A JWT must carry it as its audience (or
+`resource` is the server's canonical URL. Tokens must carry it as their audience (or
 `audience`, when set), so one issued for another server is refused. Without either,
 JWT validation denies every token. An introspected token is accepted if the provider
-calls it active and it grants the `requiredScopes`; its audience is not compared. With
-`fallsBackToAuthorizationHandler: true`, a token the provider does not vouch for
+calls it active, it grants the `requiredScopes`, and any `aud` the provider returns
+(a string or a list) includes `audience` (falling back to `resource`); responses
+without `aud`, or configurations without `audience` and `resource`, are accepted. If
+your provider puts another value in `aud` (such as a client ID), set `audience` to
+that value — both `.proxy` and `.externalAuthorizationServer` modes enforce this
+check, and a mismatch logs the expected and returned audiences at most once a minute.
+With `fallsBackToAuthorizationHandler: true`, a token the provider does not vouch for
 may still be accepted by `authorizationHandler` (or `asyncAuthorizationHandler`,
 when set), for servers that keep their own
 credentials next to OAuth. Enable it only together with a handler that checks
@@ -405,14 +410,16 @@ At `trace` that log contains whole messages: the arguments and results of tools,
 over HTTP the bodies of your own routes, unless they are longer than 1 MB. Treat it as
 confidential. At every level the library leaves out the secrets it knows:
 
-- of the URL of a request, and of a URL in a header, everything from the `?` or `#` on
+- of the URL of a request, and of a URL in a header, everything from the `?` or `#` on,
+  and a user name and password
 - the bodies at the OAuth endpoints, and the access token a client can send in `_meta`
 - the values of `Authorization`, `Proxy-Authorization`, `Cookie` and `Set-Cookie`, and
   of headers with `api-key`, `apikey`, `token`, `secret` or `password` in their name
 - of a session ID, all but the first eight characters, which find the lines of a session
 
 If your clients authenticate with another header, name it in the transport's
-`redactedLogHeaders`.
+`redactedLogHeaders`, before the server starts or while it runs. That changes only the
+log: a tool can still read the header if it is in `exposedRequestHeaders` as well.
 
 ## Typed Client Proxy
 
@@ -526,6 +533,44 @@ and an `emitCIFailed` tool. For ChatGPT Work interop, see
 [`docs/chatgpt-work-events-runbook.md`](docs/chatgpt-work-events-runbook.md).
 Events are not a replacement for protocol notifications — see the DocC article
 *Events vs. subscriptions/listen*.
+
+## Session invalidation
+
+For session-based Streamable HTTP (`/mcp`), install an
+`MCPServerProxySessionInvalidationHandler` to learn when the server has ended the
+session. This also works with a generated `Server.Client(proxy:)`: the connection
+owner receives the event even when a tool caller or the idle general notification
+stream discovers it first.
+
+```swift
+actor ConnectionOwner: MCPServerProxySessionInvalidationHandler {
+    func mcpServerProxySessionInvalidated(_ proxy: MCPServerProxy) async {
+        do {
+            try await proxy.connect()
+        } catch {
+            // Update the app's connection UI or schedule a later retry.
+        }
+    }
+}
+
+await proxy.setSessionInvalidationHandler(connectionOwner)
+if await proxy.isSessionInvalidated {
+    // Handle a session that ended before the handler was installed.
+}
+```
+
+The proxy records `isSessionInvalidated` before scheduling the handler in its own
+task, once per established connection. The handler may immediately call `connect()`;
+reconnecting resets the state and replays recorded resource subscriptions. Installing
+a handler does not replay a past event. Coordinate late-state handling and reconnects
+in your connection owner if it also handles callbacks.
+
+A session-bearing POST's HTTP 404 or a fresh general stream GET's HTTP 404 ends the
+session. A rejected stream resume point is retried without its cursor first. Tool
+callers still receive `MCPServerProxyError.sessionInvalidated`. Local `disconnect()`,
+responses from a previous connection, and failed `connect()` attempts do not invoke
+the handler; failed connects throw normally. TCP, Unix sockets, stdio, the older
+`/sse` transport, and sessionless modern HTTP do not emit this session event.
 
 ## Client Notification Handlers
 

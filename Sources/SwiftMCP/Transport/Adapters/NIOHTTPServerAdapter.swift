@@ -221,7 +221,7 @@ final class NIOHTTPServerAdapter: @unchecked Sendable {
         channel.pipeline.addHandler(StreamingPeerClosureHandler()).flatMap {
             channel.pipeline.configureHTTPServerPipeline()
         }.flatMap {
-            channel.pipeline.addHandler(HTTPLogger(redactedHeaders: engine.redactedLogHeaders))
+            channel.pipeline.addHandler(HTTPLogger(redactedHeaders: { engine.redactedLogHeaders }))
         }.flatMap {
             // Above the logger, so that the log shows the header this one sets.
             channel.pipeline.addHandler(ConnectionCloseHandler())
