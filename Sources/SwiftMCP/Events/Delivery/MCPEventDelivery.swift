@@ -86,7 +86,8 @@ public struct MCPEventDeliveryConfiguration: Sendable {
     public var maxAttempts: Int
     public var initialBackoff: TimeInterval
     public var maxBackoff: TimeInterval
-    /// Per-request timeout.
+    /// The time limit of one whole request in seconds, `.infinity` for none. A
+    /// limit of 0 or less fails every request.
     public var timeout: TimeInterval
     /// Largest accepted body; bigger occurrences are refused by `emit` (receivers answer 413).
     public var maxBodyBytes: Int

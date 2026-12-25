@@ -4,7 +4,7 @@ import HTTPTypes
 import Testing
 @testable import SwiftMCP
 
-@Suite("MCPEvent: events/stream push delivery on Streamable HTTP")
+@Suite("MCPEvent: events/stream push delivery on Streamable HTTP", .timeLimit(.minutes(1)))
 struct MCPEventStreamHTTPTests {
     private func httpHeaders() -> HTTPFields {
         [

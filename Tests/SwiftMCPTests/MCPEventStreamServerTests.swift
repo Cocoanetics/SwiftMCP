@@ -4,7 +4,7 @@ import Logging
 import Testing
 @testable import SwiftMCP
 
-@Suite("MCPEvent: events/stream push delivery")
+@Suite("MCPEvent: events/stream push delivery", .timeLimit(.minutes(1)))
 struct MCPEventStreamServerTests {
     private static let logger = Logger(label: "test.event-stream")
 
@@ -278,11 +278,12 @@ extension MCPEventStreamServerTests {
                 task.cancel()
                 #expect(await task.value == .cancelled)
             } else {
-                let firstMessages = await recorder.messages
-                guard firstMessages[1].method == MCPEventsExtension.Notification.error else {
+                // Not indexed: the time limit can end the wait above short.
+                let afterActive = await recorder.messages.dropFirst()
+                guard afterActive.first?.method == MCPEventsExtension.Notification.error else {
                     task.cancel()
                     _ = await task.value
-                    Issue.record("incompatible custom-log payload escaped as \(firstMessages[1])")
+                    Issue.record("incompatible custom-log payload escaped as \(afterActive)")
                     continue
                 }
                 #expect(await task.value == .failed)
@@ -298,7 +299,7 @@ extension MCPEventStreamServerTests {
     }
 }
 
-@Suite("MCPEvent: events/stream buffer overflow")
+@Suite("MCPEvent: events/stream buffer overflow", .timeLimit(.minutes(1)))
 struct MCPEventStreamOverflowTests {
     @Test("A full buffer ends the registry entry with overflow without blocking publish")
     func registryOverflow() async throws {
@@ -346,6 +347,8 @@ struct MCPEventStreamOverflowTests {
         for index in 2...4 { try await server.emit("buildFinished", "\(index)", eventId: "e\(index)") }
         await recorder.release()
 
+        // e4 comes from the log, which keeps an hour by wall clock. If it never
+        // comes, the time limit ends this wait short: nothing below indexes.
         await recorder.waitForCount(6)
         let messages = await recorder.messages
         let summary = messages.map { message -> String in
@@ -353,7 +356,7 @@ struct MCPEventStreamOverflowTests {
             return message.params?["eventId"]?.stringValue ?? message.method ?? "?"
         }
         #expect(summary == ["active", "e1", "e2", "e3", "active", "e4"])
-        #expect(messages[4].params?["truncated"]?.boolValue == false)
+        #expect(messages.dropFirst(4).first?.params?["truncated"]?.boolValue == false)
 
         task.cancel()
         #expect(await task.value == .cancelled)

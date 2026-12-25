@@ -104,7 +104,7 @@ private func waitUntil(_ condition: @Sendable () async -> Bool) async -> Bool {
     return await condition()
 }
 
-private func expectedPeer() -> String {
+func expectedPeer() -> String {
     PeerCredentials(uid: geteuid(), gid: getegid(), pid: getpid()).description
 }
 

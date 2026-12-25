@@ -161,17 +161,17 @@ extension MCPServerProxy {
         configureSSEGETRequest(&request, sseConfig: sseConfig)
 
         let generation = streamGeneration
+        let notifications = openStreamNotificationQueue()
         streamTask = Task {
+            defer { notifications.finish() }
             do {
                 let (asyncBytes, response) = try await session.bytes(for: request)
-                self.handleSSEResponse(
-                    response,
-                    sseConfig: sseConfig,
-                    isStreamableMCP: isStreamableMCP
-                )
+                self.handleSSEResponse(response, sseConfig: sseConfig, isStreamableMCP: isStreamableMCP)
 
                 for try await message in asyncBytes.sseLines().sseMessages() {
-                    await self.processIncomingMessage(event: message.event, data: message.data)
+                    await self.processIncomingMessage(
+                        event: message.event, data: message.data, notifications: notifications
+                    )
                 }
                 self.handleStreamTermination(
                     MCPServerProxyError.communicationError(
@@ -201,7 +201,10 @@ extension MCPServerProxy {
         guard let session = try? sharedURLSession() else {
             return
         }
+        // Shared by every reconnect, so the order holds across them.
+        let notifications = openStreamNotificationQueue()
         streamTask = Task {
+            defer { notifications.finish() }
             var lastEventID: String?
             var retryMilliseconds = 1000
 
@@ -258,7 +261,8 @@ extension MCPServerProxy {
                         (lastEventID, retryMilliseconds) = try await self.consumeGeneralSSEStream(
                             asyncBytes,
                             lastEventID: lastEventID,
-                            retryMilliseconds: retryMilliseconds
+                            retryMilliseconds: retryMilliseconds,
+                            notifications: notifications
                         )
                     }
                 } catch is CancellationError {
@@ -293,7 +297,8 @@ extension MCPServerProxy {
     private func consumeGeneralSSEStream(
         _ asyncBytes: URLSession.AsyncBytes,
         lastEventID: String?,
-        retryMilliseconds: Int
+        retryMilliseconds: Int,
+        notifications: NotificationQueue
     ) async throws -> (lastEventID: String?, retryMilliseconds: Int) {
         var lastEventID = lastEventID
         var retryMilliseconds = retryMilliseconds
@@ -305,7 +310,9 @@ extension MCPServerProxy {
             if let retry = message.retry {
                 retryMilliseconds = retry
             }
-            await processIncomingMessage(event: message.event, data: message.data)
+            await processIncomingMessage(
+                event: message.event, data: message.data, notifications: notifications
+            )
         }
 
         return (lastEventID, retryMilliseconds)

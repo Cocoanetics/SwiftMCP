@@ -226,7 +226,8 @@ public struct JSONWebKeySet: Codable, Sendable {
     ///   - timeLimit: How many seconds the server has to deliver the complete key set
     /// - Throws: JWTError if fetch fails
     public init(fromURL url: URL, timeLimit: TimeInterval = 5) async throws {
-        let (data, response) = try await URLSession.shared.data(for: URLRequest(url: url), timeLimit: timeLimit)
+        // JWKSCache controls freshness; the HTTP cache must not hide a key rotation.
+        let (data, response) = try await URLSession.uncached.data(for: URLRequest(url: url), timeLimit: timeLimit)
 
         guard let httpResponse = response as? HTTPURLResponse,
               httpResponse.statusCode == 200 else {

@@ -10,9 +10,16 @@ extension Session {
     ]
 
     /// Whether SwiftMCP's own dispatch answers this client, and got each of its subscription
-    /// requests. Before the first of them, the client asked for nothing.
+    /// requests. Before the first of them, the client asked for nothing. Before its first message
+    /// that is true whoever will answer it.
     var knowsSubscriptions: Bool {
-        subscriptionsKeptByServer == 0
+        awaitsFirstMessage || subscriptionsKeptByServer == 0
+    }
+
+    /// On a TCP or Unix socket a client has its session as soon as it connects, before it has
+    /// sent a message. Over HTTP it gets one with its first request.
+    func setAwaitsFirstMessage(_ awaits: Bool) {
+        awaitsFirstMessage = awaits
     }
 
     /// Whether the client is subscribed to `resource` itself.

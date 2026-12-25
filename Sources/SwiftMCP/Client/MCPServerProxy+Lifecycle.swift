@@ -226,13 +226,22 @@ extension MCPServerProxy {
         responses.failAll(with: error)
     }
 
-    /// Retire the active stream task: cancel it and advance the generation so a
+    /// Creates the notification queue of the stream about to open.
+    internal func openStreamNotificationQueue() -> NotificationQueue {
+        let queue = NotificationQueue(for: self)
+        streamNotifications = queue
+        return queue
+    }
+
+    /// Retire the active stream task: cancel it and its notifications, and advance the generation so a
     /// late `handleStreamTermination` from the now-stale task is ignored.
     internal func retireStream() {
         completeGeneralSSEReadiness(.failure(CancellationError()), generation: streamGeneration)
         generalSSEResult = nil
         streamTask?.cancel()
         streamTask = nil
+        streamNotifications?.cancel()
+        streamNotifications = nil
         streamGeneration += 1
     }
 

@@ -122,7 +122,8 @@ extension MCPEventsRoundTripTests {
                 name: fixture.rawValue, arguments: fixture.matching, cursor: origin
             )
             #expect(page.events.map(\.eventId) == EventFilterFixture.receivedIDs)
-            #expect(page.events[1].data == fixture.nonmatching)
+            let second = try #require(page.events.dropFirst().first)
+            #expect(second.data == fixture.nonmatching)
             let replay = LiveStream.start(proxy.streamEvents(
                 name: fixture.rawValue, arguments: fixture.matching, cursor: origin, reconnect: holdingReconnect()
             ))

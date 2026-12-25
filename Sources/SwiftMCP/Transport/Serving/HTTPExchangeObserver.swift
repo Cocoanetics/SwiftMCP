@@ -143,18 +143,19 @@ final class HTTPExchangeRecorder: @unchecked Sendable {
                     isStreamed: true)
             }
             // Pulls from `stream` in the adapter's own task, so the adapter being
-            // cancelled or dropping the stream still reaches `stream` itself. The
-            // guard reports a stream that is dropped before its end.
+            // cancelled or dropping the stream still reaches `stream` itself; when it
+            // cancels between two chunks, `onCancel` passes that on. The guard reports a
+            // stream that is dropped before its end.
             let reader = StreamReader(stream)
             let dropped = DropGuard { [self] in end(.interrupted) }
-            recorded.body = .sse(stream: AsyncStream { [self] in
+            recorded.body = .sse(stream: AsyncStream(unfolding: { [self] in
                 guard let chunk = await withExtendedLifetime(dropped, { reader }).next() else {
                     end(Task.isCancelled ? .interrupted : .completed)
                     return nil
                 }
                 lock.withLock { responseBody.append(chunk, limit: limit) }
                 return chunk
-            }, registration: registration)
+            }, onCancel: { reader.cancel() }), registration: registration)
         }
         return recorded
     }
@@ -185,10 +186,37 @@ private final class DropGuard: Sendable {
 /// An `AsyncStream` iterator a `@Sendable` closure can hold. The stream has one
 /// consumer, which asks for one element at a time.
 private final class StreamReader: @unchecked Sendable {
+    private enum State { case idle, reading, cancelled }
+
+    private let stream: AsyncStream<Data>
     private var iterator: AsyncStream<Data>.Iterator
+    private let lock = NSLock()
+    private var state = State.idle
 
-    init(_ stream: AsyncStream<Data>) { iterator = stream.makeAsyncIterator() }
+    init(_ stream: AsyncStream<Data>) {
+        self.stream = stream
+        iterator = stream.makeAsyncIterator()
+    }
 
-    func next() async -> Data? { await iterator.next() }
+    func next() async -> Data? {
+        guard enter(.reading) else { return nil }
+        defer { lock.withLock { state = .idle } }
+        return await iterator.next()
+    }
+
+    /// Cancels the stream, unless it is being read: then the reading task's own
+    /// cancellation has reached it.
+    func cancel() {
+        guard enter(.cancelled) else { return }
+        Task { [stream] in await stream.cancel() }
+    }
+
+    private func enter(_ newState: State) -> Bool {
+        lock.withLock {
+            guard state == .idle else { return false }
+            state = newState
+            return true
+        }
+    }
 }
 #endif

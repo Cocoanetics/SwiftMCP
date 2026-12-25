@@ -49,10 +49,13 @@ struct OAuthTests {
 
     @Test("User info is fetched and stored after token validation")
     func testUserInfoFetching() async throws {
+        // Nobody listens on this loopback port, so the fetch fails locally.
+        // This test must not depend on DNS or another host being reachable.
+        let issuer = URL(string: "http://127.0.0.1:9/")!
         let config = OAuthConfiguration(
-            issuer: URL(string: "https://dev-8ygj6eppnvjz8bm6.us.auth0.com/")!,
-            authorizationEndpoint: URL(string: "https://dev-8ygj6eppnvjz8bm6.us.auth0.com/authorize")!,
-            tokenEndpoint: URL(string: "https://dev-8ygj6eppnvjz8bm6.us.auth0.com/oauth/token")!,
+            issuer: issuer,
+            authorizationEndpoint: issuer.appendingPathComponent("authorize"),
+            tokenEndpoint: issuer.appendingPathComponent("oauth/token"),
             audience: "https://test-api.com",
             clientID: "test-client",
             clientSecret: "test-secret"
@@ -73,7 +76,7 @@ struct OAuthTests {
         // For now, we just verify the function doesn't crash and handles the case gracefully
         // when the userinfo endpoint is not available or returns an error
 
-        // The userInfo should be nil since we're not actually making a network request
+        // The userInfo should be nil since the issuer cannot be reached
         #expect(await session.userInfo == nil)
     }
 

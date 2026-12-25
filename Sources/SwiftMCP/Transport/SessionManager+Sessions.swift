@@ -32,6 +32,7 @@ extension SessionManager {
 
         let session = Session(id: id)
         await session.setTransport(transport)
+        await session.setAwaitsFirstMessage(sessionsAwaitFirstMessage)
         await session.touchActivity()
         sessions[id] = session
         return session

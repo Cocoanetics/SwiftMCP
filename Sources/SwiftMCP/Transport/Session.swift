@@ -102,6 +102,7 @@ public actor Session {
     /// How many subscription requests the server did not pass on to SwiftMCP's own dispatch, or
     /// `nil` while that has answered nothing; see `Session+Subscriptions.swift`.
     internal var subscriptionsKeptByServer: Int?
+    internal var awaitsFirstMessage = false // the client connected to a socket but sent nothing yet
 
     /// Cancellation hooks for the requests currently being processed on this
     /// session, keyed by JSON-RPC id. Fired by `notifications/cancelled`.
@@ -134,6 +135,10 @@ public actor Session {
 
     /// Timestamp of the most recent activity associated with this session.
     public var lastActivityAt: Date = Date()
+
+    /// How often the client sent something: a sign of life, which ``lastActivityAt``
+    /// is not, since what the server sends moves that too.
+    internal var receivedMessageCount = 0
 
     /// Optional expiry deadline used for retained sessions after disconnect.
     public var expiresAt: Date?
@@ -260,12 +265,6 @@ public actor Session {
     /// Update the ID token stored for this session.
     public func setIDToken(_ token: String?) {
         self.idToken = token
-    }
-
-    /// Record session activity and clear any pending expiry.
-    public func touchActivity() {
-        lastActivityAt = Date()
-        expiresAt = nil
     }
 
     /// Update the expiry deadline used for retained sessions.

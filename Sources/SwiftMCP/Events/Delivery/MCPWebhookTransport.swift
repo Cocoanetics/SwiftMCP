@@ -50,7 +50,8 @@ extension MCPWebhookTransport {
 ///
 /// `URLSession` cannot pin the connection to the addresses the policy vetted, so
 /// the engine resolves and checks the host immediately before every attempt;
-/// a rebinding window of that length remains.
+/// DNS caches and reused connections can outlive that check, so the connected
+/// address may differ from the most recently vetted addresses.
 public struct URLSessionWebhookTransport: MCPWebhookTransport {
     public init() {}
 
@@ -71,33 +72,79 @@ public struct URLSessionWebhookTransport: MCPWebhookTransport {
     private func send(
         url: URL, headers: [String: String], body: Data, timeout: TimeInterval, bodyLimit: Int?
     ) async throws -> MCPWebhookResponse {
+        guard timeout > 0 else { throw URLError(.timedOut) }
+
         // libcurl's sigpipe_restore writes back the disposition it saved.
         // Set SIG_IGN first. This does not block SIGPIPE on this thread.
         POSIXSignalShield.ignoreSIGPIPE()
-        var request = URLRequest(url: url, timeoutInterval: timeout)
+        let safeTimeout = Self.safeRequestTimeout(timeout)
+        var request = URLRequest(url: url, timeoutInterval: safeTimeout)
         request.httpMethod = "POST"
         request.httpBody = body
         for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
+        #if canImport(FoundationNetworking)
+        // Ask compliant HTTP/1.1 receivers to close the connection after this
+        // attempt. HTTP/2 pooling and libcurl DNS caching can still reuse an
+        // earlier address; this header does not pin the vetted addresses.
+        request.setValue("close", forHTTPHeaderField: "Connection")
+        #endif
 
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.timeoutIntervalForRequest = timeout
-        configuration.timeoutIntervalForResource = timeout
-        configuration.httpShouldSetCookies = false
         let collector = ResponseCollector(bodyLimit: bodyLimit)
+        #if canImport(FoundationNetworking)
+        let (session, router) = WebhookFoundationSession.acquire()
+        let task = session.dataTask(with: request)
+        router.register(collector, for: task)
+        #else
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = safeTimeout
+        configuration.timeoutIntervalForResource = safeTimeout
+        configuration.httpShouldSetCookies = false
         let session = URLSession(configuration: configuration, delegate: collector, delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }
-
         let task = session.dataTask(with: request)
+        #endif
+
+        // Enforce a wall-clock limit over the whole request: in FoundationNetworking
+        // `timeoutIntervalForResource` has no effect, so a trickling receiver would
+        // otherwise hold up `emit` or callback verification indefinitely.
+        let timer = Task {
+            try await Task.sleep(nanoseconds: Self.timeLimitNanoseconds(timeout))
+            collector.finish(.failure(URLError(.timedOut, userInfo: [
+                NSLocalizedDescriptionKey: "No complete response within \(timeout) seconds"
+            ])), cancelTask: true)
+        }
+        defer { timer.cancel() }
+
         let (http, responseBody): (HTTPURLResponse, Data?) = try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
-                collector.continuation = continuation
+                guard collector.install(continuation, task: task) else {
+                    task.cancel()
+                    return
+                }
                 task.resume()
+                if collector.isFinished {
+                    task.cancel()
+                }
             }
         } onCancel: {
-            task.cancel()
+            collector.finish(.failure(CancellationError()), cancelTask: true)
         }
         let retryAfter = Self.parseRetryAfter(http.value(forHTTPHeaderField: "Retry-After"))
         return MCPWebhookResponse(statusCode: http.statusCode, retryAfter: retryAfter, body: responseBody)
+    }
+
+    /// Clamps `timeout` to a finite positive value safe for `URLRequest` and
+    /// swift-corelibs-foundation's `Int(timeout) * 1000` libcurl conversion.
+    private static func safeRequestTimeout(_ timeout: TimeInterval) -> TimeInterval {
+        let maxSafe: TimeInterval = 31_536_000
+        guard timeout.isFinite else { return maxSafe }
+        return max(1, min(timeout, maxSafe))
+    }
+
+    /// Wall-clock deadline in nanoseconds, bounded so the `UInt64` conversion
+    /// cannot overflow for negative, `.nan` or `.infinity` inputs.
+    private static func timeLimitNanoseconds(_ timeout: TimeInterval) -> UInt64 {
+        UInt64(max(0, min(timeout, 31_536_000)) * 1_000_000_000)
     }
 
     /// Parses `Retry-After` in its delay-seconds or HTTP-date form, as seconds from `now`.
@@ -116,8 +163,11 @@ public struct URLSessionWebhookTransport: MCPWebhookTransport {
 /// the transfer there, so a subscriber-controlled endpoint cannot make the server
 /// buffer its response body. With a limit it keeps at most that many body bytes
 /// and cancels once it has them. Redirects are refused.
-private final class ResponseCollector: NSObject, URLSessionDataDelegate, @unchecked Sendable {
-    var continuation: CheckedContinuation<(HTTPURLResponse, Data?), Error>?
+internal final class ResponseCollector: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<(HTTPURLResponse, Data?), Error>?
+    private var pendingResult: Result<(HTTPURLResponse, Data?), Error>?
+    private var task: URLSessionTask?
     private let bodyLimit: Int?
     private var response: HTTPURLResponse?
     private var body = Data()
@@ -127,11 +177,44 @@ private final class ResponseCollector: NSObject, URLSessionDataDelegate, @unchec
         self.bodyLimit = bodyLimit
     }
 
-    private func finish(_ result: Result<(HTTPURLResponse, Data?), Error>) {
-        guard !finished else { return }
-        finished = true
-        continuation?.resume(with: result)
-        continuation = nil
+    var isFinished: Bool { lock.withLock { finished } }
+
+    /// Installs `continuation` and records `task`. Returns `true` when the
+    /// caller should register and resume `task`, or `false` if the request was
+    /// already cancelled or timed out (in which case `continuation` is resumed
+    /// immediately).
+    func install(_ continuation: CheckedContinuation<(HTTPURLResponse, Data?), Error>, task: URLSessionTask) -> Bool {
+        let ready: Result<(HTTPURLResponse, Data?), Error>? = lock.withLock {
+            if let pendingResult {
+                self.pendingResult = nil
+                return pendingResult
+            }
+            self.continuation = continuation
+            self.task = task
+            return nil
+        }
+        if let ready {
+            continuation.resume(with: ready)
+            return false
+        }
+        return true
+    }
+
+    func finish(_ result: Result<(HTTPURLResponse, Data?), Error>, cancelTask: Bool = false) {
+        let (waiting, activeTask): (CheckedContinuation<(HTTPURLResponse, Data?), Error>?, URLSessionTask?) =
+            lock.withLock {
+                guard !finished else { return (nil, nil) }
+                finished = true
+                let activeTask = cancelTask ? task : nil
+                if let continuation {
+                    self.continuation = nil
+                    return (continuation, activeTask)
+                }
+                pendingResult = result
+                return (nil, activeTask)
+            }
+        waiting?.resume(with: result)
+        activeTask?.cancel()
     }
 
     func urlSession(
@@ -141,12 +224,17 @@ private final class ResponseCollector: NSObject, URLSessionDataDelegate, @unchec
         completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
     ) {
         guard let http = response as? HTTPURLResponse else {
+            dataTask.cancel()
             completionHandler(.cancel)
             return
         }
-        self.response = http
+        lock.withLock { self.response = http }
         guard let bodyLimit, bodyLimit > 0 else {
             finish(.success((http, bodyLimit == nil ? nil : Data())))
+            // swift-corelibs-foundation ignores `completionHandler(.cancel)` on
+            // streaming responses, so explicitly cancel the task to stop endless
+            // answers and close the socket promptly.
+            dataTask.cancel()
             completionHandler(.cancel)
             return
         }
@@ -154,26 +242,35 @@ private final class ResponseCollector: NSObject, URLSessionDataDelegate, @unchec
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
-        guard let response, let bodyLimit else { return }
-        body.append(data.prefix(bodyLimit - body.count))
-        if body.count >= bodyLimit {
-            finish(.success((response, body)))
+        let complete: (HTTPURLResponse, Data)? = lock.withLock {
+            guard !finished, let response, let bodyLimit else { return nil }
+            body.append(data.prefix(bodyLimit - body.count))
+            guard body.count >= bodyLimit else { return nil }
+            return (response, body)
+        }
+        if let (response, collected) = complete {
+            finish(.success((response, collected)))
             dataTask.cancel()
         }
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        guard let response else {
-            finish(.failure(error ?? URLError(.badServerResponse)))
-            return
+        let outcome: Result<(HTTPURLResponse, Data?), Error>? = lock.withLock {
+            guard !finished else { return nil }
+            guard let response else {
+                return .failure(error ?? URLError(.badServerResponse))
+            }
+            if bodyLimit == nil {
+                return .success((response, nil))
+            } else if let error {
+                // A body read cut short (for example by the timeout) is a failure, not an empty echo.
+                return .failure(error)
+            } else {
+                return .success((response, body))
+            }
         }
-        if bodyLimit == nil {
-            finish(.success((response, nil)))
-        } else if let error {
-            // A body read cut short (for example by the timeout) is a failure, not an empty echo.
-            finish(.failure(error))
-        } else {
-            finish(.success((response, body)))
+        if let outcome {
+            finish(outcome)
         }
     }
 

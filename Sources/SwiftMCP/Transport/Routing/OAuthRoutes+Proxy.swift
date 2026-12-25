@@ -2,6 +2,16 @@
 import SwiftCross
 import HTTPTypes
 
+#if canImport(FoundationNetworking)
+private enum OAuthForwardingSession {
+	/// Process-wide isolated session for forwarded OAuth requests on
+	/// swift-corelibs-foundation: releasing a session that still holds a pooled
+	/// TLS connection aborts with `_MultiHandle deallocated with non-zero retain
+	/// count` under libcurl 8.11+ (swiftlang/swift-corelibs-foundation#5203).
+	static let shared = SharedFoundationSessions.makeIsolatedSession(delegate: NoRedirectDelegate())
+}
+#endif
+
 extension HTTPSSETransport {
 	/// Handle OAuth proxy requests: /authorize redirects, /oauth/* proxy, /userinfo, jwks, /u/* redirects.
 	func handleOAuthProxy(request: HTTPRouteRequest<Data?>) async throws -> RouteResponse {
@@ -14,21 +24,26 @@ extension HTTPSSETransport {
 			return .json(err, status: .internalServerError)
 		}
 
+		guard let sent = Self.components(ofTarget: request.uri) else {
+			let err = JSONRPCMessage.errorResponse(id: nil, error: .init(code: -32600, message: "Invalid request target"))
+			return .json(err, status: .badRequest)
+		}
+
 		// Handle /authorize — redirect to Auth0 authorization endpoint
-		if request.uri.hasPrefix("/authorize") {
-			if let redirectResponse = buildAuthorizeRedirect(config: config, requestURI: request.uri) {
+		if request.path.hasPrefix("/authorize") {
+			if let redirectResponse = buildAuthorizeRedirect(config: config, sent: sent) {
 				return redirectResponse
 			}
 		}
 
 		// Determine the target URL based on the request path
-		let resolved = resolveProxyTarget(config: config, request: request)
+		let resolved = resolveProxyTarget(config: config, request: request, sent: sent)
 		switch resolved {
 		case .target(let targetURL):
 			return try await proxyRequestToUpstream(
 				request: request,
 				config: config,
-				targetURL: targetURL
+				targetURL: targetURL.replacingQuery(with: sent.percentEncodedQuery)
 			)
 		case .redirect(let response):
 			return response
@@ -39,34 +54,44 @@ extension HTTPSSETransport {
 		}
 	}
 
+	/// The path and the query of a request target, encoded as the client sent them.
+	///
+	/// What a URL cannot contain is encoded here. `URLComponents` would do it as well, but then
+	/// it encodes every `%` again, also in what the client had encoded.
+	private static func components(ofTarget target: String) -> URLComponents? {
+		let allowed = CharacterSet.urlQueryAllowed.union(CharacterSet(charactersIn: "%"))
+		return target
+			.replacingOccurrences(of: "%(?![0-9A-Fa-f]{2})", with: "%25", options: .regularExpression)
+			.addingPercentEncoding(withAllowedCharacters: allowed)
+			.flatMap { URLComponents(string: "http://issuer\($0)") }
+	}
+
 	/// Build the redirect response for `/authorize` requests, or nil if components cannot be formed.
-	private func buildAuthorizeRedirect(config: OAuthConfiguration, requestURI: String) -> RouteResponse? {
+	/// The parameters stay as the client sent them, except that `audience` and `scope` are completed.
+	private func buildAuthorizeRedirect(config: OAuthConfiguration, sent: URLComponents) -> RouteResponse? {
 		var components = URLComponents(url: config.authorizationEndpoint, resolvingAgainstBaseURL: false)!
-
-		if let originalComponents = URLComponents(string: "http://dummy\(requestURI)") {
-			components.queryItems = originalComponents.queryItems
-		}
-
-		var queryItems = components.queryItems ?? []
+		let decodedItems = sent.queryItems ?? []
+		var queryItems = sent.percentEncodedQueryItems ?? []
 
 		if let audience = config.audience {
-			if !queryItems.contains(where: { $0.name == "audience" }) {
-				queryItems.append(URLQueryItem(name: "audience", value: audience))
+			if !decodedItems.contains(where: { $0.name == "audience" }) {
+				queryItems.append(URLQueryItem(name: "audience", value: audience.formURLEncoded))
 			}
 		}
 
-		if !queryItems.contains(where: { $0.name == "scope" && $0.value?.contains("openid") == true }) {
-			if let existingScopeIndex = queryItems.firstIndex(where: { $0.name == "scope" }) {
+		if !decodedItems.contains(where: { $0.name == "scope" && $0.value?.contains("openid") == true }) {
+			let openIDScopes = "openid%20profile%20email"
+			if let existingScopeIndex = decodedItems.firstIndex(where: { $0.name == "scope" }) {
 				let existingScope = queryItems[existingScopeIndex].value ?? ""
-				let newScope = existingScope.isEmpty ? "openid profile email" : "\(existingScope) openid profile email"
-				queryItems[existingScopeIndex] = URLQueryItem(name: "scope", value: newScope)
+				let newScope = existingScope.isEmpty ? openIDScopes : "\(existingScope)%20\(openIDScopes)"
+				queryItems[existingScopeIndex].value = newScope
 			} else {
-				queryItems.append(URLQueryItem(name: "scope", value: "openid profile email"))
+				queryItems.append(URLQueryItem(name: "scope", value: openIDScopes))
 			}
 			logger.info("Added openid scope to authorization request")
 		}
 
-		components.queryItems = queryItems
+		components.percentEncodedQueryItems = queryItems
 
 		guard let redirectURL = components.url else { return nil }
 		logger.info("Redirecting /authorize request to Auth0: \(redirectURL.absoluteString.redactedURL)")
@@ -90,13 +115,14 @@ extension HTTPSSETransport {
 		case unknown
 	}
 
-	/// Map a request URI to its upstream target URL or redirect response.
+	/// Map the path of a request to its upstream target URL, still without the query, or to a
+	/// redirect response.
 	private func resolveProxyTarget(
 		config: OAuthConfiguration,
-		request: HTTPRouteRequest<Data?>
+		request: HTTPRouteRequest<Data?>,
+		sent: URLComponents
 	) -> ProxyTargetResolution {
-		let requestURI = request.uri
-		switch requestURI {
+		switch request.path {
 		case let path where path.hasPrefix("/oauth/token"):
 			return .target(config.tokenEndpoint)
 		case let path where path.hasPrefix("/oauth/register"):
@@ -110,8 +136,7 @@ extension HTTPSSETransport {
 			let fallback = config.issuer.appendingPathComponent("oidc/register")
 			return .target(config.registrationEndpoint ?? fallback)
 		case let path where path.hasPrefix("/oauth/"):
-			let pathComponent = String(requestURI.dropFirst(1))
-			return .target(config.issuer.appendingPathComponent(pathComponent))
+			return .target(config.issuer.appending(encodedPath: sent.percentEncodedPath))
 		case "/userinfo":
 			return .target(config.issuer.appendingPathComponent("userinfo"))
 		case "/.well-known/jwks.json":
@@ -119,7 +144,8 @@ extension HTTPSSETransport {
 		case "/.well-known/openid-configuration":
 			return .target(config.issuer.appendingPathComponent(".well-known/openid-configuration"))
 		case let path where path.hasPrefix("/u/"):
-			let redirectURL = config.issuer.appendingPathComponent(String(requestURI.dropFirst(1))).absoluteString
+			let redirectURL = config.issuer.appending(encodedPath: sent.percentEncodedPath)
+				.replacingQuery(with: sent.percentEncodedQuery).absoluteString
 			logger.info("Redirecting Auth0 UI path to Auth0: \(redirectURL.redactedURL)")
 			return .redirect(RouteResponse(status: .found, headerFields: [.location: redirectURL]))
 		default:
@@ -135,18 +161,11 @@ extension HTTPSSETransport {
 	) -> URLRequest {
 		var proxyRequest = URLRequest(url: targetURL)
 		proxyRequest.httpMethod = request.method.rawValue
+		logger.info("Proxying to: \(targetURL.absoluteString.redactedURL)")
 
-		if let originalComponents = URLComponents(string: "http://dummy\(request.uri)") {
-			var targetComponents = URLComponents(url: targetURL, resolvingAgainstBaseURL: false)!
-			targetComponents.queryItems = originalComponents.queryItems
-			if let finalURL = targetComponents.url {
-				proxyRequest.url = finalURL
-				logger.info("Proxying to: \(finalURL.absoluteString.redactedURL)")
-			}
-		}
-
-		// Copy headers, excluding hop-by-hop and forwarding headers
-		for field in request.headerFields {
+		// Copy headers, excluding hop-by-hop and forwarding headers, and the client's session here,
+		// which is none of the issuer's business
+		for field in request.headerFields where field.name != .mcpSessionID {
 			let lowercaseName = field.name.canonicalName
 			if lowercaseName != "host" &&
 			   lowercaseName != "content-length" &&
@@ -164,6 +183,10 @@ extension HTTPSSETransport {
 		if let requestBody = request.body {
 			proxyRequest.httpBody = requestBody
 		}
+		#if canImport(FoundationNetworking)
+		// Avoid reusing HTTP/1.1 connections for single-use codes and refresh tokens.
+		proxyRequest.setValue("close", forHTTPHeaderField: "Connection")
+		#endif
 		return proxyRequest
 	}
 
@@ -179,12 +202,21 @@ extension HTTPSSETransport {
 			// libcurl's sigpipe_restore writes back the disposition it saved.
 			// Set SIG_IGN first. This does not block SIGPIPE on this thread.
 			POSIXSignalShield.ignoreSIGPIPE()
+			#if canImport(FoundationNetworking)
+			// Reuse one isolated, never-invalidated session for the process:
+			// releasing a session with a pooled TLS connection aborts on
+			// libcurl 8.11+. Forwarded HTTP/1.1 requests ask the issuer to
+			// close the connection so later token requests use a fresh socket.
+			let (data, response) = try await OAuthForwardingSession.shared.data(
+				for: proxyRequest, timeLimit: IssuerTimeLimit.forwarding)
+			#else
 			// A session of its own, because a token request on a connection that the issuer is just
 			// closing would fail. An ephemeral one, so that no cookie and no cached response of one
 			// client gets to another. It keeps its delegate until it is invalidated.
 			let session = URLSession(configuration: .ephemeral, delegate: NoRedirectDelegate(), delegateQueue: nil)
 			let (data, response) = try await session.data(
 				for: proxyRequest, timeLimit: IssuerTimeLimit.forwarding, thenInvalidate: true)
+			#endif
 
 			guard let httpResponse = response as? HTTPURLResponse else {
 				let err = JSONRPCMessage.errorResponse(
@@ -286,6 +318,25 @@ extension HTTPSSETransport {
 			}
 		}
 		return responseFields
+	}
+}
+
+private extension URL {
+	/// This URL with `path` behind its own. `path` is percent-encoded and begins with a slash.
+	func appending(encodedPath path: String) -> URL {
+		guard var components = URLComponents(url: self, resolvingAgainstBaseURL: true) else { return self }
+		var ownPath = components.percentEncodedPath
+		while ownPath.hasSuffix("/") { ownPath.removeLast() }
+		components.percentEncodedPath = ownPath + path
+		return components.url ?? self
+	}
+
+	/// This URL with `query` in place of its own. `query` is percent-encoded and stays that way:
+	/// decoded and encoded again, a `%2B` would become a `+`, which stands for a space.
+	func replacingQuery(with query: String?) -> URL {
+		guard var components = URLComponents(url: self, resolvingAgainstBaseURL: true) else { return self }
+		components.percentEncodedQuery = query
+		return components.url ?? self
 	}
 }
 #endif

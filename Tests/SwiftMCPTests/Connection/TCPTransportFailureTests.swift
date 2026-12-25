@@ -115,48 +115,27 @@ struct TCPTransportFailureTests {
 
     // MARK: - §3: descriptor accounting
 
+    #if os(macOS)
+    /// In a process of its own: the suites that run beside this one open and close
+    /// hundreds of descriptors while the scan goes on.
     @Test("descriptorUsage counts live descriptors")
-    func descriptorUsageCountsLiveDescriptors() throws {
-        let sanity = try #require(TCPBonjourTransport.descriptorUsage())
-        #expect(sanity.used > 0)
-        #expect(sanity.limit > 0)
-        #expect(sanity.used <= sanity.limit)
-
-        // Fifty pipes: a hundred descriptors that F_GETFD must see. Suites in
-        // other files run concurrently and churn this process's descriptor
-        // table, so a single before/after pair can race a burst of closes — a
-        // single HTTP transport teardown releases dozens of descriptors (its
-        // event-loop kqueues, channels, sockets) at once. The signal must
-        // outweigh any such burst; the pipes persist across attempts, while
-        // churn beating +100 every time doesn't.
-        var sawIncrease = false
-        for _ in 0..<3 where !sawIncrease {
+    func descriptorUsageCountsLiveDescriptors() async {
+        await #expect(processExitsWith: .success) {
             let before = try #require(TCPBonjourTransport.descriptorUsage())
+            #expect(before.used > 0)
+            #expect(before.used <= before.limit)
 
-            // Seeded with -1, never 0: a failed `pipe` must not leave the pair
-            // aliasing stdin, or the cleanup below would close descriptor 0
-            // twice and hand a live descriptor number to the second close.
-            var pipes: [[Int32]] = []
+            // Fifty pipes: a hundred descriptors that F_GETFD must see. They go with the process.
             for _ in 0..<50 {
-                var fds: [Int32] = [-1, -1]
-                guard pipe(&fds) == 0 else {
-                    Issue.record("pipe() failed with errno \(errno)")
-                    break
-                }
-                pipes.append(fds)
+                var ends: [Int32] = [-1, -1]
+                let isOpen = pipe(&ends) == 0
+                try #require(isOpen, "pipe() failed with errno \(errno)")
             }
-            defer {
-                for fds in pipes {
-                    close(fds[0])
-                    close(fds[1])
-                }
-            }
-
             let after = try #require(TCPBonjourTransport.descriptorUsage())
-            sawIncrease = after.used >= before.used + 50
+            #expect(after.used >= before.used + 100)
         }
-        #expect(sawIncrease, "a hundred live pipe descriptors never showed up in the count")
     }
+    #endif
 }
 
 @Suite("TCP line partitioning")

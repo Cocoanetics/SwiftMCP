@@ -223,6 +223,9 @@ final class NIOHTTPServerAdapter: @unchecked Sendable {
         }.flatMap {
             channel.pipeline.addHandler(HTTPLogger(redactedHeaders: engine.redactedLogHeaders))
         }.flatMap {
+            // Above the logger, so that the log shows the header this one sets.
+            channel.pipeline.addHandler(ConnectionCloseHandler())
+        }.flatMap {
             // Translate NIO's HTTP/1 request/response parts to and from
             // swift-http-types so the channel handler works in
             // HTTPRequest / HTTPResponse / HTTPFields directly.

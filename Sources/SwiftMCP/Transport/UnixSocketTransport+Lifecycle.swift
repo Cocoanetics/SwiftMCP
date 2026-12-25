@@ -33,7 +33,38 @@ extension UnixSocketTransport {
     ///   path, ``UnixSocketError/notASocket(path:)`` when a file that is not a
     ///   socket is there, or ``UnixSocketError/operationFailed(operation:path:errno:)``.
     public func start() async throws {
-        guard lifecycle.beginStarting() else { return }
+        _ = try await startOrJoin()
+    }
+
+    /// Starts the transport and returns once it has stopped: through ``stop()``,
+    /// a graceful shutdown of its `ServiceGroup`, or cancellation.
+    ///
+    /// When the transport has been started already, this waits for that start to end. Once it
+    /// has ended, neither cancellation nor a graceful shutdown affects a later start.
+    public func run() async throws {
+        let generation = try await startOrJoin()
+        await withGracefulShutdownHandler {
+            await withTaskCancellationHandler {
+                await lifecycle.waitUntilStopped(generation: generation)
+            } onCancel: {
+                self.requestStop(generation: generation)
+            }
+        } onGracefulShutdown: { [weak self] in
+            self?.requestStop(generation: generation)
+        }
+    }
+
+    /// Stops accepting, closes every connection — cancelling its in-flight
+    /// requests — removes the socket file and shuts the event loop down.
+    /// Idempotent; a concurrent call waits for the first.
+    public func stop() async throws {
+        await lifecycle.stop(startTeardown)?.value
+    }
+
+    /// Does what ``start()`` does, and returns the generation of the start it made or joined.
+    private func startOrJoin() async throws -> UInt64 {
+        let (generation, isNew) = lifecycle.beginStarting()
+        guard isNew else { return generation }
         let listening: UnixSocketLifecycle.Listening
         do {
             listening = try await listen()
@@ -43,41 +74,18 @@ extension UnixSocketTransport {
         }
         listening.listener.closeFuture.whenComplete { [weak self] _ in
             // The listener only closes on its own when it fails; stop cleanly then.
-            self?.requestStop()
+            self?.requestStop(generation: generation)
         }
         logger.info("Listening on Unix socket \(path)")
         // There is a teardown to wait for when `stop()` was called while starting.
         await lifecycle.finishStarting(listening, startTeardown)?.value
+        return generation
     }
 
-    /// Starts the transport and returns once it has stopped: through ``stop()``,
-    /// a graceful shutdown of its `ServiceGroup`, or cancellation.
-    public func run() async throws {
-        try await start()
-        await withGracefulShutdownHandler {
-            await withTaskCancellationHandler {
-                await lifecycle.waitUntilStopped()
-            } onCancel: {
-                self.requestStop()
-            }
-        } onGracefulShutdown: { [weak self] in
-            self?.requestStop()
-        }
-    }
-
-    /// Stops accepting, closes every connection — cancelling its in-flight
-    /// requests — removes the socket file and shuts the event loop down.
-    /// Idempotent; a concurrent call waits for the first.
-    public func stop() async throws {
-        await requestStop()?.value
-    }
-
-    /// Begins to stop, unless that has begun already, and returns the teardown to wait for.
-    /// Whatever stops the transport from inside calls this right away: from a task of its own,
-    /// the call could come after the next `start()`, and would stop the transport again.
-    @discardableResult
-    private func requestStop() -> Task<Void, Never>? {
-        lifecycle.stop(startTeardown)
+    /// Stops the transport from inside. The caller names the start it belongs to, because the
+    /// owner may have started the transport again by now, and that start must go on.
+    private func requestStop(generation: UInt64) {
+        _ = lifecycle.stop(generation: generation, startTeardown)
     }
 
     private func startTeardown(of listening: UnixSocketLifecycle.Listening) -> Task<Void, Never> {
@@ -245,154 +253,6 @@ extension UnixSocketTransport {
             Task {
                 try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
                 if once.claim() { continuation.resume(returning: false) }
-            }
-        }
-    }
-}
-
-/// The transport's phase, and what it holds while listening. Lock-protected:
-/// `deinit` reads it synchronously.
-final class UnixSocketLifecycle: @unchecked Sendable {
-    /// The socket file this transport created, by device and inode, so shutdown
-    /// removes it only if nobody has replaced it since.
-    struct SocketFile: Sendable {
-        let device: UInt64
-        let inode: UInt64
-
-        init?(path: String) {
-            var info = stat()
-            guard lstat(path, &info) == 0 else { return nil }
-            device = UInt64(truncatingIfNeeded: info.st_dev)
-            inode = UInt64(truncatingIfNeeded: info.st_ino)
-        }
-
-        func unlinkIfCurrent(at path: String) {
-            guard let current = SocketFile(path: path),
-                  current.device == device, current.inode == inode else { return }
-            _ = unlink(path)
-        }
-    }
-
-    struct Listening: Sendable {
-        let group: MultiThreadedEventLoopGroup
-        let listener: Channel
-        let file: SocketFile
-    }
-
-    private enum Phase {
-        case stopped
-        case starting(stopRequested: Bool)
-        case running(Listening)
-        case stopping(Task<Void, Never>)
-    }
-
-    private let lock = NSLock()
-    private var phase: Phase = .stopped
-    private var waiters: [CheckedContinuation<Void, Never>] = []
-
-    /// `true` when the transport was stopped and is now starting.
-    func beginStarting() -> Bool {
-        lock.withLock {
-            guard case .stopped = phase else { return false }
-            phase = .starting(stopRequested: false)
-            return true
-        }
-    }
-
-    /// Records the listener, or starts its teardown if `stop()` was called meanwhile, and returns that.
-    func finishStarting(
-        _ listening: Listening, _ makeTeardown: (Listening) -> Task<Void, Never>
-    ) -> Task<Void, Never>? {
-        lock.withLock {
-            guard case .starting(stopRequested: true) = phase else {
-                phase = .running(listening)
-                return nil
-            }
-            let teardown = makeTeardown(listening)
-            phase = .stopping(teardown)
-            return teardown
-        }
-    }
-
-    /// Test seam: what the transport holds while it listens, `nil` at any other time.
-    var listening: Listening? {
-        lock.withLock { if case .running(let listening) = phase { listening } else { nil } }
-    }
-
-    func failStarting() {
-        let resumed: [CheckedContinuation<Void, Never>] = lock.withLock {
-            phase = .stopped
-            defer { waiters.removeAll() }
-            return waiters
-        }
-        resumed.forEach { $0.resume() }
-    }
-
-    /// The teardown to wait for: started now by `makeTeardown` when running, the
-    /// one in progress when stopping, `nil` otherwise.
-    func stop(_ makeTeardown: (Listening) -> Task<Void, Never>) -> Task<Void, Never>? {
-        lock.withLock {
-            switch phase {
-            case .running(let listening):
-                let teardown = makeTeardown(listening)
-                phase = .stopping(teardown)
-                return teardown
-            case .stopping(let teardown):
-                return teardown
-            case .starting:
-                phase = .starting(stopRequested: true)
-                return nil
-            case .stopped:
-                return nil
-            }
-        }
-    }
-
-    func finishStopping() {
-        let resumed: [CheckedContinuation<Void, Never>] = lock.withLock {
-            phase = .stopped
-            defer { waiters.removeAll() }
-            return waiters
-        }
-        resumed.forEach { $0.resume() }
-    }
-
-    /// Returns once the transport is stopped.
-    func waitUntilStopped() async {
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            let stopped: Bool = lock.withLock {
-                if case .stopped = phase { return true }
-                waiters.append(continuation)
-                return false
-            }
-            if stopped { continuation.resume() }
-        }
-    }
-
-    /// For a transport released while listening: close the listener, remove the
-    /// socket file, and let the event loop go, without waiting.
-    func abandon(path: String) {
-        let listening: Listening? = lock.withLock {
-            guard case .running(let listening) = phase else { return nil }
-            phase = .stopped
-            return listening
-        }
-        guard let listening else { return }
-        listening.listener.close(promise: nil)
-        listening.file.unlinkIfCurrent(at: path)
-        listening.group.shutdownGracefully { _ in }
-    }
-
-    /// A flag claimed once, from any thread.
-    final class Once: @unchecked Sendable {
-        private let lock = NSLock()
-        private var claimed = false
-
-        func claim() -> Bool {
-            lock.withLock {
-                guard !claimed else { return false }
-                claimed = true
-                return true
             }
         }
     }

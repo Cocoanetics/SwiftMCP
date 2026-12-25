@@ -162,31 +162,4 @@ struct MCPServerProxyLostConnectionTests {
         #expect(await HTTPTransportTestHelpers.waitForCondition { server.openConnections == 0 })
     }
 }
-
-/// Runs a task only when told to, so that a test can act while it waits to go on.
-@available(macOS 15.0, iOS 18.0, tvOS 18.0, watchOS 11.0, visionOS 2.0, *)
-private final class StepwiseExecutor: TaskExecutor, @unchecked Sendable {
-    private let lock = NSLock()
-    private var jobs: [UnownedJob] = []
-
-    /// Whether what the task waited for has happened.
-    var canContinue: Bool { lock.withLock { !jobs.isEmpty } }
-
-    func enqueue(_ job: consuming ExecutorJob) {
-        let job = UnownedJob(job)
-        lock.withLock { jobs.append(job) }
-    }
-
-    /// Runs the task until it waits for something outside, or ends.
-    func runUntilSuspended() async {
-        await withCheckedContinuation { finished in
-            DispatchQueue.global().async { [self] in
-                while let job = lock.withLock({ jobs.isEmpty ? nil : jobs.removeFirst() }) {
-                    job.runSynchronously(on: asUnownedTaskExecutor())
-                }
-                finished.resume()
-            }
-        }
-    }
-}
 #endif

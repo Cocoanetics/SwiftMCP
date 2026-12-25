@@ -16,8 +16,9 @@ import Testing
 struct OAuthForwardingTests {
     /// Runs `body` with a proxy for a local issuer. The issuer's `/userinfo` names the bearer
     /// token as the user, sets a cookie, and lets the answer be cached. `cookies` collects
-    /// what it got as `Cookie`.
+    /// what it got as `Cookie`, and `tokenRequests` the headers with which a token was requested.
     private static func withProxy(
+        tokenRequests: HTTPTransportBox<[HTTPFields]> = HTTPTransportBox([]),
         _ body: (_ proxy: HTTPSSETransport, _ issuer: HTTPSSETransport, _ cookies: HTTPTransportBox<[String?]>)
             async throws -> Void
     ) async throws {
@@ -33,6 +34,12 @@ struct OAuthForwardingTests {
                     .setCookie: "login=\(user); Path=/userinfo"
                 ],
                 body: Data(#"{"sub":"\#(user)"}"#.utf8))
+        })
+        issuer.addRoute(.post, "/token", handler: { request in
+            tokenRequests.modify { $0.append(request.headerFields) }
+            return HTTPRouteResponse<Data?>(
+                status: .ok, headerFields: [.contentType: "application/json"],
+                body: Data(#"{"access_token":"alice","token_type":"Bearer"}"#.utf8))
         })
         try await issuer.start()
         let proxy = HTTPSSETransport(server: Calculator(), port: 0)
@@ -64,7 +71,6 @@ struct OAuthForwardingTests {
                 let answer = try await Self.userInfo(of: "user-\(number)", through: proxy)
                 #expect(answer == #"{"sub":"user-\#(number)"}"#)
             }
-            // A session that nobody invalidates keeps its connection to the issuer.
             #expect(await HTTPTransportTestHelpers.waitForCondition { issuer.adapterConnectionCount == 0 })
         }
     }
@@ -87,6 +93,27 @@ struct OAuthForwardingTests {
             #expect(await configuration.fetchUserInfo(token: "alice")?.sub == "alice")
             #expect(await configuration.fetchUserInfo(token: "bob")?.sub == "bob")
             #expect(cookies.value.count == 2, "each token gets an answer of its own")
+        }
+    }
+
+    @Test("The issuer does not get the client's session ID, but its token is still bound to that session")
+    func sessionID() async throws {
+        let tokenRequests = HTTPTransportBox<[HTTPFields]>([])
+        try await Self.withProxy(tokenRequests: tokenRequests) { proxy, _, _ in
+            let session = UUID(), other = try #require(HTTPField.Name("X-Client"))
+            let answer = try await proxy.handleOAuthProxy(request: HTTPRouteRequest(
+                method: .post, uri: "/oauth/token", path: "/oauth/token",
+                headerFields: [
+                    .contentType: "application/x-www-form-urlencoded", .mcpSessionID: session.uuidString, other: "7"
+                ],
+                body: Data("grant_type=authorization_code".utf8), pathParams: [:], queryParams: []))
+
+            let received = try #require(tokenRequests.value.first)
+            #expect(received[.mcpSessionID] == nil)
+            #expect(received[.contentType] == "application/x-www-form-urlencoded")
+            #expect(received[other] == "7")
+            #expect(answer.headerFields[.mcpSessionID] == session.uuidString)
+            #expect(await proxy.sessionManager.session(forToken: "alice")?.id == session)
         }
     }
 }

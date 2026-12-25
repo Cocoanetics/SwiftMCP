@@ -172,15 +172,22 @@ jobs:
         run: swift build --build-system swiftbuild --package-path Tests/Fixtures/ServerOnlyConsumer
 
   # A normal Android run (build + emulator boot + test) finishes in ~8 min. But
-  # when a test FAILS, swift-android-action's emulator teardown can hang
-  # (`adb emu kill` → "stop: Not implemented"), so a fast test failure would
-  # otherwise run out the whole job timeout and report as a confusing
-  # "cancelled". Bound the action with a step-level timeout so a failure (or a
-  # hung teardown) surfaces as a red check in ~15 min, and keep the job timeout
-  # just above it.
+  # when a test FAILS, the emulator teardown can hang (`adb emu kill` → "stop:
+  # Not implemented"), so a fast test failure would otherwise run out the whole
+  # job timeout and report as a confusing "cancelled". Bound the build and the
+  # emulator with step-level timeouts so a failure (or a hung teardown)
+  # surfaces as a red check, and keep the job timeout just above them.
+  #
+  # swift-android-action only builds here. Its test step boots the emulator and
+  # runs the tests with nothing in between, and that emulator, restored from a
+  # cached snapshot, started weeks in the past and corrected its clock mid-run:
+  # sessions and signatures expired and one test never ended (#403). Here the
+  # emulator starts from the same snapshot, but in a step of its own, which sets
+  # the clock and checks it before the first test and after the last. A cold boot
+  # is no way out: on a freshly booted emulator the tests stood still for minutes.
   build-android:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
       # The emulator is killed as soon as the test step fails, taking a crash's
@@ -192,7 +199,8 @@ jobs:
           adb=/usr/local/lib/android/sdk/platform-tools/adb
           setsid nohup sh -c "$adb wait-for-device && $adb logcat -v time" \
             > "$RUNNER_TEMP/android-logcat.txt" 2>&1 < /dev/null &
-      - name: Build & test (Android emulator)
+      - name: Build (Android)
+        id: android
         timeout-minutes: 15
         uses: skiptools/swift-android-action@v2
         with:
@@ -204,9 +212,71 @@ jobs:
           swift-version: "6.4.2"
           # Use the backend that fixes macro-dependent Android test discovery (SwiftPM #8094).
           swift-build-flags: --build-system swiftbuild
-          # Test flags reach both XCTest and Swift Testing; XCTest rejects
-          # --verbose before the Swift Testing invocation can run.
-          free-disk-space: true
+          run-tests: false
+      # The action frees this space only when it runs the tests itself.
+      - name: Free disk space for the emulator
+        run: >-
+          sudo rm -rf /opt/microsoft /opt/google /opt/az /usr/share/miniconda /usr/share/az*
+          /usr/share/glade* /usr/local/share/chromium /usr/local/share/powershell /usr/share/dotnet
+          /opt/ghc /usr/local/.ghcup /usr/local/julia* /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+      # What the action's own test step would push: the test runner it picks,
+      # the package's shared libraries and the Swift runtime, without the
+      # libraries Android itself provides.
+      - name: Package the tests for the emulator
+        run: |
+          bin="$(${{ steps.android.outputs.swift-build }} --build-tests --show-bin-path)"
+          pack="$RUNNER_TEMP/swift-android-tests"
+          mkdir -p "$pack"
+          shopt -s nullglob
+          runners=("$bin"/*.xctest)
+          [ ${#runners[@]} -gt 0 ] || runners=("$bin"/*-test-runner)
+          [ ${#runners[@]} -eq 1 ] || { echo "::error::Expected one test runner in $bin: ${runners[*]}"; exit 1; }
+          echo "SWIFT_TEST_RUNNER=$(basename "${runners[0]}")" >> "$GITHUB_ENV"
+          cp -a "${runners[@]}" "$bin"/*.so "$bin"/*.resources \
+            "$SWIFT_ARTIFACTBUNDLE_SDK_ROOT_PATH"/usr/lib/x86_64-linux-android/24/lib*.so \
+            "$SWIFT_ARTIFACTBUNDLE_SDK_ROOT_PATH"/usr/lib/x86_64-linux-android/lib*.so \
+            "$SWIFT_ARTIFACTBUNDLE_RESOURCES_ROOT_PATH"/android/lib*.so "$pack"/
+          rm -f "$pack"/lib{c,dl,log,m,z,c++}.so
+          [ -e "$pack/libswiftCore.so" ] || { echo "::error::The Swift runtime is missing from $pack"; exit 1; }
+          ls -l "$pack"
+      # Match the action's snapshot cache and boot settings. The script below
+      # corrects the saved clock before any tests run.
+      - name: Restore Android emulator snapshot
+        uses: actions/cache@v5
+        id: avd-cache
+        with:
+          path: |
+            ~/.android/avd/*
+            ~/.android/adb*
+          key: avd-_stable_default_28-Linux-x86_64
+      # KVM was enabled by the action's setup above.
+      - name: Create Android emulator snapshot
+        if: steps.avd-cache.outputs.cache-hit != 'true'
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          force-avd-creation: false
+          api-level: 28
+          arch: x86_64
+          cores: 2
+          emulator-options: -no-window -noaudio -no-boot-anim
+          disable-animations: false
+          script: echo "Generated Android Emulator snapshot for caching."
+      - name: Test (Android emulator)
+        timeout-minutes: 12
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 28
+          arch: x86_64
+          force-avd-creation: false
+          cores: 2
+          emulator-options: -no-snapshot-save -no-window -noaudio -no-boot-anim
+          # One command per line. The script switches off automatic time, sets
+          # the clock to the runner's and checks it before the first test and after
+          # the last. A stall prints the test process's thread stacks once.
+          # Tests run once: no retries.
+          script: |
+            ./scripts/android-emulator-tests.sh "$RUNNER_TEMP/swift-android-tests" "$SWIFT_TEST_RUNNER"
+            killall -INT crashpad_handler || true
       - name: Android logcat after failure
         if: failure()
         run: |

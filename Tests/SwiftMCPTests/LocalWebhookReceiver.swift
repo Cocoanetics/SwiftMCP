@@ -37,7 +37,7 @@ struct LoopbackTarget: Sendable {
 
 /// Binds a TCP socket to an ephemeral port on 127.0.0.1, without `SO_REUSEADDR`,
 /// so the kernel never hands out a port another socket still holds.
-private func bindLoopbackSocket() throws -> (descriptor: Int32, port: Int) {
+func bindLoopbackSocket() throws -> (descriptor: Int32, port: Int) {
     let socketFD = socket(AF_INET, streamSocket, 0)
     guard socketFD >= 0 else { throw POSIXError(.EIO) }
     var address = sockaddr_in()
@@ -55,6 +55,17 @@ private func bindLoopbackSocket() throws -> (descriptor: Int32, port: Int) {
         $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(socketFD, $0, &length) }
     }
     return (socketFD, Int(UInt16(bigEndian: address.sin_port)))
+}
+
+/// Closes the port of a listener whose connections another thread accepts.
+///
+/// The descriptor's number stays taken until that thread closes it. If it became free here, the
+/// next server could get it, and the thread, on its way back to `accept`, would take that server's clients.
+func stopListening(on listener: Int32) {
+    shutdown(listener, Int32(SHUT_RDWR)) // Ends a waiting `accept` on Linux.
+    let placeholder = socket(AF_INET, streamSocket, 0)
+    dup2(placeholder, listener) // And on Apple platforms.
+    close(placeholder)
 }
 
 /// A loopback port that is held but never listened on, so every connection is
@@ -152,21 +163,26 @@ final class LocalWebhookReceiver: @unchecked Sendable {
         guard listen(socketFD, 16) == 0 else { close(socketFD); throw POSIXError(.EADDRINUSE) }
         self.port = port
         self.descriptor = socketFD
-        Thread.detachNewThread { [self] in serve(socketFD) }
+        // A client may leave before its answer. The process does not always ignore the signal that
+        // raises: the curl 8.9.1 in Swift's SDK for Android restores the default action.
+        POSIXSignalShield.withSIGPIPEBlockedForNewThreads {
+            Thread.detachNewThread { [self] in serve(socketFD) }
+        }
     }
 
     func stop() {
-        lock.lock()
-        let listener = descriptor
-        descriptor = -1
-        lock.unlock()
-        if listener >= 0 { shutdown(listener, Int32(SHUT_RDWR)); close(listener) }
+        lock.withLock {
+            guard descriptor >= 0 else { return }
+            stopListening(on: descriptor)
+            descriptor = -1
+        }
     }
 
     private func serve(_ listener: Int32) {
-        while true {
+        defer { close(listener) }
+        while lock.withLock({ descriptor >= 0 }) {
             let connection = accept(listener, nil, nil)
-            guard connection >= 0 else { return }
+            guard connection >= 0 else { continue }
             handle(connection)
             close(connection)
         }

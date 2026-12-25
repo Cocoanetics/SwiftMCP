@@ -198,15 +198,18 @@ final class NIOHTTPChannelHandler: ChannelInboundHandler, @unchecked Sendable {
     /// unwritten. Registering the (already dead) connection makes the engine's
     /// liveness guard reject it and start the stream's retention clock, so the
     /// stream — and any primary-general claim it holds — expires normally
-    /// instead of surviving as an undrained, never-expiring black hole.
+    /// instead of surviving as an undrained, never-expiring black hole. Any
+    /// stream is cancelled, so that a route's own one can free what it holds.
     private static func reconcileDiscardedResponse(
         _ response: EngineResponse,
         engine: any MCPHTTPEngine
     ) async {
-        guard case .sse(_, let registration) = response.body, let registration else { return }
-        if let token = await engine.registerConnection(DeadSSEConnection(), for: registration) {
+        guard case .sse(let stream, let registration) = response.body else { return }
+        if let registration,
+           let token = await engine.registerConnection(DeadSSEConnection(), for: registration) {
             await engine.connectionDisconnected(token)
         }
+        await stream.cancel()
     }
 
     private func writeEngineResponse(
@@ -245,7 +248,13 @@ final class NIOHTTPChannelHandler: ChannelInboundHandler, @unchecked Sendable {
             }
 
             for await chunk in stream {
-                guard !Task.isCancelled, channel.isActive else { return }
+                // Cancelled while it waited for this chunk, so the stream knows.
+                guard !Task.isCancelled else { return }
+                // From here on it does not wait, and has to be told.
+                guard channel.isActive else {
+                    await stream.cancel()
+                    return
+                }
                 // Await each write. Fire-and-forget writes let a fast producer
                 // queue an entire large body in the channel's outbound buffer
                 // while a slow client drains it — memory grows by the full
@@ -270,6 +279,7 @@ final class NIOHTTPChannelHandler: ChannelInboundHandler, @unchecked Sendable {
                     if channel.isActive {
                         channel.close(promise: nil)
                     }
+                    await stream.cancel()
                     return
                 }
             }

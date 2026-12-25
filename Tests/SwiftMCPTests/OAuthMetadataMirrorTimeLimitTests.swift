@@ -37,25 +37,25 @@ struct OAuthMetadataMirrorTimeLimitTests {
 
     /// Runs `body` against an issuer that sends its document one blank at a time and
     /// never finishes, so that no gap is ever long enough for an idle timeout.
-    /// `sending` yields once the response has begun, `dropped` ends once the client
-    /// has closed the connection.
+    /// `sending` yields once the response has begun. Afterwards the client must have
+    /// closed its connection: the fetch must end with the answer, not go on in the background.
     private static func withTricklingIssuer(
-        _ body: (_ issuer: URL, _ sending: AsyncStream<Void>, _ dropped: AsyncStream<Void>) async throws -> Void
+        _ body: (_ issuer: URL, _ sending: AsyncStream<Void>) async throws -> Void
     ) async throws {
         let sending = AsyncStream<Void>.makeStream()
-        let dropped = AsyncStream<Void>.makeStream()
         let issuer = HTTPSSETransport(host: "127.0.0.1", port: 0)
         issuer.addRoute(.get, path, handler: { _ in
             let blanks = AsyncStream<Data>(unfolding: {
                 sending.continuation.yield(())
                 try? await Task.sleep(nanoseconds: 20_000_000)
                 return Data(" ".utf8)
-            }, onCancel: { dropped.continuation.finish() })
+            })
             return HTTPRouteResponse(status: .ok, headerFields: [.contentType: "application/json"], body: blanks)
         })
         try await issuer.start()
         do {
-            try await body(URL(string: "http://127.0.0.1:\(issuer.port)")!, sending.stream, dropped.stream)
+            try await body(URL(string: "http://127.0.0.1:\(issuer.port)")!, sending.stream)
+            #expect(await HTTPTransportTestHelpers.waitForCondition { issuer.adapterConnectionCount == 0 })
             try await issuer.stop()
         } catch {
             try? await issuer.stop()
@@ -92,16 +92,14 @@ struct OAuthMetadataMirrorTimeLimitTests {
 
     @Test("An issuer that trickles its document is cut off at the limit")
     func tricklingIssuer() async throws {
-        try await Self.withTricklingIssuer { issuer, _, dropped in
+        try await Self.withTricklingIssuer { issuer, _ in
             try await Self.expectBadGatewayAtLimit(from: issuer)
-            // The fetch must end with the answer, not go on in the background.
-            for await _ in dropped {}
         }
     }
 
     @Test("Cancelling a mirrored request ends its fetch")
     func cancelledRequest() async throws {
-        try await Self.withTricklingIssuer { issuer, sending, dropped in
+        try await Self.withTricklingIssuer { issuer, sending in
             let request = Task {
                 try await Self.mirror(of: issuer).handleMirroredAuthorizationServerMetadata(
                     request: OAuthModeTests.request(.get, Self.path), timeLimit: 600)
@@ -110,7 +108,6 @@ struct OAuthMetadataMirrorTimeLimitTests {
             request.cancel()
             let response = try await request.value
             #expect(response.status == .badGateway)
-            for await _ in dropped {}
         }
     }
 }

@@ -76,7 +76,7 @@ public final class TCPBonjourTransport: Transport, MCPTransport, Service, @unche
 
     internal let queue = DispatchQueue(label: "com.cocoanetics.SwiftMCP.TCPBonjourTransport")
     internal let state = TransportState()
-    internal lazy var sessionManager = SessionManager(transport: self)
+    internal lazy var sessionManager = SessionManager(transport: self, sessionsAwaitFirstMessage: true)
 
     /// Maximum delay between retry attempts (in seconds).
     internal static let maxRetryDelay: UInt64 = 60

@@ -202,6 +202,9 @@ extension MCPServerProxy {
     ) async throws -> JSONRPCMessage where Bytes.Element == UInt8 {
         var latestEventID = lastEventID
         var retryMilliseconds = retryMilliseconds
+        // Drained before this returns: what the server sent ahead of the response
+        // was handled by the time the caller has it.
+        let notifications = NotificationQueue(for: self)
 
         do {
             for try await message in asyncBytes.sseLines().sseMessages() {
@@ -221,15 +224,20 @@ extension MCPServerProxy {
                    decoded.id == requestID {
                     switch decoded {
                     case .response, .errorResponse:
+                        await notifications.drain()
                         return decoded
                     case .request, .notification:
                         break
                     }
                 }
 
-                await processIncomingMessage(event: message.event, data: message.data)
+                await processIncomingMessage(
+                    event: message.event, data: message.data, notifications: notifications
+                )
             }
+            await notifications.drain()
         } catch {
+            await notifications.drain()
             let failure = Self.communicationFailure(error)
             // A cancelled request (including disconnect) must never resume.
             if failure is CancellationError || session.retired {
