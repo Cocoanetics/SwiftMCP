@@ -135,7 +135,12 @@ jobs:
         run: swift test --build-system swiftbuild --traits "Client,OpenAPI"
       - name: Build — full (default traits, with swift-nio)
         run: swift build --build-system swiftbuild --build-tests -v
+      # At most 32 test cases at a time, as on Android. Swift Testing would start all
+      # of them at once: more than 1,100, most with a server of their own. On this
+      # machine's four cores some requests to them then got no answer for a minute.
       - name: Test — full (default traits)
+        env:
+          SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH: "32"
         run: swift test --build-system swiftbuild -v --skip-build
 
   # Trait matrix: the tool/schema core and the `Client` feature must build
