@@ -99,6 +99,13 @@ public struct JWTTokenValidator: Sendable {
         }
     }
 
+    /// Whether `token` is a JWT that ``validate(_:)`` can accept if its claims and its signature
+    /// are right: signed with RS256, with a `typ` and the ID of the key. It refuses all others.
+    internal func canVerify(_ token: String) -> Bool {
+        guard let header = try? JSONWebToken(token: token).header else { return false }
+        return header.alg == "RS256" && header.kid != nil
+    }
+
     private func keySet(issuer: URL, forceRefresh: Bool) async throws -> JSONWebKeySet {
         if let jwksURL {
             return try await jwksCache.getJWKS(at: jwksURL, forceRefresh: forceRefresh)

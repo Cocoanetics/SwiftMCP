@@ -83,6 +83,31 @@ struct HTTPLoggerRedactionTests {
         ])
     }
 
+    @Test("The query of a URL is left out of a header even if the URL does not look like one", arguments: [
+        // A redirect to a native app (RFC 8252 §7.1), and one relative to the page.
+        ("Location", "com.example.app:/callback?code=secret", "com.example.app:/callback?<redacted>"),
+        ("Location", "login?state=secret", "login?<redacted>"), ("X-Next", "#token=secret", "#<redacted>")
+    ])
+    func unusualURL(header: String, value: String, logged: String) throws {
+        let connection = LoggedConnection(level: .trace)
+        defer { connection.close() }
+
+        try connection.receive(.GET, "/authorize")
+        try connection.send(status: .found, headers: [header: value])
+
+        #expect(connection.log.last == LogLine(.trace, "HTTP/1.1 302 Found\n\(header): \(logged)\n\n"))
+    }
+
+    @Test("Of a header whose name is not valid the value is left out")
+    func invalidName() throws {
+        let connection = LoggedConnection(level: .trace)
+        defer { connection.close() }
+
+        try connection.receive(.GET, "/mcp", headers: ["X-API Key": "secret"])
+
+        #expect(connection.log == [LogLine(.trace, "GET /mcp HTTP/1.1\nX-API Key: <redacted>\n\n")])
+    }
+
     @Test("Of the bodies at the authorization server's endpoints only the size is logged", arguments: [
         "/oauth/token", "//oauth/register", "/authorize", "/userinfo", "/u/login"
     ])
@@ -117,6 +142,32 @@ struct HTTPLoggerRedactionTests {
         try connection.receive(.POST, target, headers: ["X-Original-URI": target])
 
         #expect(connection.log == [LogLine(.trace, "POST \(logged) HTTP/1.1\nX-Original-URI: \(logged)\n\n")])
+    }
+
+    @Test("The stream of another route is logged in one piece, because its parts can split a token", arguments: [
+        ("GET", "/events"), ("GET", "/mcp/events"), ("POST", "/mcp/events")
+    ])
+    func eventsOfOtherRoute(method: String, target: String) throws {
+        let connection = LoggedConnection(level: .trace)
+        defer { connection.close() }
+
+        try connection.receive(HTTPMethod(rawValue: method), target)
+        try connection.send(headers: ["Content-Type": "text/event-stream"], body: [
+            #"data: {"accessToken":"sec"#, "ret\"}\n\n"
+        ])
+
+        #expect(connection.log == [
+            LogLine(.trace, "\(method) \(target) HTTP/1.1\n\n"),
+            LogLine(.trace, """
+                HTTP/1.1 200 OK
+                Content-Type: text/event-stream
+
+                data: {"accessToken":"<redacted>"}
+
+
+
+                """)
+        ])
     }
 
     @Test("The access token that a message carries is left out, even if it arrives in two parts", arguments: [

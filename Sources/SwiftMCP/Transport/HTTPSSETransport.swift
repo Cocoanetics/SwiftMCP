@@ -73,11 +73,15 @@ public final class HTTPSSETransport: Transport, MCPTransport, Service, MCPHTTPEn
     /// Optional idle-session lifetime override, configured before `start()`.
     /// `nil` preserves the stream-retention lifetime used by default.
     internal var sessionRetentionInterval: TimeInterval?
-    internal lazy var sessionManager: SessionManager = makeSessionManager()
+    /// Made on first use, which can be several requests at once: a transport also answers
+    /// them without ``start()``, through ``InMemoryHTTPServerAdapter``. The same goes for ``router``.
+    internal var sessionManager: SessionManager { madeSessionManager.value(orMake: makeSessionManager) }
+    private let madeSessionManager = MadeOnce<SessionManager>()
     internal var keepAliveTimer: DispatchSourceTimer?
 
     /// The HTTP router that dispatches incoming requests to route handlers.
-    internal lazy var router: Router = buildRouter()
+    internal var router: Router { madeRouter.value(orMake: buildRouter) }
+    private let madeRouter = MadeOnce<Router>()
 
     /// Custom routes registered by the user via `addRoute`.
     internal var customRoutes: [HTTPRoute] = []
@@ -199,11 +203,10 @@ public final class HTTPSSETransport: Transport, MCPTransport, Service, MCPHTTPEn
         // while the new bind fails with EADDRINUSE against it.
         guard self.adapter == nil else { return }
 
-        // Force the lazy router and session manager on this task, before any
-        // connection can race the non-atomic `lazy` check-then-store. Done here
-        // rather than in `init` because both are built from configuration set
+        // Made here rather than in `init`, because both are built from what is set
         // between `init` and `start()` (`serveOpenAPI`, custom routes,
-        // `streamRetentionInterval`, `sessionRetentionInterval`).
+        // `streamRetentionInterval`, `sessionRetentionInterval`). From now on such
+        // a setting has no effect, also if no request has come yet.
         _ = router
         _ = sessionManager
 

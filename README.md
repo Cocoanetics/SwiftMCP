@@ -141,9 +141,10 @@ transport.oauthConfiguration = OAuthConfiguration(
 )
 ```
 
-`resource` is the server's canonical URL; tokens must carry it as their audience
-(or `audience`, when set), so a token issued for another server is refused.
-Without either, JWT validation denies every token. With
+`resource` is the server's canonical URL. A JWT must carry it as its audience (or
+`audience`, when set), so one issued for another server is refused. Without either,
+JWT validation denies every token. An introspected token is accepted if the provider
+calls it active and it grants the `requiredScopes`; its audience is not compared. With
 `fallsBackToAuthorizationHandler: true`, a token the provider does not vouch for
 may still be accepted by `authorizationHandler` (or `asyncAuthorizationHandler`,
 when set), for servers that keep their own
@@ -153,7 +154,32 @@ those credentials: the default handler authorizes every request.
 Most providers answer an introspection request only for a client of theirs. Pass its
 `clientID` and `clientSecret`: they are sent with HTTP Basic authentication, or as
 form fields if the `introspection_endpoint_auth_methods_supported` of the provider's
-metadata, passed as `introspectionAuthMethods`, name only `client_secret_post`.
+metadata, passed as `introspectionAuthMethods`, name only `client_secret_post`. If the
+provider does not introspect a token, for example because the secret is wrong, a warning
+in the log says why, at most once a minute.
+
+`OAuthConfiguration` can also read the endpoints from the OpenID Connect configuration
+that the provider publishes. It is `nil` if the provider does not deliver one:
+
+```swift
+transport.oauthConfiguration = await OAuthConfiguration(
+    issuer: URL(string: "https://auth.example.com")!,
+    audience: "https://mcp.example.com/mcp"
+)
+```
+
+If the provider publishes an introspection endpoint, what you pass decides how a token is
+validated:
+
+| You pass | JWT signed with RS256 | Any other token |
+| --- | --- | --- |
+| `clientID`, with or without `clientSecret` | introspection | introspection |
+| `audience`, but no `clientID` | the provider's keys | introspection |
+| neither | introspection | introspection |
+
+The keys do not tell that a token was revoked, so such a JWT is accepted until it expires.
+A server that has to notice it names the `introspectionEndpoint` itself, as in the
+initializer with all endpoints: every token is then introspected.
 
 A provider that stalls does not hold up a request for long. If its signing keys,
 introspection answer or user info are not there completely after 5 seconds, they
@@ -376,8 +402,8 @@ endpoints runs without a `RequestContext`.
 
 The library writes its log through [swift-log](https://github.com/apple/swift-log).
 At `trace` that log contains whole messages: the arguments and results of tools, and
-over HTTP the bodies of your own routes. Treat it as confidential. At every level the
-library leaves out the secrets it knows:
+over HTTP the bodies of your own routes, unless they are longer than 1 MB. Treat it as
+confidential. At every level the library leaves out the secrets it knows:
 
 - of the URL of a request, and of a URL in a header, everything from the `?` or `#` on
 - the bodies at the OAuth endpoints, and the access token a client can send in `_meta`

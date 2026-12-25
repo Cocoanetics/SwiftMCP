@@ -102,6 +102,7 @@ public actor Session {
     /// How many subscription requests the server did not pass on to SwiftMCP's own dispatch, or
     /// `nil` while that has answered nothing; see `Session+Subscriptions.swift`.
     internal var subscriptionsKeptByServer: Int?
+    internal var awaitsFirstMessage = false // the client connected to a socket but sent nothing yet
 
     /// Cancellation hooks for the requests currently being processed on this
     /// session, keyed by JSON-RPC id. Fired by `notifications/cancelled`.

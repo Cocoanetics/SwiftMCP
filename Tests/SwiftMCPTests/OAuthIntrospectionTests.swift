@@ -31,15 +31,22 @@ struct OAuthIntrospectionTests {
     }
 
     /// Runs `body` with an issuer that knows ``token``, but tells only a client that
-    /// authenticates as `expected`. Its metadata names `methods`.
+    /// authenticates as `expected`. Its metadata names `methods`, and it publishes `keySet`.
+    /// `introspected` collects the tokens it is asked about.
     private static func withIssuer(
         expecting expected: Credentials,
         methods: [String]? = nil,
+        keySet: JSONWebKeySet = JSONWebKeySet(keys: []),
+        introspected: HTTPTransportBox<[String?]> = HTTPTransportBox([]),
         _ body: (_ issuer: URL) async throws -> Void
     ) async throws {
         let issuer = HTTPSSETransport(host: "127.0.0.1", port: 0)
+        issuer.addRoute(.get, "/jwks", handler: { _ in
+            HTTPRouteResponse<Data?>(status: .ok, headerFields: [:], body: try JSONEncoder().encode(keySet))
+        })
         issuer.addRoute(.post, "/introspect", handler: { request in
             let form = Self.fields(request.body)
+            introspected.modify { $0.append(form["token"]) }
             let presented = Credentials(
                 basic: Self.basicCredentials(request.headerFields[.authorization]),
                 clientID: form["client_id"], clientSecret: form["client_secret"])
@@ -159,6 +166,81 @@ struct OAuthIntrospectionTests {
         #expect(extended.introspectionAuthMethods == ["client_secret_post"])
         #expect(extended.validationTimeLimit == 20)
         #expect(await extended.jwtValidator?.jwksCache.fetchTimeLimit == 20)
+    }
+}
+
+// MARK: - JWTs of an issuer with an introspection endpoint
+
+extension OAuthIntrospectionTests {
+    private static func jwt(header: String) -> String {
+        [header, #"{"aud":"api"}"#, "signature"].map { Data($0.utf8).base64URLEncodedString() }.joined(separator: ".")
+    }
+
+    @Test("Without a client ID the issuer's keys decide about its JWTs, and introspection about other tokens")
+    func issuerKeys() async throws {
+        let signer = try OAuthResourceServerTests.Signer()
+        let introspected = HTTPTransportBox<[String?]>([])
+        try await Self.withIssuer(
+            expecting: Credentials(), keySet: signer.keySet, introspected: introspected
+        ) { issuer in
+            let configuration = try #require(await OAuthConfiguration(
+                issuer: issuer, audience: "api", validationTimeLimit: 20))
+            let valid = try signer.token(issuer: issuer.absoluteString, audience: "api")
+            let forOtherAudience = try signer.token(issuer: issuer.absoluteString, audience: "other")
+            let byOtherIssuer = try OAuthResourceServerTests.Signer()
+                .token(issuer: issuer.absoluteString, audience: "api")
+            #expect(await configuration.validate(token: valid))
+            #expect(await !configuration.validate(token: forOtherAudience))
+            #expect(await !configuration.validate(token: byOtherIssuer))
+            #expect(introspected.value == [])
+
+            #expect(await configuration.validate(token: Self.token))
+            let others = [
+                #"{"alg":"RS256","typ":"JWT"}"#, #"{"alg":"RS256","kid":"key"}"#,
+                #"{"alg":"ES256","typ":"JWT","kid":"key"}"#
+            ].map(Self.jwt)
+            for other in others { #expect(await !configuration.validate(token: other)) }
+            #expect(introspected.value == [Self.token] + others)
+            #expect(configuration.authorizationServerMetadata().introspection_endpoint
+                == issuer.appendingPathComponent("introspect").absoluteString)
+        }
+    }
+
+    @Test("With a client ID, or without an audience, JWTs are introspected as well", arguments: [
+        (nil, nil), (nil, clientID), ("api", clientID)
+    ] as [(String?, String?)])
+    func introspectedJWT(audience: String?, clientID: String?) async throws {
+        let signer = try OAuthResourceServerTests.Signer()
+        let introspected = HTTPTransportBox<[String?]>([])
+        try await Self.withIssuer(
+            expecting: Credentials(clientID: clientID), keySet: signer.keySet, introspected: introspected
+        ) { issuer in
+            let configuration = try #require(await OAuthConfiguration(
+                issuer: issuer, audience: audience, clientID: clientID, validationTimeLimit: 20))
+            let token = try signer.token(issuer: issuer.absoluteString, audience: "api")
+            #expect(await !configuration.validate(token: token), "the issuer does not know it")
+            #expect(introspected.value == [token])
+        }
+    }
+
+    @Test("At an endpoint that the app sets itself, JWTs are introspected without a client ID, too")
+    func introspectedJWTAtOwnEndpoint() async throws {
+        let signer = try OAuthResourceServerTests.Signer()
+        let introspected = HTTPTransportBox<[String?]>([])
+        try await Self.withIssuer(
+            expecting: Credentials(), keySet: signer.keySet, introspected: introspected
+        ) { issuer in
+            let configuration = OAuthConfiguration(
+                issuer: issuer,
+                authorizationEndpoint: issuer.appendingPathComponent("authorize"),
+                tokenEndpoint: issuer.appendingPathComponent("token"),
+                introspectionEndpoint: issuer.appendingPathComponent("introspect"),
+                jwksEndpoint: issuer.appendingPathComponent("jwks"),
+                audience: "api")
+            let token = try signer.token(issuer: issuer.absoluteString, audience: "api")
+            #expect(await !configuration.validate(token: token), "the issuer does not know it")
+            #expect(introspected.value == [token])
+        }
     }
 }
 #endif
