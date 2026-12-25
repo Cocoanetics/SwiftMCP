@@ -58,9 +58,9 @@ struct BroadcastResourceUpdatedTests {
         let urlSession = URLSession(configuration: .ephemeral)
 
         // 1. initialize — the first request the server ever sees.
-        let (sessionID, initEvents) = try await HTTPTransportTestHelpers.initializeSession(
-            url: mcpURL, urlSession: urlSession
-        )
+        let (sessionID, initEvents) = try await Self.naming("initialize (iteration \(iteration))", on: transport) {
+            try await HTTPTransportTestHelpers.initializeSession(url: mcpURL, urlSession: urlSession)
+        }
         #expect(HTTPTransportTestHelpers.responseEvent(initEvents, id: 1) != nil)
 
         // 2. General GET stream and the 10 subscribe POSTs race, as the real
@@ -73,7 +73,8 @@ struct BroadcastResourceUpdatedTests {
             streamRequest, urlSession: urlSession
         )
 
-        try await subscribeAll(mcpURL: mcpURL, sessionID: sessionID, urlSession: urlSession, iteration: iteration)
+        try await subscribeAll(
+            transport: transport, mcpURL: mcpURL, sessionID: sessionID, urlSession: urlSession, iteration: iteration)
 
         // 3. The general stream must be up before broadcasting: wait for its
         //    priming event (a data event carrying the resume anchor).
@@ -107,6 +108,7 @@ struct BroadcastResourceUpdatedTests {
     /// Subscribe to every URI concurrently, as the real client's requests race
     /// the general GET during connect.
     private func subscribeAll(
+        transport: HTTPSSETransport,
         mcpURL: URL,
         sessionID: String,
         urlSession: URLSession,
@@ -123,9 +125,10 @@ struct BroadcastResourceUpdatedTests {
                     let request = try HTTPTransportTestHelpers.streamablePOSTRequest(
                         url: mcpURL, message: subscribe, sessionID: sessionID
                     )
-                    let (response, events) = try await HTTPTransportTestHelpers.readFiniteSSEResponse(
-                        request, urlSession: urlSession
-                    )
+                    let step = "subscribe \(uri) (iteration \(iteration))"
+                    let (response, events) = try await Self.naming(step, on: transport, sessionID: sessionID) {
+                        try await HTTPTransportTestHelpers.readFiniteSSEResponse(request, urlSession: urlSession)
+                    }
                     #expect(response.statusCode == 200)
                     guard HTTPTransportTestHelpers.responseEvent(events, id: 100 + index) != nil else {
                         throw TestError("subscribe \(uri) did not return a result (iteration \(iteration))")
@@ -136,12 +139,42 @@ struct BroadcastResourceUpdatedTests {
         }
     }
 
-    /// Snapshot the session-manager routing state for a failed iteration.
-    static func dumpRoutingState(transport: HTTPSSETransport, sessionID: String) async -> String {
-        guard let sessionUUID = UUID(uuidString: sessionID) else {
-            return "malformed session id"
+    /// Runs one request. If it fails, the error says which one it was and what the server knew by
+    /// then: on Windows a request once got no answer for a minute, and only the URL error was left (#457).
+    private static func naming<T: Sendable>(
+        _ step: String, on transport: HTTPSSETransport, sessionID: String? = nil,
+        _ request: @Sendable () async throws -> T
+    ) async throws -> T {
+        do {
+            return try await request()
+        } catch {
+            let state = await dumpRoutingState(transport: transport, sessionID: sessionID)
+            throw TestError("\(step) failed: \(error); \(state)")
         }
+    }
+
+    /// Snapshot the transport and session-manager routing state for a failed iteration.
+    static func dumpRoutingState(transport: HTTPSSETransport, sessionID: String? = nil) async -> String {
         let manager = transport.sessionManager
+        let listenSubscriptions = await manager.listenSubscriptions
+        let attached = Set(await manager.attachedStreamIDs())
+        let activeListenStreams = listenSubscriptions.keys.filter { attached.contains($0) }.count
+        let listenResources = listenSubscriptions.values.reduce(0) { $0 + $1.filter.resourceSubscriptions.count }
+        var parts = [
+            "connections=\(transport.adapterConnectionCount)",
+            "attachedStreams=\(attached.count)",
+            "sessions=\(await manager.sessionIDs.count)",
+            "listenStreams=\(listenSubscriptions.count)",
+            "listenActive=\(activeListenStreams)",
+            "listenResources=\(listenResources)"
+        ]
+        guard let sessionID, !sessionID.isEmpty else {
+            return parts.joined(separator: " ")
+        }
+        guard let sessionUUID = UUID(uuidString: sessionID) else {
+            parts.append("session=malformed(\(sessionID))")
+            return parts.joined(separator: " ")
+        }
         let hasSession = await manager.hasSession(id: sessionUUID)
         let primary = await manager.primaryGeneralStreamID(for: sessionUUID)
         let active = await manager.hasActivePrimaryGeneralConnection(for: sessionUUID)
@@ -152,8 +185,11 @@ struct BroadcastResourceUpdatedTests {
                 subscribed.insert(uri)
             }
         }
-        return "hasSession=\(hasSession) primaryStream=\(String(describing: primary)) "
-            + "primaryActive=\(active) subscriptionsRecorded=\(subscribed.count)/\(subscribedURIs.count)"
+        parts.append("hasSession=\(hasSession)")
+        parts.append("primaryStream=\(String(describing: primary))")
+        parts.append("primaryActive=\(active)")
+        parts.append("subscriptionsRecorded=\(subscribed.count)/\(subscribedURIs.count)")
+        return parts.joined(separator: " ")
     }
 }
 #endif

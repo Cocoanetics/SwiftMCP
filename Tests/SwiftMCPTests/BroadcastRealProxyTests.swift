@@ -30,7 +30,9 @@ struct BroadcastRealProxyTests {
 
     static let subscribedURIs: [String] = (0..<10).map { "push://resource/\($0)" }
 
-    @Test(.timeLimit(.minutes(10)))
+    /// Keeps the server and the machine busy for as long as it runs, so it takes the gate like the
+    /// other churn tests: next to all of them, one acknowledgement once took more than 10 s (#458).
+    @Test(.loopbackExclusive, .timeLimit(.minutes(10)))
     func proxyConnectingAtBootReceivesBroadcasts() async throws {
         for iteration in 0..<4 {
             let (transport, baseURL) = try await HTTPTransportTestHelpers.startTransport(
@@ -81,9 +83,10 @@ struct BroadcastRealProxyTests {
                 proxy: proxy, recorder: recorder, transport: transport, iteration: iteration
             )
         } catch {
+            let state = await Self.proxyRoutingState(proxy: proxy, transport: transport)
             await quiesce()
             try? await transport.stop()
-            throw error
+            throw TestError("iteration \(iteration) failed: \(error); \(state)")
         }
 
         await quiesce()
@@ -132,11 +135,39 @@ struct BroadcastRealProxyTests {
 
         guard !received else { return }
 
-        let sessionID = await proxy.sessionID ?? "nil"
-        let diagnostics = await BroadcastResourceUpdatedTests.dumpRoutingState(
+        let diagnostics = await Self.proxyRoutingState(proxy: proxy, transport: transport)
+        Issue.record("ZOMBIE reproduced at iteration \(iteration): \(diagnostics)")
+    }
+
+    private static func proxyRoutingState(proxy: MCPServerProxy, transport: HTTPSSETransport) async -> String {
+        let protocolVersion = await proxy.negotiatedProtocolVersion ?? "nil"
+        let sessionID = await proxy.sessionID
+        let routing = await BroadcastResourceUpdatedTests.dumpRoutingState(
             transport: transport, sessionID: sessionID
         )
-        Issue.record("ZOMBIE reproduced at iteration \(iteration): \(diagnostics)")
+        return "protocol=\(protocolVersion) \(routing)"
+    }
+
+    @Test("Routing diagnostics report listen state when no session id exists")
+    func dumpRoutingStateReportsModernListenStateWithoutSessionID() async throws {
+        let transport = HTTPSSETransport(server: PushFixtureServer())
+        let session = await transport.sessionManager.session(id: UUID())
+        let filter = try #require(SubscriptionFilter(.object([
+            "resourceSubscriptions": .array([.string("push://resource/0"), .string("push://resource/1")])
+        ])))
+        let opened = await transport.sessionManager.openListenStream(
+            for: session, subscriptionID: .string("listen-1"), requested: filter, honored: filter
+        )
+        #expect(opened != nil)
+
+        let state = await BroadcastResourceUpdatedTests.dumpRoutingState(transport: transport, sessionID: nil)
+        #expect(!state.contains("malformed"))
+        #expect(state.contains("connections=0"))
+        #expect(state.contains("listenStreams=1"))
+        #expect(state.contains("listenActive=0"))
+        #expect(state.contains("listenResources=2"))
+
+        await transport.sessionManager.closeListenStreams()
     }
 }
 #endif

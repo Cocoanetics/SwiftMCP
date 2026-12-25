@@ -83,11 +83,16 @@ struct LoopbackGateTrait: TestTrait, SuiteTrait, TestScoping {
     let exclusive: Bool
     var isRecursive: Bool { true }
 
+    /// Takes the gate once for a test function and all its cases. By default the scope is each
+    /// single case, and a test's time limit covers that: the wait for the gate would count
+    /// against the limit of a test that has not even begun (#457).
+    func scopeProvider(for test: Test, testCase: Test.Case?) -> Self? {
+        test.isSuite || testCase != nil ? nil : self
+    }
+
     func provideScope(for test: Test, testCase: Test.Case?,
                       performing function: @Sendable () async throws -> Void) async throws {
         ProcessDeathDiagnostics.install()
-        // Suites recurse into their tests; only test functions take the gate.
-        guard !test.isSuite else { return try await function() }
         await LoopbackGate.shared.acquire(exclusive: exclusive)
         do {
             try await function()
