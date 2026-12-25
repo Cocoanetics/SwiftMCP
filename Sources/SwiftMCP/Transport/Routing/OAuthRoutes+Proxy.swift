@@ -319,9 +319,10 @@ extension HTTPSSETransport {
 			}
 			if fieldName == .location,
 			   valueString.hasPrefix("/"),
-			   !valueString.hasPrefix("//"),
+			   let scheme = config.issuer.scheme,
 			   let origin = config.issuer.originString {
-				let absoluteURL = origin + valueString
+				// "//host/path" names a host of its own and takes only the scheme from the issuer.
+				let absoluteURL = valueString.hasPrefix("//") ? "\(scheme):\(valueString)" : origin + valueString
 				responseFields.append(HTTPField(name: fieldName, value: absoluteURL))
 				logger.info("""
 					Converted relative Location header '\(valueString.redactedURL)' to absolute: '\(absoluteURL.redactedURL)'

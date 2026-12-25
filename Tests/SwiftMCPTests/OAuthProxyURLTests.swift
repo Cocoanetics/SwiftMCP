@@ -164,6 +164,30 @@ struct OAuthProxyURLTests {
         })
     }
 
+    @Test("A Location that names its own host takes only the scheme from the issuer")
+    func networkPathLocationTakesTheIssuersScheme() async throws {
+        try await Self.withIssuer(configure: { issuer in
+            issuer.addRoute(.get, "/*", handler: { _ in
+                HTTPRouteResponse<Data?>(
+                    status: .found,
+                    headerFields: [.location: "//login.example/u/login?state=a%2Bb"],
+                    body: nil)
+            })
+        }, body: { issuer in
+            let issuerURL = try #require(URL(string: "http://127.0.0.1:\(issuer.port)/tenant"))
+            let adapter = Self.makeProxy(configuration: OAuthConfiguration(
+                issuer: issuerURL,
+                authorizationEndpoint: issuerURL.appendingPathComponent("authorize"),
+                tokenEndpoint: issuerURL.appendingPathComponent("oauth/token"),
+                transparentProxy: true,
+                tokenValidator: { _ in true }))
+
+            let exchange = await adapter.send(method: .get, path: "/oauth/resume")
+            #expect(exchange.status == .found)
+            #expect(exchange.headerFields[.location] == "http://login.example/u/login?state=a%2Bb")
+        })
+    }
+
     @Test("Trace logs for query-bearing endpoints and relative redirects emit no URL query")
     func traceLogsOmitURLQueries() async throws {
         let mark = UUID().uuidString.filter { $0 != "-" }
