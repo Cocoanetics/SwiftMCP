@@ -161,10 +161,10 @@ struct OAuthIntrospectionWarningTests {
             let warnings = try await Self.warnings(with: configuration)
             #expect(warnings.first?.contains("failed: no complete answer within 0.2 seconds. ") == true)
         }
-        // Nothing listens on this port.
-        let configuration = Self.configuration(issuer: try #require(URL(string: "http://127.0.0.1:9")))
+        // Fails before anything is sent. Windows can need more than 20 seconds to find a port closed.
+        let configuration = Self.configuration(issuer: try #require(URL(string: "unsupported://127.0.0.1")))
         let warnings = try await Self.warnings(with: configuration)
-        #expect(warnings.first?.contains("failed: no answer (URLError -") == true)
+        #expect(warnings.first?.contains("failed: no answer (URLError -1002") == true)
     }
 
     @Test("An issuer that refuses the token itself is not logged", arguments: [

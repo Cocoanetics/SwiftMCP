@@ -17,6 +17,11 @@ struct SecretsInLogLinesTests {
     /// The secret of a test. Other tests log at the same time.
     private let mark = UUID().uuidString.filter { $0 != "-" }
 
+    /// No recording gets the lines of a logger that a test made before this.
+    init() {
+        TestLoggingBootstrap.install()
+    }
+
     @Test("A route that fails with a URLError does not log the query of its URL")
     func failingRoute() async throws {
         let host = "\(UUID().uuidString.lowercased()).example"
