@@ -160,13 +160,14 @@ struct WebhookTransportLifecycleTests {
         let transport = URLSessionWebhookTransport()
 
         do {
-            let delivery = try await transport.post(url: url, headers: [:], body: Data("{}".utf8), timeout: 20)
+            // Longer than the conditions wait, so that it cannot be the timeout that ends the response.
+            let delivery = try await transport.post(url: url, headers: [:], body: Data("{}".utf8), timeout: 50)
             #expect(delivery.statusCode == 200)
             #expect(delivery.body == nil)
             #expect(await HTTPTransportTestHelpers.waitForCondition { server.adapterConnectionCount == 0 })
 
             let verification = try await transport.post(
-                url: url, headers: [:], body: Data("{}".utf8), timeout: 20, maxResponseBytes: 64
+                url: url, headers: [:], body: Data("{}".utf8), timeout: 50, maxResponseBytes: 64
             )
             #expect(verification.statusCode == 200)
             #expect(verification.body == Data(repeating: 0x61, count: 64))

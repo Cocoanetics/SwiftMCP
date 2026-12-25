@@ -20,11 +20,15 @@ private final class BlockingResourceHandler: MCPServerProxyResourceNotificationH
 }
 
 private extension MCPServerProxy {
-    /// Receives notifications on its stream and retires the stream, without a moment in
-    /// between in which anything else could run on the proxy. Returns once their queue has ended.
+    /// Receives notifications on its stream and retires the stream, all in one turn on the proxy.
+    /// The turn is long enough for a queue that runs apart from the proxy to take the first
+    /// notification. Returns once the queue has ended.
     func receiveAndRetire(_ notifications: [JSONRPCMessage.JSONRPCNotificationData]) async {
         let queue = openStreamNotificationQueue()
-        notifications.forEach(queue.enqueue)
+        notifications.forEach {
+            queue.enqueue($0)
+            Thread.sleep(forTimeInterval: 0.05)
+        }
         retireStream()
         await queue.drain()
     }
@@ -195,8 +199,7 @@ struct KeepAliveLivenessTests {
         let handler = BlockingResourceHandler()
         let proxy = try await unconnectedProxy(handler: handler)
 
-        // Many, so that a queue which runs apart from the proxy gets to the first in time.
-        await proxy.receiveAndRetire(Self.resourceUpdates(1000))
+        await proxy.receiveAndRetire(Self.resourceUpdates(3))
         #expect(handler.started.value.isEmpty)
     }
 
