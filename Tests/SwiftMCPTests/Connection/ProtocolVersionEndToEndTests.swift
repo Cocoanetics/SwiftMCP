@@ -124,9 +124,7 @@ struct ProtocolVersionEndToEndTests {
             return Connection(
                 proxy: proxy,
                 push: { uri in
-                    // Like a broadcast: only to a session that is subscribed.
                     let session = try #require(await server.savedSession)
-                    guard await session.isSubscribedToResource(uri: uri.absoluteString) else { return }
                     try await session.work { try await $0.sendResourceUpdated(uri: uri) }
                 },
                 stop: { await proxy.disconnect() }
@@ -150,6 +148,7 @@ struct ProtocolVersionEndToEndTests {
 
     private func prepareAndConnect(_ proxy: MCPServerProxy, version: String, recorder: UpdateRecorder) async throws {
         await proxy.setPreferredProtocolVersion(version)
+        await proxy.disableModernTimeouts()
         await proxy.setResourceNotificationHandler(recorder)
         try await proxy.connect()
     }

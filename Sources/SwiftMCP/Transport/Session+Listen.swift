@@ -26,16 +26,21 @@ extension Session {
         return previous
     }
 
-    /// The notification to send for `method`. A session with a line listen
-    /// subscription gets it only when the subscription's filter `accepts` it,
-    /// tagged with the subscription id; any other session gets it untagged, as
-    /// before. `nil` means the notification is filtered out.
+    /// The notification to send for `method`, or `nil` when the client did not
+    /// ask for it. A session with a line listen subscription gets it only when
+    /// the subscription's filter `accepts` it, tagged with the subscription id.
+    /// Any other gets it untagged: when it wants it `withoutListen`, or when only
+    /// the server knows what it asked for (``knowsSubscriptions``).
     func listenNotification(
         method: String,
         params: JSONDictionary = [:],
+        withoutListen: Bool,
         accepts: (SubscriptionFilter) -> Bool
     ) -> JSONRPCMessage? {
         guard let lineListen else {
+            guard withoutListen || !knowsSubscriptions else {
+                return nil
+            }
             return .notification(method: method, params: params.isEmpty ? nil : .object(params))
         }
         guard accepts(lineListen.filter) else {

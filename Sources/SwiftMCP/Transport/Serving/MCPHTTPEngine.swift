@@ -125,6 +125,10 @@ public protocol MCPHTTPEngine: AnyObject, Sendable {
     /// user account that owns the wildcard listener, so they work there.
     var additionalHosts: [String] { get }
 
+    /// Header fields whose values an adapter that logs its messages leaves out, besides
+    /// those that carry credentials by their definition or by their name. Empty by default.
+    var redactedLogHeaders: Set<HTTPField.Name> { get }
+
     /// The maximum request-body size for the route matching `head`, in bytes.
     /// The adapter enforces it while reading the body.
     func maxBodySize(for head: HTTPRequest) -> Int
@@ -152,6 +156,8 @@ public protocol MCPHTTPEngine: AnyObject, Sendable {
 
 extension MCPHTTPEngine {
     public var additionalHosts: [String] { [] }
+
+    public var redactedLogHeaders: Set<HTTPField.Name> { [] }
 
     public func handle(
         head: HTTPRequest,

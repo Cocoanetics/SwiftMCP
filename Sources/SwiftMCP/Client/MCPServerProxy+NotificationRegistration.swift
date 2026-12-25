@@ -60,11 +60,13 @@ extension MCPServerProxy {
         )
     }
 
-    /// Modern updates are meaningful only while their URI remains in the active
-    /// listen filter. This also drops an in-flight stale notification while an
+    /// Modern updates are meaningful only while the active listen filter covers
+    /// their URI. This also drops an in-flight stale notification while an
     /// unsubscribe is clearing the server-side line subscription.
     private func shouldDeliverResourceUpdate(_ uri: URL) -> Bool {
         negotiatedEra != .modern || subscribedResourceURIs.contains(uri)
+            || Set(subscribedResourceURIs.map { ResourceURI($0.absoluteString) })
+                .cover(ResourceURI(uri.absoluteString))
     }
 
     // MARK: - List Changed Registration

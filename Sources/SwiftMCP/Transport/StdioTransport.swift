@@ -199,7 +199,7 @@ public final class StdioTransport: Transport, MCPTransport, Service, @unchecked 
                     // Blank or non-UTF8 line — skip and keep reading.
                     continue
                 }
-                logger.trace("STDIN:\n\n\(input)")
+                logger.trace("STDIN:\n\n\(input.redactedMessage)")
                 try await handleReceived(data)
             }
         }
@@ -239,7 +239,7 @@ public final class StdioTransport: Transport, MCPTransport, Service, @unchecked 
                     // Blank or non-UTF8 line — skip and keep reading.
                     continue
                 }
-                logger.trace("STDIN:\n\n\(input)")
+                logger.trace("STDIN:\n\n\(input.redactedMessage)")
                 await routeInbound(data, handshake: &handshake)
             }
         }
@@ -336,7 +336,7 @@ public final class StdioTransport: Transport, MCPTransport, Service, @unchecked 
         precondition(sameTransport)
 
         let string = String(data: data, encoding: .utf8)!
-        logger.trace("STDOUT:\n\n\(string)")
+        logger.trace("STDOUT:\n\n\(string.redactedMessage)")
 
         var out = data
         out.append(Data("\n".utf8))

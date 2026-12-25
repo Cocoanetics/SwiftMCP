@@ -4,9 +4,11 @@
 //
 //  What a connection's HTTP log contains at which level: bodies are only read when
 //  they are logged, and credentials are never written.
+//  What it leaves out of a message is in HTTPLoggerRedactionTests.
 //
 
 #if Server
+import HTTPTypes
 import Logging
 import NIOCore
 import NIOEmbedded
@@ -63,7 +65,8 @@ struct HTTPLoggerTests {
             "Mcp-Session-Id": "secret", "Accept": "text/event-stream"
         ]
         let response: HTTPHeaders = [
-            "Set-Cookie": "login=secret", "SET-COOKIE": "theme=secret", "mcp-session-id": "secret", "Vary": "Origin"
+            "Set-Cookie": "login=secret", "SET-COOKIE": "theme=secret", "mcp-session-id": "secret",
+            "Content-Type": "text/event-stream"
         ]
 
         try connection.receive(.POST, "/mcp", headers: request)
@@ -85,7 +88,7 @@ struct HTTPLoggerTests {
             Set-Cookie: <redacted>
             SET-COOKIE: <redacted>
             mcp-session-id: <redacted>
-            Vary: Origin
+            Content-Type: text/event-stream
 
 
             """
@@ -97,15 +100,15 @@ struct HTTPLoggerTests {
         ].filter { $0.level >= level })
     }
 
-    @Test("A level raised inside a body is in force from there on")
+    @Test("A level raised inside a body logs its message, though not the body, and the next one whole")
     func levelRaisedInsideBody() throws {
         let connection = LoggedConnection(level: .info)
         defer { connection.close() }
 
         try connection.receive(.head(.init(version: .http1_1, method: .POST, uri: "/first")))
-        try connection.receive(.body(ByteBuffer(string: "missed ")))
+        try connection.receive(.body(ByteBuffer(string: "one, ")))
         connection.level.value = .trace
-        try connection.receive(.body(ByteBuffer(string: "logged")))
+        try connection.receive(.body(ByteBuffer(string: "two")))
         try connection.receive(.end(nil))
 
         connection.level.value = .info
@@ -118,8 +121,8 @@ struct HTTPLoggerTests {
         try connection.send(body: ["whole"])
 
         #expect(connection.log == [
-            LogLine(.trace, "POST /first HTTP/1.1\n\n[7 bytes passed while trace was off]\nlogged\n"),
-            LogLine(.trace, "HTTP/1.1 200 OK\n\n[6 bytes passed while trace was off]\n"),
+            LogLine(.trace, "POST /first HTTP/1.1\n\n[8 bytes left out, trace was not on for all of them]\n"),
+            LogLine(.trace, "HTTP/1.1 200 OK\n\n[6 bytes left out, trace was not on for all of them]\n"),
             LogLine(.trace, "POST /second HTTP/1.1\n\nwhole\n"),
             LogLine(.trace, "HTTP/1.1 200 OK\n\nwhole\n")
         ])
@@ -146,7 +149,8 @@ struct HTTPLoggerTests {
         defer { connection.close() }
 
         try connection.receive(.GET, "/mcp")
-        try connection.send(.head(.init(version: .http1_1, status: .ok)))
+        let headers: HTTPHeaders = ["Content-Type": "text/event-stream"]
+        try connection.send(.head(.init(version: .http1_1, status: .ok, headers: headers)))
         try connection.send(.body(.byteBuffer(ByteBuffer(string: "data: 1\n\n"))))
         connection.level.value = .trace
         try connection.send(.body(.byteBuffer(ByteBuffer(string: "data: 2\n\n"))))
@@ -154,9 +158,56 @@ struct HTTPLoggerTests {
         #expect(connection.log == [LogLine(.trace, "SSE: data: 2\n\n")])
         #expect(connection.copies.value == 1)
     }
+
+    @Test("Only a stream that was opened is logged as one, not the other responses of its connection")
+    func responsesBesidesStreams() throws {
+        let connection = LoggedConnection(level: .trace)
+        defer { connection.close() }
+
+        try connection.receive(.GET, "/mcp")
+        try connection.send(status: .methodNotAllowed, body: ["No stream here"])
+        try connection.receive(.POST, "/mcp", body: ["{}"])
+        try connection.send(body: ["[]"])
+        try connection.receive(.GET, "/mcp")
+        try connection.send(headers: ["Content-Type": "Text/Event-Stream; q=1"], body: ["data: 1\n\n"])
+        try connection.receive(.POST, "/mcp", body: ["{}"])
+        try connection.send(headers: ["Content-Type": "text/event-stream"], body: ["data: 2\n\n", "data: 3\n\n"])
+
+        #expect(connection.log == [
+            LogLine(.trace, "GET /mcp HTTP/1.1\n\n"),
+            LogLine(.trace, "HTTP/1.1 405 Method Not Allowed\n\nNo stream here\n"),
+            LogLine(.trace, "POST /mcp HTTP/1.1\n\n{}\n"),
+            LogLine(.trace, "HTTP/1.1 200 OK\n\n[]\n"),
+            LogLine(.trace, "GET /mcp HTTP/1.1\n\n"),
+            LogLine(.info, "Connection Established:\nHTTP/1.1 200 OK\nContent-Type: Text/Event-Stream; q=1\n\n"),
+            LogLine(.trace, "SSE: data: 1\n\n"),
+            LogLine(.trace, "POST /mcp HTTP/1.1\n\n{}\n"),
+            LogLine(.trace, "HTTP/1.1 200 OK\nContent-Type: text/event-stream\n\ndata: 2\n\ndata: 3\n\n\n")
+        ])
+    }
+
+    @Test("A character that is split between two parts of a body is logged whole")
+    func splitCharacters() throws {
+        let connection = LoggedConnection(level: .trace)
+        defer { connection.close() }
+        let text = "Grüße für 5 €"
+
+        try connection.receive(.head(.init(version: .http1_1, method: .POST, uri: "/mcp")))
+        for byte in text.utf8 { try connection.receive(.body(ByteBuffer(bytes: [byte]))) }
+        try connection.receive(.end(nil))
+        try connection.send(.head(.init(version: .http1_1, status: .ok)))
+        for byte in text.utf8 { try connection.send(.body(.byteBuffer(ByteBuffer(bytes: [byte])))) }
+        try connection.send(.end(nil))
+
+        #expect(connection.log == [
+            LogLine(.trace, "POST /mcp HTTP/1.1\n\n\(text)\n"),
+            LogLine(.trace, "HTTP/1.1 200 OK\n\n\(text)\n")
+        ])
+    }
 }
 
-private struct LogLine: Equatable {
+/// A line in the log of a ``LoggedConnection``.
+struct LogLine: Equatable {
     let level: Logger.Level
     let message: String
 
@@ -167,7 +218,7 @@ private struct LogLine: Equatable {
 }
 
 /// A server connection as its ``HTTPLogger`` sees it, with a level that can change while it is open.
-private final class LoggedConnection {
+final class LoggedConnection {
     let level: HTTPTransportBox<Logger.Level>
     /// How many parts of a body were copied for the log.
     let copies = HTTPTransportBox(0)
@@ -176,9 +227,9 @@ private final class LoggedConnection {
 
     var log: [LogLine] { lines.value }
 
-    init(level initialLevel: Logger.Level) {
+    init(level initialLevel: Logger.Level, redactedHeaders: Set<HTTPField.Name> = []) {
         level = HTTPTransportBox(initialLevel)
-        let handler = HTTPLogger(copyText: { [copies] buffer in
+        let handler = HTTPLogger(redactedHeaders: redactedHeaders, copyText: { [copies] buffer in
             copies.modify { $0 += 1 }
             return String(buffer: buffer)
         })
@@ -199,8 +250,8 @@ private final class LoggedConnection {
         try receive(.end(nil))
     }
 
-    func send(headers: HTTPHeaders = [:], body: [String] = []) throws {
-        try send(.head(.init(version: .http1_1, status: .ok, headers: headers)))
+    func send(status: HTTPResponseStatus = .ok, headers: HTTPHeaders = [:], body: [String] = []) throws {
+        try send(.head(.init(version: .http1_1, status: status, headers: headers)))
         for part in body { try send(.body(.byteBuffer(ByteBuffer(string: part)))) }
         try send(.end(nil))
     }

@@ -70,7 +70,7 @@ private actor UnixNotificationCapture: MCPServerProxyLogNotificationHandling,
 /// A short temporary directory: `sun_path` leaves little room, and the system's
 /// per-user temporary directory on macOS already takes half of it. Android has no
 /// `/tmp`, so there the system's temporary directory (`$TMPDIR`) is used instead.
-private struct SocketDirectory {
+struct SocketDirectory {
     let path: String
 
     init() throws {
@@ -91,7 +91,7 @@ private struct SocketDirectory {
     }
 }
 
-private func fileInfo(_ path: String) -> stat? {
+func fileInfo(_ path: String) -> stat? {
     var info = stat()
     return lstat(path, &info) == 0 ? info : nil
 }
@@ -118,7 +118,7 @@ private let bindsSocketFiles = false
 private let bindsSocketFiles = true
 #endif
 
-private let needsSocketFiles: ConditionTrait = .enabled(
+let needsSocketFiles: ConditionTrait = .enabled(
     if: bindsSocketFiles,
     "Android's SELinux policy denies bind() on socket files to the test process"
 )

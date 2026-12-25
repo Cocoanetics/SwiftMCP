@@ -332,7 +332,7 @@ extension ModernSubscriptionsListenTests {
             Issue.record("The never-started generation must complete with supersession")
             return
         }
-        #expect(honored.resourceSubscriptions == Set([firstURI.absoluteString, secondURI.absoluteString]))
+        #expect(Set(honored.resourceSubscriptions.map(\.text)) == [firstURI.absoluteString, secondURI.absoluteString])
         #expect(await proxy.subscribedResourceURIs == Set([firstURI, secondURI]))
         #expect(engine.listenCount == 1, "Only the successor listen reached HTTP")
     }

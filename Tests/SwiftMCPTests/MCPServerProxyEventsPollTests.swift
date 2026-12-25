@@ -3,7 +3,7 @@ import Foundation
 import Testing
 @testable import SwiftMCP
 
-@Suite("MCPServerProxy events/poll client")
+@Suite("MCPServerProxy events/poll client", .timeLimit(.minutes(1)))
 struct MCPServerProxyEventsPollTests {
     // MARK: - pollEvents
 

@@ -220,7 +220,7 @@ final class UnixSocketChannelHandler: ChannelInboundHandler {
     }
 
     func errorCaught(context: ChannelHandlerContext, error: Error) {
-        logger.error("Unix socket connection error (\(connection.id)): \(error)")
+        logger.error("Unix socket connection error (\(connection.id.abbreviated)): \(error)")
         context.close(promise: nil)
     }
 }
@@ -288,7 +288,7 @@ extension UnixSocketTransport {
             await cleanupConnection(id: connection.id)
             return
         }
-        logger.info("Unix socket client connected (\(connection.id), \(credentials))")
+        logger.info("Unix socket client connected (\(connection.id.abbreviated), \(credentials))")
         do {
             try await connection.channel.setOption(ChannelOptions.autoRead, value: true).get()
         } catch {
@@ -303,7 +303,7 @@ extension UnixSocketTransport {
         if let entry = connections.remove(id: id) {
             entry.tasks.cancelAll()
             entry.channel.close(promise: nil)
-            logger.info("Unix socket client disconnected (\(id))")
+            logger.info("Unix socket client disconnected (\(id.abbreviated))")
         }
         await sessionManager.removeSession(id: id)
     }

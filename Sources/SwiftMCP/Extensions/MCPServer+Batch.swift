@@ -15,6 +15,7 @@ public extension MCPServer {
                 continue
             }
 
+            await Session.current?.serverWillReceive(message)
             if let response = await handleMessage(message) {
                 responses.append(response)
             }

@@ -84,7 +84,7 @@ extension MCPServerProxy {
             refreshListenSubscription()
             do {
                 let honored = try await awaitListenAcknowledgement()
-                guard honored.resourceSubscriptions.contains(uri.absoluteString) else {
+                guard honored.resourceSubscriptions.contains(ResourceURI(uri.absoluteString)) else {
                     throw MCPServerProxyError.communicationError(
                         "Server did not honor the resource subscription"
                     )

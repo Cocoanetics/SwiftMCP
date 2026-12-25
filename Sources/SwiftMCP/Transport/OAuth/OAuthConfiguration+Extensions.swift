@@ -8,6 +8,7 @@ internal struct OIDCWellKnownConfiguration: Decodable, Sendable {
     let authorization_endpoint: URL
     let token_endpoint: URL
     let introspection_endpoint: URL?
+    let introspection_endpoint_auth_methods_supported: [String]?
     let jwks_uri: URL
     let registration_endpoint: URL?
 }

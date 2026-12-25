@@ -37,12 +37,12 @@ extension HTTPSSETransport {
 			  let idString = components.path.components(separatedBy: "/").last,
 			  let sessionID = UUID(uuidString: idString),
 			  components.path.hasPrefix("/messages/") else {
-			logger.warning("Invalid message endpoint URL format: \(request.uri)")
+			logger.warning("Invalid message endpoint URL format: \(request.uri.redactedURL)")
 			return RouteResponse(status: .badRequest)
 		}
 
 		guard let session = await sessionManager.existingSession(id: sessionID) else {
-			logger.warning("Rejected message for unknown legacy SSE session \(sessionID)")
+			logger.warning("Rejected message for unknown legacy SSE session \(sessionID.abbreviated)")
 			return textResponse(status: .notFound, body: "Unknown session. Connect to /sse first.")
 		}
 
@@ -58,7 +58,7 @@ extension HTTPSSETransport {
 		do {
 			let messages = try JSONRPCMessage.decodeMessages(from: body)
 			if await sessionNeedsInitialize(session), !SessionInitializationGate.batchStartsWithPreInitMethod(messages) {
-				logger.warning("Rejected legacy SSE request for uninitialized session \(sessionID)")
+				logger.warning("Rejected legacy SSE request for uninitialized session \(sessionID.abbreviated)")
 				return textResponse(
 					status: .badRequest,
 					body: "Session not initialized. Send initialize first.",
@@ -74,7 +74,7 @@ extension HTTPSSETransport {
 				messages: messages,
 				sessionID: sessionID
 			) {
-				logger.warning("Rejected legacy SSE batch on a no-batching protocol version (\(sessionID))")
+				logger.warning("Rejected legacy SSE batch on a no-batching protocol version (\(sessionID.abbreviated))")
 				return batchError
 			}
 

@@ -54,11 +54,12 @@ extension TCPBonjourTransport {
         }
 
         guard let entry = await state.entry(for: currentSession.id) else {
-            throw TransportError.bindingFailed("TCP connection unavailable for session \(currentSession.id)")
+            throw TransportError.bindingFailed(
+                "TCP connection unavailable for session \(currentSession.id.abbreviated)")
         }
 
         let string = String(data: data, encoding: .utf8) ?? ""
-        logger.trace("TCP OUT:\n\n\(string)")
+        logger.trace("TCP OUT:\n\n\(string.redactedMessage)")
 
         var out = data
         out.append(Data("\n".utf8))

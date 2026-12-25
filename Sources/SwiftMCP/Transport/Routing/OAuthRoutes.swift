@@ -37,6 +37,17 @@ extension HTTPSSETransport {
 		}
 	}
 
+	/// The endpoints of the authorization server that ``OAuthConfiguration/Mode/proxy``
+	/// serves for the issuer, whatever the method. Codes, tokens and passwords are in the
+	/// bodies of their requests and responses, so ``HTTPLogger`` leaves those out.
+	static let issuerEndpoints = [
+		"/authorize",
+		"/oauth/*",
+		"/userinfo",
+		"/.well-known/jwks.json",
+		"/u/*" // the login pages of Auth0
+	]
+
 	/// The routes of ``OAuthConfiguration/Mode/proxy``: metadata, and the authorization
 	/// server's endpoints forwarded to the issuer.
 	private func proxyRoutes(protectedResourceRoutes: [HTTPRoute]) -> [HTTPRoute] {
@@ -52,33 +63,12 @@ extension HTTPSSETransport {
 					} else {
 						return try await transport.handleOAuthAuthorizationServer(request: request)
 					}
-				}),
-
-			// ANY /authorize — redirect to Auth0
-			HTTPRoute(method: nil, pathPattern: "/authorize", handler: { transport, request in
-				try await transport.handleOAuthProxy(request: request)
-			}),
-
-			// ANY /oauth/* — proxy to Auth0
-			HTTPRoute(method: nil, pathPattern: "/oauth/*", handler: { transport, request in
-				try await transport.handleOAuthProxy(request: request)
-			}),
-
-			// ANY /userinfo
-			HTTPRoute(method: nil, pathPattern: "/userinfo", handler: { transport, request in
-				try await transport.handleOAuthProxy(request: request)
-			}),
-
-			// ANY /.well-known/jwks.json
-			HTTPRoute(method: nil, pathPattern: "/.well-known/jwks.json", handler: { transport, request in
-				try await transport.handleOAuthProxy(request: request)
-			}),
-
-			// ANY /u/* — Auth0 login UI
-			HTTPRoute(method: nil, pathPattern: "/u/*", handler: { transport, request in
+				})
+		] + Self.issuerEndpoints.map { endpoint in
+			HTTPRoute(method: nil, pathPattern: endpoint, handler: { transport, request in
 				try await transport.handleOAuthProxy(request: request)
 			})
-		]
+		}
 	}
 
 	// MARK: - Handler Implementations

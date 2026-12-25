@@ -8,7 +8,7 @@ struct SubscriptionFilter: Sendable, Equatable {
     var toolsListChanged = false
     var promptsListChanged = false
     var resourcesListChanged = false
-    var resourceSubscriptions: Set<String> = []
+    var resourceSubscriptions: Set<ResourceURI> = []
 
     /// Parses the `notifications` object of a `subscriptions/listen` request.
     /// Returns `nil` when a field has the wrong type; unknown fields are ignored.
@@ -31,7 +31,7 @@ struct SubscriptionFilter: Sendable, Equatable {
             guard uris.count == items.count else {
                 return nil
             }
-            resourceSubscriptions = Set(uris)
+            resourceSubscriptions = Set(uris.map { ResourceURI($0) })
         }
     }
 
@@ -71,7 +71,7 @@ struct SubscriptionFilter: Sendable, Equatable {
         if promptsListChanged { object["promptsListChanged"] = .bool(true) }
         if resourcesListChanged { object["resourcesListChanged"] = .bool(true) }
         if !resourceSubscriptions.isEmpty {
-            object["resourceSubscriptions"] = .array(resourceSubscriptions.sorted().map { .string($0) })
+            object["resourceSubscriptions"] = .array(resourceSubscriptions.map(\.text).sorted().map { .string($0) })
         }
         return .object(object)
     }

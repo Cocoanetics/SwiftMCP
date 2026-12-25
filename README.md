@@ -150,10 +150,17 @@ when set), for servers that keep their own
 credentials next to OAuth. Enable it only together with a handler that checks
 those credentials: the default handler authorizes every request.
 
+Most providers answer an introspection request only for a client of theirs. Pass its
+`clientID` and `clientSecret`: they are sent with HTTP Basic authentication, or as
+form fields if the `introspection_endpoint_auth_methods_supported` of the provider's
+metadata, passed as `introspectionAuthMethods`, name only `client_secret_post`.
+
 A provider that stalls does not hold up a request for long. If its signing keys,
 introspection answer or user info are not there completely after 5 seconds, they
 count as unavailable, and a token that cannot be validated without them is
-refused. A request the transport forwards to it (see `mode`) fails after 30 seconds.
+refused. For a provider that regularly needs longer, raise `validationTimeLimit`.
+Missing user info is fetched again with a later request, at most once a minute. A
+request the transport forwards to the provider (see `mode`) fails after 30 seconds.
 
 `mode` decides what else the transport serves. `.proxy`, the default, keeps the
 behaviour of earlier versions: the transport fronts the provider (Auth0) and
@@ -366,6 +373,20 @@ are never included, and any further field only when you name it in the transport
 `exposedRequestHeaders`. Both properties belong to the one request, not to its
 session, and are `nil` for every other transport. A tool called through the OpenAPI
 endpoints runs without a `RequestContext`.
+
+The library writes its log through [swift-log](https://github.com/apple/swift-log).
+At `trace` that log contains whole messages: the arguments and results of tools, and
+over HTTP the bodies of your own routes. Treat it as confidential. At every level the
+library leaves out the secrets it knows:
+
+- of the URL of a request, and of a URL in a header, everything from the `?` or `#` on
+- the bodies at the OAuth endpoints, and the access token a client can send in `_meta`
+- the values of `Authorization`, `Proxy-Authorization`, `Cookie` and `Set-Cookie`, and
+  of headers with `api-key`, `apikey`, `token`, `secret` or `password` in their name
+- of a session ID, all but the first eight characters, which find the lines of a session
+
+If your clients authenticate with another header, name it in the transport's
+`redactedLogHeaders`.
 
 ## Typed Client Proxy
 

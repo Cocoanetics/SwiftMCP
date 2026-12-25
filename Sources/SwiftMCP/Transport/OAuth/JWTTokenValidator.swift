@@ -37,6 +37,7 @@ public struct JWTTokenValidator: Sendable {
     ///     (default: `{expectedIssuer}/.well-known/jwks.json`)
     ///   - allowedClockSkew: Clock skew tolerance in seconds (default: 60)
     ///   - cacheValidityDuration: How long to cache JWKS (default: 1 hour)
+    ///   - jwksTimeLimit: How many seconds the issuer has to deliver its keys (default: 5)
     public init(
         expectedIssuer: String? = nil,
         expectedAudience: String? = nil,
@@ -45,7 +46,8 @@ public struct JWTTokenValidator: Sendable {
         requiredScopes: [String] = [],
         jwksURL: URL? = nil,
         allowedClockSkew: TimeInterval = 60,
-        cacheValidityDuration: TimeInterval = 3600
+        cacheValidityDuration: TimeInterval = 3600,
+        jwksTimeLimit: TimeInterval = 5
     ) {
         self.options = JWTValidationOptions(
             expectedIssuer: expectedIssuer,
@@ -55,7 +57,7 @@ public struct JWTTokenValidator: Sendable {
             expectedType: expectedType,
             requiredScopes: requiredScopes
         )
-        self.jwksCache = JWKSCache(cacheValidityDuration: cacheValidityDuration)
+        self.jwksCache = JWKSCache(cacheValidityDuration: cacheValidityDuration, fetchTimeLimit: jwksTimeLimit)
         self.jwksURL = jwksURL
     }
 
@@ -66,7 +68,8 @@ public struct JWTTokenValidator: Sendable {
     /// 2. Signature verification using JWKS (if issuer is specified)
     /// 
     /// The validation uses cached JWKS when possible to improve performance. When it has to
-    /// fetch them and the issuer has not delivered them after 5 seconds, the token is invalid.
+    /// fetch them and the issuer does not deliver them within the time limit, the token is
+    /// invalid, and so is every other one that needs them in the next 5 seconds.
     /// 
     /// - Parameter token: The JWT token to validate
     /// - Returns: true if the token is valid, false otherwise

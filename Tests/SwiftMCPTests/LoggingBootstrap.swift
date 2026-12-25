@@ -15,9 +15,9 @@ enum TestLoggingBootstrap {
             if label == "com.cocoanetics.SwiftMCP.SessionManager", let capture = sessionManagerLogCapture {
                 return CapturingLogHandler(capture: capture)
             }
-            var handler = StreamLogHandler.standardError(label: label)
-            handler.logLevel = .critical
-            return handler
+            var output = StreamLogHandler.standardError(label: label)
+            output.logLevel = .critical
+            return RecordedLogHandler(label: label, output: output)
         }
     }()
 
@@ -49,6 +49,59 @@ final class TestLogCapture: @unchecked Sendable {
         lock.withLock {
             entries.append(Entry(level: level, message: message.description))
         }
+    }
+}
+
+/// Everything the process logs while the recording runs, at any level and by any test. For
+/// loggers that no task-local capture reaches, because they are created on an event loop.
+final class TestLogRecording: @unchecked Sendable {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var running: [TestLogRecording] = []
+    private var lines: [String] = []
+
+    fileprivate static var isRunning: Bool { lock.withLock { !running.isEmpty } }
+
+    fileprivate static func append(_ line: String) {
+        lock.withLock {
+            for recording in running { recording.lines.append(line) }
+        }
+    }
+
+    /// The lines that are logged while `body` runs, with their metadata.
+    static func record(_ body: () async throws -> Void) async rethrows -> [String] {
+        TestLoggingBootstrap.install()
+        let recording = TestLogRecording()
+        lock.withLock { running.append(recording) }
+        defer { lock.withLock { running.removeAll { $0 === recording } } }
+        try await body()
+        return lock.withLock { recording.lines }
+    }
+}
+
+/// Writes critical messages to standard error, and all messages to the recordings that run.
+private struct RecordedLogHandler: LogHandler {
+    let label: String
+    var output: StreamLogHandler
+
+    var logLevel: Logger.Level {
+        get { TestLogRecording.isRunning ? .trace : output.logLevel }
+        set { output.logLevel = newValue }
+    }
+
+    var metadata: Logger.Metadata {
+        get { output.metadata }
+        set { output.metadata = newValue }
+    }
+
+    subscript(metadataKey key: String) -> Logger.Metadata.Value? {
+        get { output[metadataKey: key] }
+        set { output[metadataKey: key] = newValue }
+    }
+
+    func log(event: LogEvent) {
+        let details = metadata.merging(event.metadata ?? [:]) { $1 }
+        TestLogRecording.append("\(event.level) \(label): \(event.message) \(details)")
+        if event.level >= output.logLevel { output.log(event: event) }
     }
 }
 

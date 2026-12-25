@@ -57,6 +57,9 @@ public actor Session {
     /// The subject OAuth validation named for `accessToken`, such as an introspected opaque token's `sub`.
     internal var accessTokenSubject: String?
 
+    /// While the issuer owes an answer to the request for `userInfo`: the token, and when to ask again.
+    internal var userInfoRetry: (token: String, date: Date)?
+
     /// The kernel-reported identity of the client process, for a session that
     /// came over a ``UnixSocketTransport``; `nil` for every other transport.
     ///
@@ -91,10 +94,14 @@ public actor Session {
     public var hasReceivedInitializeRequest: Bool = false
 
     /// URIs that this session has subscribed to for resource-updated notifications.
-    internal var subscribedResourceURIs: Set<String> = []
+    internal var subscribedResourceURIs: Set<ResourceURI> = []
 
     /// Modern `subscriptions/listen` on a line transport; see `Session+Listen.swift`.
     internal var lineListen: LineListenSubscription?
+
+    /// How many subscription requests the server did not pass on to SwiftMCP's own dispatch, or
+    /// `nil` while that has answered nothing; see `Session+Subscriptions.swift`.
+    internal var subscriptionsKeptByServer: Int?
 
     /// Cancellation hooks for the requests currently being processed on this
     /// session, keyed by JSON-RPC id. Fired by `notifications/cancelled`.
@@ -233,9 +240,6 @@ public actor Session {
         self.accessTokenExpiry = date
     }
 
-    /// Update the subject OAuth validation named for the stored access token.
-    internal func setAccessTokenSubject(_ subject: String?) { self.accessTokenSubject = subject }
-
     /// Update the associated transport (weak reference) for this session.
     public func setTransport(_ transport: (any Transport)?) {
         self.transport = transport
@@ -251,11 +255,6 @@ public actor Session {
     /// Update the userInfo stored for this session.
     public func setUserInfo(_ info: UserInfo?) {
         self.userInfo = info
-    }
-
-    /// Update the minimum log level for this session.
-    public func setMinimumLogLevel(_ level: LogLevel) {
-        self.minimumLogLevel = level
     }
 
     /// Update the ID token stored for this session.

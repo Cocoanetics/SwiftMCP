@@ -67,17 +67,17 @@ extension SessionManager {
     /// push (the zombie-session incident).
     func broadcastResourceUpdated(uri: URL) async {
         await cleanupExpiredState()
-        let uriString = uri.absoluteString
+        let resource = ResourceURI(uri.absoluteString)
         for session in sessions.values {
             guard await unexpiredSession(id: session.id) === session else { continue }
-            guard await session.isSubscribedToResource(uri: uriString) else { continue }
+            guard await session.isSubscribed(to: resource) else { continue }
             let delivered = await deliverResourceUpdated(uri: uri, to: session)
-            recordResourceUpdatedOutcome(delivered: delivered, sessionID: session.id, uri: uriString)
+            recordResourceUpdatedOutcome(delivered: delivered, sessionID: session.id, uri: resource.text)
         }
         await deliverToListeners(
             method: "notifications/resources/updated",
-            params: ["uri": .string(uriString)]
-        ) { $0.resourceSubscriptions.contains(uriString) }
+            params: ["uri": .string(resource.text)]
+        ) { $0.resourceSubscriptions.contains(resource) }
     }
 
     /// Deliver through the session's own transport, reporting whether it went
@@ -113,14 +113,14 @@ extension SessionManager {
 
         if delivered {
             if sessionsWithUndeliverableBroadcast.remove(sessionID) != nil {
-                logger.info("resource-updated delivery recovered for session \(sessionID)")
+                logger.info("resource-updated delivery recovered for session \(sessionID.abbreviated)")
             }
             return
         }
 
         undeliverableBroadcastCount += 1
         if sessionsWithUndeliverableBroadcast.insert(sessionID).inserted {
-            let details = "resource-updated for \(uri) dropped: session \(sessionID) is subscribed"
+            let details = "resource-updated for \(uri) dropped: session \(sessionID.abbreviated) is subscribed"
                 + " but is unreachable; dropping until its transport can deliver again"
             logger.warning("\(details)")
         }
@@ -145,7 +145,7 @@ extension SessionManager {
         }
 
         guard let primaryStreamID = await primaryGeneralStreamID(for: sessionID) else {
-            logger.debug("No primary general stream for session \(sessionID); SSE message not routed")
+            logger.debug("No primary general stream for session \(sessionID.abbreviated); SSE message not routed")
             return false
         }
 

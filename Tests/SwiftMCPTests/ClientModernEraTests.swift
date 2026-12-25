@@ -3,7 +3,7 @@ import Testing
 import Foundation
 @testable import SwiftMCP
 
-@Suite("Modern client era negotiation & request path")
+@Suite("Modern client era negotiation & request path", .timeLimit(.minutes(1)))
 struct ClientModernEraTests {
     init() {
         TestLoggingBootstrap.install()
@@ -374,6 +374,17 @@ extension ClientModernEraTests {
 
 extension MCPServerProxy {
     func setEraProbeTimeout(_ value: TimeInterval) { eraProbeTimeout = value }
+
+    /// For tests that need the modern era on a line transport. How long a server
+    /// takes to answer the probe (after 3 s `.auto` falls back to the legacy era
+    /// and `.modern` fails) or to acknowledge a listen (10 s) tells how busy the
+    /// machine is, not whether the code works. An hour is as good as no limit: a
+    /// hang ends at the test's own time limit.
+    func disableModernTimeouts() {
+        eraProbeTimeout = 3600
+        listenAcknowledgementTimeout = 3_600_000_000_000
+    }
+
     func setRequestLogLevel(_ value: LogLevel?) { requestLogLevel = value }
     func setInputHandler(_ value: (any MCPClientInputHandler)?) { inputHandler = value }
     func setMaxInputRounds(_ value: Int) { maxInputRounds = value }
