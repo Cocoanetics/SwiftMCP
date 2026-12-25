@@ -153,8 +153,9 @@ extension HTTPSSETransport {
 		proxyRequest.httpMethod = request.method.rawValue
 		logger.info("Proxying to: \(targetURL.absoluteString.redactedURL)")
 
-		// Copy headers, excluding hop-by-hop and forwarding headers
-		for field in request.headerFields {
+		// Copy headers, excluding hop-by-hop and forwarding headers, and the client's session here,
+		// which is none of the issuer's business
+		for field in request.headerFields where field.name != .mcpSessionID {
 			let lowercaseName = field.name.canonicalName
 			if lowercaseName != "host" &&
 			   lowercaseName != "content-length" &&

@@ -42,7 +42,9 @@ public struct OAuthConfiguration: Sendable {
     public let authorizationEndpoint: URL
     /// The OAuth token endpoint.
     public let tokenEndpoint: URL
-    /// Optional token introspection endpoint.
+    /// Optional token introspection endpoint. Every token is introspected there, also a JWT.
+    /// ``init(issuer:audience:clientID:clientSecret:transparentProxy:validationTimeLimit:)``,
+    /// which takes it from the issuer's metadata, has an exception from that.
     public let introspectionEndpoint: URL?
     /// Optional JWKS endpoint for validating JWTs when no introspection endpoint is available.
     /// Without it the keys are read from `{issuer}/.well-known/jwks.json`.
@@ -108,8 +110,10 @@ public struct OAuthConfiguration: Sendable {
     /// The JWT validator used when there is neither a custom validator nor an
     /// introspection endpoint. It needs an audience (``audience`` or ``resource``):
     /// without one every token is denied, since a token issued by ``issuer`` for any
-    /// other API would otherwise be accepted.
-    internal let jwtValidator: JWTTokenValidator?
+    /// other API would otherwise be accepted. With an introspection endpoint there is one
+    /// only after ``checkJWTsWithIssuerKeys()``.
+    internal private(set) var jwtValidator: JWTTokenValidator?
+    internal let introspectionWarnings = IntrospectionWarnings()
 
     public init(
         issuer: URL,
@@ -153,19 +157,23 @@ public struct OAuthConfiguration: Sendable {
         self.scopesSupported = scopesSupported
         self.fallsBackToAuthorizationHandler = fallsBackToAuthorizationHandler
         self.tokenValidator = tokenValidator
-        if tokenValidator == nil, introspectionEndpoint == nil,
-           let expectedAudience = audience ?? resource?.absoluteString {
-            self.jwtValidator = JWTTokenValidator(
-                expectedIssuer: issuer.absoluteString,
-                expectedAudience: expectedAudience,
-                expectedType: expectedTokenType,
-                requiredScopes: requiredScopes,
-                jwksURL: jwksEndpoint,
-                jwksTimeLimit: validationTimeLimit
-            )
-        } else {
-            self.jwtValidator = nil
+        if tokenValidator == nil, introspectionEndpoint == nil {
+            checkJWTsWithIssuerKeys()
         }
+    }
+
+    /// From now on, the issuer's keys decide about the JWTs that they can verify, also if there
+    /// is an ``introspectionEndpoint``. Without an audience this changes nothing.
+    internal mutating func checkJWTsWithIssuerKeys() {
+        guard let expectedAudience else { return }
+        jwtValidator = JWTTokenValidator(
+            expectedIssuer: issuer.absoluteString,
+            expectedAudience: expectedAudience,
+            expectedType: expectedTokenType,
+            requiredScopes: requiredScopes,
+            jwksURL: jwksEndpoint,
+            jwksTimeLimit: validationTimeLimit
+        )
     }
 
     /// The audience tokens must carry: ``audience``, else ``resource``.
@@ -199,6 +207,9 @@ public struct OAuthConfiguration: Sendable {
         }
 
         if let introspectionEndpoint {
+            if let jwtValidator, jwtValidator.canVerify(token) {
+                return TokenValidation(isValid: await jwtValidator.validate(token), subject: nil)
+            }
             return await introspect(token, at: introspectionEndpoint)
         }
 

@@ -119,6 +119,32 @@ struct HTTPLoggerRedactionTests {
         #expect(connection.log == [LogLine(.trace, "POST \(logged) HTTP/1.1\nX-Original-URI: \(logged)\n\n")])
     }
 
+    @Test("The stream of another route is logged in one piece, because its parts can split a token", arguments: [
+        ("GET", "/events"), ("GET", "/mcp/events"), ("POST", "/mcp/events")
+    ])
+    func eventsOfOtherRoute(method: String, target: String) throws {
+        let connection = LoggedConnection(level: .trace)
+        defer { connection.close() }
+
+        try connection.receive(HTTPMethod(rawValue: method), target)
+        try connection.send(headers: ["Content-Type": "text/event-stream"], body: [
+            #"data: {"accessToken":"sec"#, "ret\"}\n\n"
+        ])
+
+        #expect(connection.log == [
+            LogLine(.trace, "\(method) \(target) HTTP/1.1\n\n"),
+            LogLine(.trace, """
+                HTTP/1.1 200 OK
+                Content-Type: text/event-stream
+
+                data: {"accessToken":"<redacted>"}
+
+
+
+                """)
+        ])
+    }
+
     @Test("The access token that a message carries is left out, even if it arrives in two parts", arguments: [
         "accessToken", #"access\u0054oken"#, #"\u0061\u0063\u0063\u0065\u0073\u0073\u0054\u006f\u006B\u0065\u006e"#
     ])

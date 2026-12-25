@@ -8,6 +8,7 @@
 //
 
 #if Server
+import Foundation
 import HTTPTypes
 import Logging
 import NIOCore
@@ -182,8 +183,55 @@ struct HTTPLoggerTests {
             LogLine(.info, "Connection Established:\nHTTP/1.1 200 OK\nContent-Type: Text/Event-Stream; q=1\n\n"),
             LogLine(.trace, "SSE: data: 1\n\n"),
             LogLine(.trace, "POST /mcp HTTP/1.1\n\n{}\n"),
-            LogLine(.trace, "HTTP/1.1 200 OK\nContent-Type: text/event-stream\n\ndata: 2\n\ndata: 3\n\n\n")
+            LogLine(.trace, "HTTP/1.1 200 OK\nContent-Type: text/event-stream\n\n"),
+            LogLine(.trace, "SSE: data: 2\n\n"),
+            LogLine(.trace, "SSE: data: 3\n\n")
         ])
+    }
+
+    @Test("A stream that answers a POST is logged event by event, and none of it is kept")
+    func streamAnsweringPost() throws {
+        let connection = LoggedConnection(level: .trace)
+        defer { connection.close() }
+
+        try connection.receive(.POST, "/mcp", body: ["{}"])
+        let headers: HTTPHeaders = ["Content-Type": "text/event-stream"]
+        try connection.send(.head(.init(version: .http1_1, status: .ok, headers: headers)))
+        for number in 1...100 {
+            try connection.send(.body(.byteBuffer(ByteBuffer(string: "data: \(number)\n\n"))))
+            try #require(connection.log.last == LogLine(.trace, "SSE: data: \(number)\n\n"))
+            try #require(connection.keptBytes == 0)
+        }
+    }
+
+    @Test("A body is kept and logged up to the limit, and beyond it only its size")
+    func longBodies() throws {
+        let connection = LoggedConnection(level: .trace)
+        defer { connection.close() }
+        let limit = HTTPLogger.LoggedBody.limit
+        let quarter = ByteBuffer(repeating: UInt8(ascii: "x"), count: limit / 4)
+
+        for quarters in [4, 5, 40] {
+            try connection.receive(.head(.init(version: .http1_1, method: .POST, uri: "/files")))
+            for _ in 1...quarters {
+                try connection.receive(.body(quarter))
+                try #require(connection.keptBytes <= limit)
+            }
+            try connection.receive(.end(nil))
+            try connection.send(.head(.init(version: .http1_1, status: .ok)))
+            for _ in 1...quarters {
+                try connection.send(.body(.byteBuffer(quarter)))
+                try #require(connection.keptBytes <= limit)
+            }
+            try connection.send(.end(nil))
+        }
+
+        let bodies = connection.log.compactMap { $0.message.components(separatedBy: "\n\n").last }
+        // Of a logged text only the length, because a failure with megabytes takes minutes to report.
+        #expect(bodies.map { $0.utf8.count > 100 ? "\($0.utf8.count - 1) bytes" : $0 }
+            == ["\(limit) bytes", "\(limit) bytes"] + [5, 5, 40, 40].map {
+                "[\($0 * limit / 4) bytes left out, the log takes up to \(limit)]\n"
+            })
     }
 
     @Test("A character that is split between two parts of a body is logged whole")
@@ -223,13 +271,20 @@ final class LoggedConnection {
     /// How many parts of a body were copied for the log.
     let copies = HTTPTransportBox(0)
     private let lines = HTTPTransportBox<[LogLine]>([])
+    private let handler: HTTPLogger
     private let channel: EmbeddedChannel
 
     var log: [LogLine] { lines.value }
 
+    /// How many bytes of bodies the logger holds in memory.
+    var keptBytes: Int {
+        [handler.currentRequestBody, handler.currentResponseBody].flatMap { $0.parts ?? [] }
+            .reduce(0) { $0 + $1.readableBytes }
+    }
+
     init(level initialLevel: Logger.Level, redactedHeaders: Set<HTTPField.Name> = []) {
         level = HTTPTransportBox(initialLevel)
-        let handler = HTTPLogger(redactedHeaders: redactedHeaders, copyText: { [copies] buffer in
+        handler = HTTPLogger(redactedHeaders: redactedHeaders, copyText: { [copies] buffer in
             copies.modify { $0 += 1 }
             return String(buffer: buffer)
         })
