@@ -248,12 +248,12 @@ internal final class KeepAliveTestServer: @unchecked Sendable {
         while let (wantsClose, bodyText) = readRequest(from: client) {
             if trickleHeaders {
                 guard sendBytes(Array("HTTP/1.1 200 OK\r\n".utf8), to: client) else { return }
-                // Complete header lines keep arriving below the idle timeout, but
-                // the response head takes three seconds to finish.
-                for index in 0..<150 {
-                    guard sendBytes(Array("X-Trickle-\(index): yes\r\n".utf8), to: client) else { return }
+                // Complete header lines keep arriving below the idle timeout, and the head
+                // never ends: only the client's own limit can end the request.
+                while sendBytes(Array("X-Trickle: yes\r\n".utf8), to: client) {
                     Thread.sleep(forTimeInterval: 0.02)
                 }
+                return
             }
             let replyBody = "conn=\(connectionNumber):\(bodyText)"
             let connectionHeader = wantsClose ? "close" : "keep-alive"
@@ -261,8 +261,7 @@ internal final class KeepAliveTestServer: @unchecked Sendable {
                 HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: \(replyBody.utf8.count)\r\n\
                 Connection: \(connectionHeader)\r\n\r\n\(replyBody)
                 """
-            let answer = trickleHeaders ? "Content-Length: 0\r\n\r\n" : response
-            guard sendBytes(Array(answer.utf8), to: client), !wantsClose else { return }
+            guard sendBytes(Array(response.utf8), to: client), !wantsClose else { return }
         }
     }
 
