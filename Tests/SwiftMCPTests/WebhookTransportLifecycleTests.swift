@@ -256,5 +256,30 @@ struct WebhookTransportLifecycleTests {
         #expect(await HTTPTransportTestHelpers.waitForCondition { WebhookFoundationSession.inFlightCount == 0 })
         #endif
     }
+
+    @Test("Requests one after another all get through to a SwiftMCP server")
+    func webhookSequentialRequestsToSwiftMCP() async throws {
+        let server = HTTPSSETransport(host: "127.0.0.1", port: 0)
+        server.addRoute(.post, "/hook", handler: { HTTPRouteResponse<Data?>(status: .ok, body: $0.body ?? nil) })
+        try await server.start()
+        let url = URL(string: "http://127.0.0.1:\(server.port)/hook")!
+        let transport = URLSessionWebhookTransport()
+
+        do {
+            for number in 0..<4 {
+                let body = Data("\(number)".utf8)
+                let delivery = try await transport.post(url: url, headers: [:], body: body, timeout: 20)
+                #expect(delivery.statusCode == 200)
+                let verification = try await transport.post(
+                    url: url, headers: [:], body: body, timeout: 20, maxResponseBytes: 100
+                )
+                #expect(verification.body == body)
+            }
+            try await server.stop()
+        } catch {
+            try? await server.stop()
+            throw error
+        }
+    }
 }
 #endif
