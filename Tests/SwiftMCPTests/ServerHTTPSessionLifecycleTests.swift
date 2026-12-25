@@ -21,6 +21,8 @@ import Musl
 import Android
 #elseif canImport(Bionic)
 import Bionic
+#elseif os(Windows)
+import WinSDK
 #else
 import Darwin
 #endif
@@ -182,21 +184,21 @@ struct ServerHTTPSessionLifecycleTests {
 /// client closes it or asks for that with `Connection: close`.
 internal final class KeepAliveTestServer: @unchecked Sendable {
     let port: Int
-    private let listenFD: Int32
+    private let listener: LoopbackSocket
     private let trickleHeaders: Bool
     private let lock = NSLock()
     private var accepted = 0
     private var active = 0
     private var stopped = false
-    private var clientFDs: [Int32] = []
+    private var clients: [LoopbackSocket] = []
 
     var acceptedConnections: Int { lock.withLock { accepted } }
     var activeConnections: Int { lock.withLock { active } }
 
     init(trickleHeaders: Bool = false) throws {
         self.trickleHeaders = trickleHeaders
-        (listenFD, port) = try bindLoopbackSocket()
-        guard listen(listenFD, 64) == 0 else { close(listenFD); throw POSIXError(.EADDRINUSE) }
+        (listener, port) = try bindLoopbackSocket()
+        guard listen(listener, 64) == 0 else { closeSocket(listener); throw POSIXError(.EADDRINUSE) }
         // The threads that it starts inherit the block.
         POSIXSignalShield.withSIGPIPEBlockedForNewThreads {
             Thread.detachNewThread { [self] in acceptLoop() }
@@ -208,50 +210,49 @@ internal final class KeepAliveTestServer: @unchecked Sendable {
             guard !stopped else { return }
             stopped = true
             // Under the lock, because a connection's thread takes it off the list before closing it.
-            clientFDs.forEach { shutdown($0, Int32(SHUT_RDWR)) }
-            stopListening(on: listenFD)
+            clients.forEach { shutDownSocket($0) }
+            stopListening(on: listener)
         }
     }
 
     private func acceptLoop() {
-        defer { close(listenFD) }
+        defer { closeSocket(listener) }
         while !lock.withLock({ stopped }) {
-            let clientFD = accept(listenFD, nil, nil)
-            guard clientFD >= 0 else { continue }
+            guard let client = acceptConnection(on: listener) else { continue }
             #if canImport(Darwin)
             // A client may leave in the middle of an answer. Without this the next write
             // ends the whole test process; on Linux and Android the thread blocks the signal.
             var noSignal: Int32 = 1
-            setsockopt(clientFD, SOL_SOCKET, SO_NOSIGPIPE, &noSignal, socklen_t(MemoryLayout<Int32>.size))
+            setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &noSignal, socklen_t(MemoryLayout<Int32>.size))
             #endif
             let connectionNumber: Int? = lock.withLock {
                 guard !stopped else { return nil }
                 accepted += 1
                 active += 1
-                clientFDs.append(clientFD)
+                clients.append(client)
                 return accepted
             }
-            guard let connectionNumber else { close(clientFD); return }
-            Thread.detachNewThread { [self] in serve(clientFD, connectionNumber: connectionNumber) }
+            guard let connectionNumber else { closeSocket(client); return }
+            Thread.detachNewThread { [self] in serve(client, connectionNumber: connectionNumber) }
         }
     }
 
-    private func serve(_ clientFD: Int32, connectionNumber: Int) {
+    private func serve(_ client: LoopbackSocket, connectionNumber: Int) {
         defer {
             lock.withLock {
                 active -= 1
-                clientFDs.removeAll { $0 == clientFD }
+                clients.removeAll { $0 == client }
             }
-            close(clientFD)
+            closeSocket(client)
         }
-        while let (wantsClose, bodyText) = readRequest(from: clientFD) {
+        while let (wantsClose, bodyText) = readRequest(from: client) {
             if trickleHeaders {
-                guard writeAll("HTTP/1.1 200 OK\r\n", to: clientFD) else { return }
+                guard sendBytes(Array("HTTP/1.1 200 OK\r\n".utf8), to: client) else { return }
                 // Complete header lines keep arriving below the idle timeout, but
                 // the response head takes three seconds to finish.
                 for index in 0..<150 {
-                    guard writeAll("X-Trickle-\(index): yes\r\n", to: clientFD) else { return }
-                    usleep(20_000)
+                    guard sendBytes(Array("X-Trickle-\(index): yes\r\n".utf8), to: client) else { return }
+                    Thread.sleep(forTimeInterval: 0.02)
                 }
             }
             let replyBody = "conn=\(connectionNumber):\(bodyText)"
@@ -261,16 +262,16 @@ internal final class KeepAliveTestServer: @unchecked Sendable {
                 Connection: \(connectionHeader)\r\n\r\n\(replyBody)
                 """
             let answer = trickleHeaders ? "Content-Length: 0\r\n\r\n" : response
-            guard writeAll(answer, to: clientFD), !wantsClose else { return }
+            guard sendBytes(Array(answer.utf8), to: client), !wantsClose else { return }
         }
     }
 
-    private func readRequest(from clientFD: Int32) -> (wantsClose: Bool, bodyText: String)? {
+    private func readRequest(from client: LoopbackSocket) -> (wantsClose: Bool, bodyText: String)? {
         var buffer = [UInt8](repeating: 0, count: 4096)
         let separator = Data("\r\n\r\n".utf8)
         var data = Data()
         while data.range(of: separator) == nil {
-            let count = read(clientFD, &buffer, buffer.count)
+            let count = receiveBytes(from: client, into: &buffer)
             guard count > 0 else { return nil }
             data.append(contentsOf: buffer[0..<count])
         }
@@ -279,7 +280,7 @@ internal final class KeepAliveTestServer: @unchecked Sendable {
         var body = Data(data[split.upperBound...])
         let expected = Int(headers["content-length"] ?? "") ?? 0
         while body.count < expected {
-            let count = read(clientFD, &buffer, buffer.count)
+            let count = receiveBytes(from: client, into: &buffer)
             guard count > 0 else { return nil }
             body.append(contentsOf: buffer[0..<count])
         }
@@ -297,17 +298,6 @@ internal final class KeepAliveTestServer: @unchecked Sendable {
             headers[line[..<colon].lowercased()] = value
         }
         return headers
-    }
-
-    private func writeAll(_ text: String, to clientFD: Int32) -> Bool {
-        let bytes = Array(text.utf8)
-        var offset = 0
-        while offset < bytes.count {
-            let written = bytes[offset...].withUnsafeBytes { write(clientFD, $0.baseAddress, $0.count) }
-            guard written > 0 else { return false }
-            offset += written
-        }
-        return true
     }
 }
 #endif

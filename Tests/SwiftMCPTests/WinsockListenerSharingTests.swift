@@ -3,10 +3,9 @@
 //  SwiftMCP
 //
 //  The Winsock rules `NIOHTTPServerAdapter` relies on when it leaves
-//  `SO_REUSEADDR` off its Windows listeners. They need no swift-nio, so they run
-//  in the part of the Windows CI job that has to pass, which the server tests
-//  don't reach (#429). Once they do, `HTTPTransportBindFailureTests` covers the
-//  same rules through the adapter.
+//  `SO_REUSEADDR` off its Windows listeners. They need no swift-nio, so they
+//  also run without the `Server` trait. `HTTPTransportBindFailureTests` covers
+//  the same rules through the adapter.
 //
 
 #if os(Windows)
@@ -59,7 +58,7 @@ private struct WinsockError: Error, Equatable {
 }
 
 /// Winsock has to be started once per process; it stays up until the process ends.
-private let winsockStartup: Int32 = {
+let winsockStartup: Int32 = {
     var data = WSADATA()
     return WSAStartup(0x0202, &data)
 }()

@@ -14,13 +14,6 @@ import Foundation
 // Re-exports FoundationNetworking where Foundation lacks URLSession (Linux,
 // Android); `RequestChurn` below is compiled on every platform.
 import SwiftCross
-#if canImport(Glibc)
-import Glibc
-#elseif canImport(Musl)
-import Musl
-#elseif canImport(Android)
-import Android
-#endif
 @testable import SwiftMCP
 
 @Suite("HTTP transport lifecycle", .serialized)
@@ -284,13 +277,6 @@ private final class RequestChurn: @unchecked Sendable {
     }
 }
 
-/// `SOCK_STREAM` is an enum case on glibc and a plain `Int32` elsewhere.
-#if os(Linux) && !canImport(Musl)
-private let streamSocketType = Int32(SOCK_STREAM.rawValue)
-#else
-private let streamSocketType = SOCK_STREAM
-#endif
-
 /// Opens and closes TCP connections to a loopback port from plain threads
 /// (blocking socket calls stay off the cooperative pool) until stopped.
 ///
@@ -334,19 +320,9 @@ private final class ConnectionChurn: @unchecked Sendable {
     /// One blocking connect to 127.0.0.1:`port`; `true` when the handshake
     /// completed, i.e. a listener accepted it.
     static func connectOnce(port: Int) -> Bool {
-        let descriptor = socket(AF_INET, streamSocketType, 0)
-        guard descriptor >= 0 else { return false }
-        defer { close(descriptor) }
-        var address = sockaddr_in()
-        address.sin_family = sa_family_t(AF_INET)
-        address.sin_port = in_port_t(port).bigEndian
-        address.sin_addr.s_addr = inet_addr("127.0.0.1")
-        let result = withUnsafePointer(to: &address) { pointer in
-            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                connect(descriptor, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
-            }
-        }
-        return result == 0
+        guard let socket = try? openStreamSocket() else { return false }
+        defer { closeSocket(socket) }
+        return connectToLoopback(socket, port: port)
     }
 }
 #endif
