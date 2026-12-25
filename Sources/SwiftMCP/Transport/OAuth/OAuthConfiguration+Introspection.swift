@@ -52,9 +52,10 @@ extension OAuthConfiguration {
     }
 }
 
-private extension String {
-    /// This text as a value in an `application/x-www-form-urlencoded` body. Everything but the
-    /// unreserved characters is encoded: a `+` would arrive as a space, a `&` ends the value.
+extension String {
+    /// This text as a value in an `application/x-www-form-urlencoded` body or in a query.
+    /// Everything but the unreserved characters is encoded: a `+` would arrive as a space, a
+    /// `&` ends the value.
     var formURLEncoded: String {
         addingPercentEncoding(withAllowedCharacters: .formUnreserved) ?? ""
     }
