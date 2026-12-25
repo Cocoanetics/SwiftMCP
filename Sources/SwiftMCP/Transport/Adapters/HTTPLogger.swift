@@ -61,19 +61,20 @@ final class HTTPLogger: ChannelDuplexHandler, @unchecked Sendable {
     /// Whether the current response is a stream of MCP messages.
     private var isEventStream = false
 
-    private let redactedHeaders: Set<HTTPField.Name>
+    private let redactedHeaders: () -> Set<HTTPField.Name>
     private let copyText: (ByteBuffer) -> String
 
     /// - Parameters:
     ///   - redactedHeaders: Headers whose values are left out, besides those that carry
-    ///     credentials by their definition or by their name.
+    ///     credentials by their definition or by their name. Asked for with every message, so
+    ///     that a name added at run time counts on the connections that are already open.
     ///   - copyText: Copies a body, or an event of a stream, for the log. A test can count
     ///     the copies here.
     init(
-        redactedHeaders: Set<HTTPField.Name> = [],
+        redactedHeaders: @escaping () -> Set<HTTPField.Name> = { [] },
         copyText: @escaping (ByteBuffer) -> String = { String(buffer: $0) }
     ) {
-        self.redactedHeaders = redactedHeaders.union(HTTPField.Name.credentials)
+        self.redactedHeaders = redactedHeaders
         self.copyText = copyText
     }
 
@@ -179,9 +180,10 @@ final class HTTPLogger: ChannelDuplexHandler, @unchecked Sendable {
 
     /// The header lines and the empty line after them.
     private func text(_ headers: HTTPHeaders) -> String {
+        let redacted = redactedHeaders().union(HTTPField.Name.credentials)
         var lines = ""
         for (name, value) in headers {
-            lines += "\(name): \(text(value, of: name))\n"
+            lines += "\(name): \(text(value, of: name, redacting: redacted))\n"
         }
         return lines + "\n"
     }
@@ -189,10 +191,10 @@ final class HTTPLogger: ChannelDuplexHandler, @unchecked Sendable {
     /// Of a header that authenticates a client the log shows only that it was there, of a
     /// session ID the start, and of any other value nothing after a `?` or `#`. The value can be
     /// a URL without looking like one, as `app:/callback?code=…` or `login?state=…` in `Location`.
-    private func text(_ value: String, of header: String) -> String {
+    private func text(_ value: String, of header: String, redacting redacted: Set<HTTPField.Name>) -> String {
         guard let name = HTTPField.Name(header) else { return .redacted }
         if name == .mcpSessionID, let sessionID = UUID(uuidString: value) { return sessionID.abbreviated }
-        return name.soundsSecret || redactedHeaders.contains(name) ? .redacted : value.redactedURL
+        return name.soundsSecret || redacted.contains(name) ? .redacted : value.redactedURL
     }
 
     private func text(_ body: LoggedBody) -> String {

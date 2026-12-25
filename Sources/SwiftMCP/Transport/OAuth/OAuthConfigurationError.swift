@@ -13,7 +13,7 @@ public struct JSONOAuthConfiguration: Codable, Sendable {
     public let introspectionEndpoint: String?
     /// Optional JWKS endpoint for validating JWTs when no introspection endpoint is available.
     public let jwksEndpoint: String?
-    /// Expected audience ("aud" claim) for JWT validation.
+    /// Expected audience ("aud" claim) for JWT and introspection validation.
     public let audience: String?
     /// Optional client identifier for introspection requests.
     public let clientID: String?

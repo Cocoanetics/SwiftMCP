@@ -42,6 +42,31 @@ struct HTTPLoggerRedactionTests {
         ])
     }
 
+    @Test("A header that is named while a connection is open is left out from the next message on")
+    func headerNamedAtRunTime() throws {
+        let connection = LoggedConnection(level: .trace)
+        defer { connection.close() }
+        let events: HTTPHeaders = ["Content-Type": "text/event-stream", "X-Badge": "secret"]
+
+        try connection.receive(.GET, "/mcp", headers: ["X-Badge": "7"])
+        connection.redactedHeaders.value = [HTTPField.Name("x-badge")!]
+        try connection.send(headers: events)
+        try connection.receive(.POST, "/mcp", headers: ["X-Badge": "secret"])
+
+        #expect(connection.log == [
+            LogLine(.trace, "GET /mcp HTTP/1.1\nX-Badge: 7\n\n"),
+            LogLine(.info, """
+                Connection Established:
+                HTTP/1.1 200 OK
+                Content-Type: text/event-stream
+                X-Badge: <redacted>
+
+
+                """),
+            LogLine(.trace, "POST /mcp HTTP/1.1\nX-Badge: <redacted>\n\n")
+        ])
+    }
+
     @Test("A session ID is logged by its first eight characters, a URL without its query")
     func sessionsAndURLs() throws {
         let connection = LoggedConnection(level: .trace)

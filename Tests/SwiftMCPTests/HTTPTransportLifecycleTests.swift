@@ -36,23 +36,32 @@ struct HTTPTransportLifecycleTests {
 
     @Test("A failed bind leaves the transport stoppable and restartable")
     func failedBindLeavesTransportRestartable() async throws {
-        let occupant = HTTPSSETransport(server: Calculator(), host: "127.0.0.1", port: 0)
-        try await occupant.start()
-        let occupiedPort = occupant.port
+        // A test that runs beside this one can take the port between the stop and the restart. That can
+        // happen once or twice, a transport that cannot restart fails every time.
+        for attempt in 1... {
+            let occupant = HTTPSSETransport(server: Calculator(), host: "127.0.0.1", port: 0)
+            try await occupant.start()
+            let occupiedPort = occupant.port
 
-        let transport = HTTPSSETransport(server: Calculator(), host: "127.0.0.1", port: occupiedPort)
-        await #expect(throws: (any Error).self) {
-            try await transport.start()
+            let transport = HTTPSSETransport(server: Calculator(), host: "127.0.0.1", port: occupiedPort)
+            await #expect(throws: (any Error).self) {
+                try await transport.start()
+            }
+
+            // Nothing bound, so stop() must be safe...
+            try await transport.stop()
+
+            // ...and once the port frees up, the same instance can start.
+            try await occupant.stop()
+            do {
+                try await transport.start()
+            } catch TransportError.bindingFailed(_) where attempt < 5 {
+                continue
+            }
+            #expect(transport.port == occupiedPort)
+            try await transport.stop()
+            return
         }
-
-        // Nothing bound, so stop() must be safe...
-        try await transport.stop()
-
-        // ...and once the port frees up, the same instance can start.
-        try await occupant.stop()
-        try await transport.start()
-        #expect(transport.port == occupiedPort)
-        try await transport.stop()
     }
 
     /// Regression for a shutdown race between the listener and the event loops.

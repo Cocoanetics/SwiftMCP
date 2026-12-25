@@ -3,7 +3,7 @@
 //  SwiftMCP
 //
 //  How the library logs what would let a reader of the log act as a client: session IDs,
-//  URLs, and messages with an access token in them.
+//  URLs, errors that name a URL, and messages with an access token in them.
 //
 
 import Foundation
@@ -19,12 +19,16 @@ extension String {
     static let redacted = "<redacted>"
 
     /// This URL or request target as the log shows it: without its query and fragment,
-    /// which can hold an authorization code, a token or an API key, and with the session ID
-    /// in the path of a legacy message endpoint abbreviated. The query of a URL within the
-    /// path, where its `?` is percent-encoded, goes as well.
+    /// which can hold an authorization code, a token or an API key, without a user name and
+    /// password, and with the session ID in the path of a legacy message endpoint abbreviated.
+    /// The same parts of a URL within the path, where they are percent-encoded, go as well.
     var redactedURL: String {
-        abbreviatingMessageEndpoint.replacingOccurrences(
-            of: "(?s)([?#]|%3[Ff]|%23).*", with: "$1" + .redacted, options: .regularExpression)
+        abbreviatingMessageEndpoint
+            .replacingOccurrences(
+                of: "(?s)([?#]|%3[Ff]|%23).*", with: "$1" + .redacted, options: .regularExpression)
+            .replacingOccurrences(of: #"//[^/\s]*@"#, with: "//", options: .regularExpression)
+            .replacingOccurrences(
+                of: #"(%2[Ff]%2[Ff])(?:(?!%2[Ff])[^/\s])*(?:@|%40)"#, with: "$1", options: .regularExpression)
     }
 
     /// This text of a JSON-RPC message or an SSE event as the log shows it: without the
@@ -39,6 +43,20 @@ extension String {
             options: .regularExpression)
     }
 
+    /// The session ID that another server chose, as the log shows it: its first eight characters,
+    /// or nothing if these would be more than half of it.
+    var abbreviatedSessionID: String {
+        UUID(uuidString: self) != nil || count >= 16 ? String(prefix(8)) : .redacted
+    }
+
+    /// This text with each of `sessionIDs` as the log shows it.
+    func abbreviating(sessionIDs: String?...) -> String {
+        sessionIDs.compactMap(\.self).reduce(self) { text, sessionID in
+            text.replacingOccurrences(
+                of: sessionID, with: sessionID.abbreviatedSessionID, options: .caseInsensitive)
+        }
+    }
+
     /// Matches `accessToken` as a key in JSON. There each character can also be written as an
     /// escape, such as `\u0054` for the `T`.
     private static let accessTokenKey = "accessToken".unicodeScalars
@@ -51,5 +69,19 @@ extension String {
         return replacingOccurrences(
             of: "(\(slash)messages\(slash)+\(digit){8})\(hyphen)(?:\(digit)|\(hyphen)){27}", with: "$1",
             options: .regularExpression)
+    }
+}
+
+extension Error {
+    /// This error as the log shows it. The description of a `URLError` contains the whole URL
+    /// of the request that failed, so of that one only what `redactedURL` leaves.
+    var redactedDescription: String {
+        // Off Apple platforms an `NSError` of that domain is not a `URLError`.
+        let bridged = ((self as Any) as? NSError).flatMap { $0.domain == NSURLErrorDomain ? $0 : nil }
+        guard let error = self as? URLError ?? bridged.map({ URLError(_nsError: $0) }) else {
+            return String(describing: self)
+        }
+        let url = error.failingURL.map { ", \($0.absoluteString.redactedURL)" } ?? ""
+        return "\(error.localizedDescription) (URLError \(error.code.rawValue)\(url))"
     }
 }

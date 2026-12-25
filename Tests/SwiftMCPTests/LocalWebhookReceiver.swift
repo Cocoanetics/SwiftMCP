@@ -18,6 +18,9 @@ import Darwin
 
 /// One request seen by ``LocalWebhookReceiver``.
 struct ReceivedWebhook: Sendable {
+    let method: String
+    /// The path and query, as they were sent.
+    let target: String
     let headers: [String: String]
     let body: Data
 }
@@ -101,6 +104,7 @@ final class SilentEndpoint: @unchecked Sendable {
 /// Each receiver only accepts requests for its own random path and answers
 /// anything else with 421 Misdirected Request without recording it, so a POST
 /// that reaches the wrong receiver fails the test instead of counting as a delivery.
+/// It writes nothing to the log.
 final class LocalWebhookReceiver: @unchecked Sendable {
     typealias Handler = @Sendable (Int, ReceivedWebhook) -> (status: Int, headers: [String: String])
     typealias BodyHandler = @Sendable (ReceivedWebhook) -> Data
@@ -110,15 +114,20 @@ final class LocalWebhookReceiver: @unchecked Sendable {
     private var listener: LoopbackSocket?
     private let handler: Handler
     private let responseBody: BodyHandler?
+    private let acceptsSubpaths: Bool
     let port: Int
     let path = "/hook/\(UUID().uuidString)"
 
     var target: LoopbackTarget { LoopbackTarget(port: port, path: path) }
     var requests: [ReceivedWebhook] { lock.lock(); defer { lock.unlock() }; return received }
 
-    /// - Parameter responseBody: The body of each answer; empty when `nil`.
-    init(responseBody: BodyHandler? = nil, handler: @escaping Handler) throws {
+    /// - Parameters:
+    ///   - acceptsSubpaths: Whether it also answers the paths below its own, as a server with
+    ///     several endpoints does.
+    ///   - responseBody: The body of each answer; empty when `nil`.
+    init(acceptsSubpaths: Bool = false, responseBody: BodyHandler? = nil, handler: @escaping Handler) throws {
         self.handler = handler
+        self.acceptsSubpaths = acceptsSubpaths
         self.responseBody = responseBody
         let (listener, port) = try bindLoopbackSocket()
         guard listen(listener, 16) == 0 else { closeSocket(listener); throw POSIXError(.EIO) }
@@ -176,13 +185,15 @@ final class LocalWebhookReceiver: @unchecked Sendable {
 
         // Checked only after the body is drained: closing with unread bytes would send
         // a TCP RST that can discard the 421 before the client reads it.
-        let requestTarget = lines.first?.split(separator: " ").dropFirst().first.map(String.init)
-        guard requestTarget == path else {
+        let requestLine = (lines.first ?? "").split(separator: " ").map(String.init)
+        guard requestLine.count > 1,
+              requestLine[1] == path || acceptsSubpaths && requestLine[1].hasPrefix(path + "/") else {
             respond(on: connection, status: 421, headers: [:])
             return
         }
 
-        let request = ReceivedWebhook(headers: headers, body: body)
+        let request = ReceivedWebhook(
+            method: requestLine[0], target: requestLine[1], headers: headers, body: body)
         lock.lock()
         received.append(request)
         let number = received.count
