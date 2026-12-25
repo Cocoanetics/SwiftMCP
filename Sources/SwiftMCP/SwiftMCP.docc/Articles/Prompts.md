@@ -7,6 +7,7 @@ Define reusable prompt builders with the ``MCPPrompt`` macro.
 A prompt is a function that returns text or ``PromptMessage`` objects for use with
 language models. ``MCPPrompt`` gathers the parameter information so prompts can be
 called through the same JSON-RPC mechanism as tools.
+A prompt function may return an Optional; `nil` gives no messages.
 
 ```swift
 @MCPServer

@@ -54,10 +54,21 @@ public struct PromptMessage: Codable, Sendable {
 
     /// Converts any result to an array of PromptMessage, similar to fastmcp Message logic
     public static func fromResult(_ result: Any) -> [PromptMessage] {
+        var result = result
+        var mirror = Mirror(reflecting: result)
+        while mirror.displayStyle == .optional {
+            guard let wrapped = mirror.children.first?.value else { return [] }
+            result = wrapped
+            mirror = Mirror(reflecting: result)
+        }
+
         if let message = result as? PromptMessage {
             return [message]
         } else if let messages = result as? [PromptMessage] {
             return messages
+        } else if type(of: result) == [PromptMessage?].self, let messages = result as? [PromptMessage?] {
+            // The cast alone also takes any other array that holds nothing but `nil`.
+            return messages.compactMap { $0 }
         } else if let str = result as? String {
             return [PromptMessage(role: .user, content: .init(text: str))]
         } else if let encodable = result as? Encodable {
