@@ -80,7 +80,6 @@ final class NIOHTTPServerAdapter: @unchecked Sendable {
         let connections = self.connections
         var bootstrap = ServerBootstrap(group: group)
             .serverChannelOption(ChannelOptions.backlog, value: 256)
-            .serverChannelOption(ChannelOptions.socketOption(.so_reuseaddr), value: 1)
             .childChannelInitializer { channel in
                 // The listener's close completes on its own loop while a
                 // connection it accepted just before may still be queued for
@@ -97,6 +96,18 @@ final class NIOHTTPServerAdapter: @unchecked Sendable {
             .childChannelOption(ChannelOptions.allowRemoteHalfClosure, value: true)
 
         bootstrap = Self.withKeepAlive(bootstrap)
+        #if !os(Windows)
+        // So a restarted server can bind its port while connections of the
+        // last one are still in TIME_WAIT. Winsock's SO_REUSEADDR means
+        // something else: it lets listeners share an address, so a second
+        // server would bind a port in use instead of failing, and another
+        // process could bind an address an additional host holds. An
+        // additional host doesn't need it to bind beside a wildcard host:
+        // with no option set, Winsock allows that within one user account
+        // (`WinsockListenerSharingTests`). It would not if the wildcard
+        // listener had SO_EXCLUSIVEADDRUSE.
+        bootstrap = bootstrap.serverChannelOption(ChannelOptions.socketOption(.so_reuseaddr), value: 1)
+        #endif
 
         do {
             let (channel, boundPort) = try await bindListeners(with: bootstrap, primaryHostBound: primaryHostBound)
@@ -161,7 +172,7 @@ final class NIOHTTPServerAdapter: @unchecked Sendable {
                 try await bindAdditionalHosts(with: bootstrap, port: port)
                 return (channel, port)
             } catch let failure as AdditionalHostFailure
-                where failure.error.errnoCode == EADDRINUSE && attemptsLeft > 0 {
+                where BindFailure(failure.error) == .addressInUse && attemptsLeft > 0 {
                 logger.info("Port \(port) is already in use on \(failure.host); trying another port")
                 await closeListeners()
             }
@@ -297,15 +308,15 @@ final class NIOHTTPServerAdapter: @unchecked Sendable {
 
     private func bindingError(for error: IOError, host: String, port: Int) -> TransportError {
         let errorMessage: String
-        switch error.errnoCode {
-        case EADDRINUSE:
+        switch BindFailure(error) {
+        case .addressInUse:
             errorMessage = "Port \(port) is already in use on \(host). "
                 + "Please choose a different port or ensure no other service is using this port."
-        case EACCES:
+        case .noPermission:
             errorMessage = "Permission denied to bind to port \(port). This port may require elevated privileges."
-        case EADDRNOTAVAIL:
+        case .addressNotAvailable:
             errorMessage = "The address \(host) is not available for binding."
-        default:
+        case .other:
             errorMessage = "Failed to bind to \(host):\(port). Error: \(error.localizedDescription)"
         }
         logger.error("\(errorMessage)")
