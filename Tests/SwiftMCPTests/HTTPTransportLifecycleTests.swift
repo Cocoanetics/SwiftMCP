@@ -138,6 +138,35 @@ struct HTTPTransportLifecycleTests {
         #expect(entered.value)
     }
 
+    /// Regression for #457: a time limit covers a test case, so a test that took the gate per
+    /// case could run out of time while it waited for others.
+    @Test("The wait for the loopback gate is not part of a test's time limit", .loopbackShared)
+    func gateIsTakenOutsideTheTimeLimit() throws {
+        let test = try #require(Test.current)
+        let testCase = try #require(Test.Case.current)
+        for trait in [LoopbackGateTrait.loopbackShared, .loopbackExclusive] {
+            #expect(trait.scopeProvider(for: test, testCase: nil) != nil)
+            #expect(trait.scopeProvider(for: test, testCase: testCase) == nil)
+        }
+    }
+
+    #if os(Windows)
+    /// Windows repeats a refused attempt for two seconds, which made the churn test above hold the
+    /// gate for half a minute (#457). The best of three, because the machine can be busy.
+    @Test("A refused loopback connection is reported at once")
+    func refusedConnectionEndsAtOnce() throws {
+        let endpoint = try RefusingEndpoint()
+        defer { endpoint.stop() }
+        var shortest = TimeInterval.infinity
+        for _ in 0..<3 {
+            let start = ProcessInfo.processInfo.systemUptime
+            #expect(!ConnectionChurn.connectOnce(port: endpoint.target.port))
+            shortest = min(shortest, ProcessInfo.processInfo.systemUptime - start)
+        }
+        #expect(shortest < 1)
+    }
+    #endif
+
     /// `run()` waits for the listener to close, and the caller's cancellation
     /// must not cut that short: a `run()` that returned on cancellation would
     /// leave the listener bound and the event loops running, with nothing left

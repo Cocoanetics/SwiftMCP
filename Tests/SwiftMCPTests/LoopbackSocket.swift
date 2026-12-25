@@ -84,7 +84,10 @@ func bindLoopbackSocket() throws -> (socket: LoopbackSocket, port: Int) {
 
 /// One blocking connect to 127.0.0.1:`port`; `true` when the handshake completed.
 func connectToLoopback(_ socket: LoopbackSocket, port: Int) -> Bool {
-    withLoopbackAddress(port: port) { connect(socket, $0, $1) } == 0
+    #if os(Windows)
+    failFastWhenRefused(socket)
+    #endif
+    return withLoopbackAddress(port: port) { connect(socket, $0, $1) } == 0
 }
 
 /// Waits for the next connection; `nil` when `accept` failed.
@@ -145,6 +148,18 @@ func stopListening(on listener: LoopbackSocket) {
 }
 
 #if os(Windows)
+/// Lets a connection attempt end with the first refusal. Windows otherwise repeats it for about
+/// two seconds before it reports that a port is closed. Without effect if Windows refuses the setting.
+private func failFastWhenRefused(_ socket: LoopbackSocket) {
+    // SIO_TCP_INITIAL_RTO and its TCP_INITIAL_RTO_PARAMETERS: a 16-bit round-trip time, the number
+    // of repetitions and a byte of padding. 0xFE is TCP_INITIAL_RTO_NO_SYN_RETRANSMISSIONS. Swift
+    // imports none of them. libuv sets the same values for loopback connections.
+    let setInitialRetransmission: DWORD = 0x9800_0011
+    var parameters: [UInt8] = [0xFE, 0, 0xFE, 0]
+    var returned: DWORD = 0
+    _ = WSAIoctl(socket, setInitialRetransmission, &parameters, DWORD(parameters.count), nil, 0, &returned, nil, nil)
+}
+
 /// Makes a listener leave connection attempts unanswered until it accepts them.
 /// Has to be called before `listen`.
 func holdConnectionAttempts(of listener: LoopbackSocket) -> Bool {
