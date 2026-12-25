@@ -113,7 +113,7 @@ public struct OAuthConfiguration: Sendable {
     /// other API would otherwise be accepted. With an introspection endpoint there is one
     /// only after ``checkJWTsWithIssuerKeys()``.
     internal private(set) var jwtValidator: JWTTokenValidator?
-    internal let introspectionWarnings = IntrospectionWarnings()
+    internal var introspectionWarnings = IntrospectionWarnings()
 
     public init(
         issuer: URL,
