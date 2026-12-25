@@ -11,10 +11,19 @@ internal struct NotificationQueue: Sendable {
             of: JSONRPCMessage.JSONRPCNotificationData.self
         )
         self.continuation = continuation
-        self.task = Task {
-            for await notification in notifications {
-                await proxy.handleNotification(notification)
-            }
+        self.task = Task { await Self.handle(notifications, on: proxy) }
+    }
+
+    /// Runs on the proxy's actor, where disconnecting cancels the queue: once that is done,
+    /// no further handler starts.
+    private static func handle(
+        _ notifications: AsyncStream<JSONRPCMessage.JSONRPCNotificationData>,
+        on proxy: isolated MCPServerProxy
+    ) async {
+        for await notification in notifications {
+            // A cancelled `AsyncStream` still delivers what it has buffered.
+            guard !Task.isCancelled else { return }
+            await proxy.handleNotification(notification)
         }
     }
 
@@ -22,16 +31,18 @@ internal struct NotificationQueue: Sendable {
         continuation.yield(notification)
     }
 
-    /// Ends the queue with its stream. Notifications already received are still
-    /// handled, unless the stream's task was cancelled.
-    func close() {
+    /// Ends the queue with its stream. Notifications already received are still handled.
+    func finish() {
         continuation.finish()
-        if Task.isCancelled {
-            task.cancel()
-        }
+    }
+
+    /// Cancels the running handler and drops the notifications behind it.
+    func cancel() {
+        task.cancel()
     }
 
     /// Ends the queue and waits until every notification received was handled.
+    /// Cancelling the caller cancels the queue.
     func drain() async {
         continuation.finish()
         await withTaskCancellationHandler {

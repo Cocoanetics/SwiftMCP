@@ -87,6 +87,9 @@ public final actor MCPServerProxy {
     public internal(set) var endpointURL: URL?
     public internal(set) var sessionID: String?
     internal var streamTask: Task<Void, Error>?
+    /// The notifications of ``streamTask``'s stream. Kept past the stream's end, so
+    /// that retiring the stream also reaches the handlers that outlive it.
+    internal var streamNotifications: NotificationQueue?
     /// Identifies the currently-active stream. Bumped whenever a stream is
     /// retired (reconnect / disconnect) so a late `handleStreamTermination`
     /// from a now-stale stream task is ignored instead of failing the requests

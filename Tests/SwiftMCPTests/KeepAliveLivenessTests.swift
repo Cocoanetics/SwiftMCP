@@ -19,8 +19,36 @@ private final class BlockingResourceHandler: MCPServerProxyResourceNotificationH
     }
 }
 
+private extension MCPServerProxy {
+    /// Receives notifications on its stream and retires the stream, without a moment in
+    /// between in which anything else could run on the proxy. Returns once their queue has ended.
+    func receiveAndRetire(_ notifications: [JSONRPCMessage.JSONRPCNotificationData]) async {
+        let queue = openStreamNotificationQueue()
+        notifications.forEach(queue.enqueue)
+        retireStream()
+        await queue.drain()
+    }
+}
+
 @Suite("Keep-alive liveness", .loopbackShared)
 struct KeepAliveLivenessTests {
+    private static func resourceUpdates(_ count: Int) -> [JSONRPCMessage.JSONRPCNotificationData] {
+        (0..<count).map {
+            .init(
+                method: "notifications/resources/updated",
+                params: .object(["uri": .string("push://resource/\($0)")])
+            )
+        }
+    }
+
+    /// A proxy that is not connected, to handle notifications a test puts into a queue.
+    private func unconnectedProxy(handler: BlockingResourceHandler) async throws -> MCPServerProxy {
+        let url = try #require(URL(string: "http://127.0.0.1:1/mcp"))
+        let proxy = MCPServerProxy(config: .sse(config: MCPServerSseConfig(url: url)))
+        await proxy.setResourceNotificationHandler(handler)
+        return proxy
+    }
+
     /// Whether the client's answer to a ping reaches the request waiting for it.
     private func pingIsAnswered(_ session: Session) async -> Bool {
         let answered = HTTPTransportBox(false)
@@ -113,6 +141,72 @@ struct KeepAliveLivenessTests {
         await session.touchActivity()
         await silentRound.value
         #expect(await manager.sessionIDs.isEmpty)
+    }
+
+    @Test("Disconnecting drops the notifications queued behind the running handler", .timeLimit(.minutes(1)))
+    func disconnectDropsQueuedNotifications() async throws {
+        let (transport, baseURL) = try await HTTPTransportTestHelpers.startTransport(server: PushFixtureServer())
+        defer { LoopbackTeardown.run { try? await transport.stop() } }
+        let proxy = MCPServerProxy(config: .sse(config: MCPServerSseConfig(url: baseURL.appendingPathComponent("mcp"))))
+        await proxy.setEraPreference(.legacy)
+        defer { LoopbackTeardown.run { await proxy.disconnect() } }
+        let handler = BlockingResourceHandler()
+        await proxy.setResourceNotificationHandler(handler)
+        let session = try await connectedSession(of: proxy, on: transport)
+
+        let uris = try (0..<3).map { try #require(URL(string: "push://resource/\($0)")) }
+        for uri in uris {
+            try await proxy.subscribeResource(uri: uri)
+        }
+        for uri in uris {
+            await transport.broadcastResourceUpdated(uri: uri)
+        }
+        #expect(await HTTPTransportTestHelpers.waitForCondition { !handler.started.value.isEmpty })
+        // The ping follows the updates on the same stream: all three are queued by now.
+        #expect(await pingIsAnswered(session))
+
+        let queue = try #require(await proxy.streamNotifications)
+        await proxy.disconnect()
+        await queue.drain()
+        #expect(handler.started.value == Array(uris.prefix(1)))
+    }
+
+    @Test("Disconnecting reaches the notifications of a stream that already ended", .timeLimit(.minutes(1)))
+    func disconnectReachesEndedStream() async throws {
+        let handler = BlockingResourceHandler()
+        let proxy = try await unconnectedProxy(handler: handler)
+        let queue = await proxy.openStreamNotificationQueue()
+        Self.resourceUpdates(3).forEach(queue.enqueue)
+        queue.finish()
+        #expect(await HTTPTransportTestHelpers.waitForCondition { !handler.started.value.isEmpty })
+
+        await proxy.disconnect()
+        await queue.drain()
+        #expect(handler.started.value.count == 1)
+    }
+
+    @Test("No handler starts any more once the stream is retired", .timeLimit(.minutes(1)))
+    func retiredStreamStartsNoHandler() async throws {
+        let handler = BlockingResourceHandler()
+        let proxy = try await unconnectedProxy(handler: handler)
+
+        // Many, so that a queue which runs apart from the proxy gets to the first in time.
+        await proxy.receiveAndRetire(Self.resourceUpdates(1000))
+        #expect(handler.started.value.isEmpty)
+    }
+
+    @Test("Cancelling a request drops the notifications queued ahead of its response", .timeLimit(.minutes(1)))
+    func cancelledDrainDropsQueuedNotifications() async throws {
+        let handler = BlockingResourceHandler()
+        let proxy = try await unconnectedProxy(handler: handler)
+        let queue = await proxy.openStreamNotificationQueue()
+        Self.resourceUpdates(3).forEach(queue.enqueue)
+
+        let request = Task { await queue.drain() }
+        #expect(await HTTPTransportTestHelpers.waitForCondition { !handler.started.value.isEmpty })
+        request.cancel()
+        await request.value
+        #expect(handler.started.value.count == 1)
     }
 
     @Test("A request over HTTP is recorded as received")

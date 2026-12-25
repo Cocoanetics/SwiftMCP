@@ -161,9 +161,9 @@ extension MCPServerProxy {
         configureSSEGETRequest(&request, sseConfig: sseConfig)
 
         let generation = streamGeneration
+        let notifications = openStreamNotificationQueue()
         streamTask = Task {
-            let notifications = NotificationQueue(for: self)
-            defer { notifications.close() }
+            defer { notifications.finish() }
             do {
                 let (asyncBytes, response) = try await session.bytes(for: request)
                 self.handleSSEResponse(response, sseConfig: sseConfig, isStreamableMCP: isStreamableMCP)
@@ -201,12 +201,12 @@ extension MCPServerProxy {
         guard let session = try? sharedURLSession() else {
             return
         }
+        // Shared by every reconnect, so the order holds across them.
+        let notifications = openStreamNotificationQueue()
         streamTask = Task {
+            defer { notifications.finish() }
             var lastEventID: String?
             var retryMilliseconds = 1000
-            // Shared by every reconnect, so the order holds across them.
-            let notifications = NotificationQueue(for: self)
-            defer { notifications.close() }
 
             while !self.isDisconnecting && generation == self.streamGeneration && !Task.isCancelled {
                 do {
