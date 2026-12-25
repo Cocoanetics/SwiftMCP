@@ -54,6 +54,7 @@ Start with <doc:GettingStarted> to create your first MCP server, then explore <d
 
 - <doc:ServerCapabilities>
 - <doc:ClientCapabilities>
+- <doc:ClientSessions>
 - <doc:Sampling>
 - <doc:Events>
 - <doc:Events-vs-Listen>
