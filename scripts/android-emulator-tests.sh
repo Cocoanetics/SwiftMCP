@@ -10,6 +10,10 @@
 # set the clock during the run; it is set to this machine's, checked right
 # before the first test and checked again after the last.
 #
+# Android reports that it has booted while it is still busy starting services and
+# apps. The tests would share its two processors with that, so they start once it
+# has settled.
+#
 # `adb` must reach the emulator (ANDROID_SERIAL picks one of several). Setting
 # the time needs `su`, as on the debuggable `default` system images.
 set -eu
@@ -18,6 +22,8 @@ tests=$1
 runner=$2
 remote=/data/local/tmp/$(basename "$tests")
 max_offset=5   # seconds
+max_load=20    # percent
+max_wait=180   # seconds
 iso='+%Y-%m-%dT%H:%M:%SZ'
 
 # Prints the emulator's clock minus this machine's, in seconds.
@@ -42,6 +48,32 @@ check_clock() {
   fi
 }
 
+# Prints how busy the emulator is over the next 10 seconds, in percent of its
+# processors. Time spent waiting for the disk counts as busy.
+load() {
+  adb shell 'cat /proc/stat; sleep 10; cat /proc/stat' | awk '
+    $1 == "cpu" {   # user nice system idle iowait irq softirq steal
+      total = 0
+      for (i = 2; i <= 9; i++) total += $i
+      if (before && total > before) printf "%d\n", 100 * (total - before - $5 + idle) / (total - before)
+      before = total
+      idle = $5
+    }'
+}
+
+# Returns after 10 seconds with less than max_load percent of load, or with a
+# warning after max_wait seconds: a busy emulator is no reason to skip the tests.
+wait_until_settled() {
+  for _ in $(seq $((max_wait / 10))); do
+    busy=$(load)
+    echo "Emulator load: ${busy:-unknown}%"
+    if [ "${busy:-100}" -lt "$max_load" ]; then
+      return
+    fi
+  done
+  echo "::warning::The emulator has not settled in ${max_wait}s (load ${busy:-unknown}%). The tests start anyway."
+}
+
 at_boot=$(offset)
 echo "Emulator clock at boot: ${at_boot}s off the runner's"
 # No network or NITZ time update may move the clock while the tests run.
@@ -53,6 +85,7 @@ if ! adb shell su 0 date -u "@$(date +%s)" > /dev/null; then
 fi
 
 adb push "$tests" "$(dirname "$remote")"
+wait_until_settled
 check_clock "before the tests"
 status=0
 # XCTest first, then Swift Testing. Flags go to the second only: XCTest rejects

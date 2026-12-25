@@ -247,8 +247,9 @@ jobs:
           # Cold boot: a saved snapshot brings back the clock of the run that saved it.
           emulator-options: -no-snapshot -no-window -noaudio -no-boot-anim
           # One command per line. The script switches off automatic time, sets
-          # the clock to the runner's, checks it right before the first test and
-          # again after the last. Tests run once: no retries.
+          # the clock to the runner's, waits until the emulator has settled and
+          # checks the clock right before the first test and again after the
+          # last. Tests run once: no retries.
           script: |
             ./scripts/android-emulator-tests.sh "$RUNNER_TEMP/swift-android-tests" "$SWIFT_TEST_RUNNER"
             killall -INT crashpad_handler || true
