@@ -50,6 +50,7 @@ extension MCPServerProxy {
         let isRepeatable = message.method.map(Self.repeatableMethods.contains) ?? false
         let session = try sharedURLSession()
 
+        let generation = streamGeneration
         // Run the whole exchange under the session so `disconnect()` also ends
         // a response that is still streaming.
         do {
@@ -69,6 +70,9 @@ extension MCPServerProxy {
         } catch {
             if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled {
                 throw CancellationError()
+            }
+            if case MCPServerProxyError.sessionInvalidated = error {
+                handleStreamTermination(error, generation: generation)
             }
             throw error
         }
@@ -101,12 +105,14 @@ extension MCPServerProxy {
             configureSSEGETRequest(&request, sseConfig: sseConfig, lastEventID: lastEventID)
         }
 
+        let generation = streamGeneration
         let (asyncBytes, response) = try await session.bytes(for: request, isRepeatable: isRepeatable)
         guard let httpResponse = response as? HTTPURLResponse else {
             throw MCPServerProxyError.communicationError("Invalid HTTP response")
         }
 
-        if let updatedSessionID = httpResponse.value(forHTTPField: .mcpSessionID) {
+        if generation == streamGeneration, !isDisconnecting,
+           let updatedSessionID = httpResponse.value(forHTTPField: .mcpSessionID) {
             sessionID = updatedSessionID
         }
 
@@ -176,9 +182,9 @@ extension MCPServerProxy {
             // with the dead session ID. (#125) GET retries (`requestBody == nil`)
             // are excluded: their 404 can also mean an expired resume point on a
             // still-live session.
-            if httpResponse.statusCode == 404, sessionID != nil, requestBody != nil {
+            if httpResponse.statusCode == 404, requestBody != nil,
+               let sentSessionID = request.value(forHTTPHeaderField: HTTPField.Name.mcpSessionID.rawName) {
                 // The answer may repeat the session ID, and the response can have named another.
-                let sentSessionID = request.value(forHTTPHeaderField: HTTPField.Name.mcpSessionID.rawName)
                 let answer = responseBody.abbreviating(sessionIDs: sentSessionID, sessionID).redactedMessage
                 logger.error("[MCP DEBUG] Streamable request rejected — session invalidated by server: \(answer)")
                 throw MCPServerProxyError.sessionInvalidated
