@@ -43,7 +43,7 @@ extension HTTPSSETransport {
 			return try await proxyRequestToUpstream(
 				request: request,
 				config: config,
-				targetURL: targetURL.replacingQuery(with: sent.percentEncodedQuery)
+				targetURL: targetURL.mergingQuery(from: sent)
 			)
 		case .redirect(let response):
 			return response
@@ -67,14 +67,25 @@ extension HTTPSSETransport {
 	}
 
 	/// Build the redirect response for `/authorize` requests, or nil if components cannot be formed.
-	/// The parameters stay as the client sent them, except that `audience` and `scope` are completed.
+	/// The endpoint's own query parameters stay and win name collisions with the client's; client
+	/// parameters stay encoded as sent, except that `audience` and `scope` are completed.
 	private func buildAuthorizeRedirect(config: OAuthConfiguration, sent: URLComponents) -> RouteResponse? {
-		var components = URLComponents(url: config.authorizationEndpoint, resolvingAgainstBaseURL: false)!
-		let decodedItems = sent.queryItems ?? []
-		var queryItems = sent.percentEncodedQueryItems ?? []
+		guard var components = URLComponents(url: config.authorizationEndpoint, resolvingAgainstBaseURL: true) else {
+			return nil
+		}
+		var decodedItems = components.queryItems ?? []
+		var queryItems = components.percentEncodedQueryItems ?? []
+		let endpointNames = Set(decodedItems.map(\.name))
+
+		for (decoded, encoded) in zip(sent.queryItems ?? [], sent.percentEncodedQueryItems ?? [])
+		where !endpointNames.contains(decoded.name) {
+			decodedItems.append(decoded)
+			queryItems.append(encoded)
+		}
 
 		if let audience = config.audience {
 			if !decodedItems.contains(where: { $0.name == "audience" }) {
+				decodedItems.append(URLQueryItem(name: "audience", value: audience))
 				queryItems.append(URLQueryItem(name: "audience", value: audience.formURLEncoded))
 			}
 		}
@@ -91,7 +102,7 @@ extension HTTPSSETransport {
 			logger.info("Added openid scope to authorization request")
 		}
 
-		components.percentEncodedQueryItems = queryItems
+		components.percentEncodedQueryItems = queryItems.isEmpty ? nil : queryItems
 
 		guard let redirectURL = components.url else { return nil }
 		logger.info("Redirecting /authorize request to Auth0: \(redirectURL.absoluteString.redactedURL)")
@@ -115,7 +126,7 @@ extension HTTPSSETransport {
 		case unknown
 	}
 
-	/// Map the path of a request to its upstream target URL, still without the query, or to a
+	/// Map the path of a request to its upstream target URL, still without the client's query, or to a
 	/// redirect response.
 	private func resolveProxyTarget(
 		config: OAuthConfiguration,
@@ -145,7 +156,7 @@ extension HTTPSSETransport {
 			return .target(config.issuer.appendingPathComponent(".well-known/openid-configuration"))
 		case let path where path.hasPrefix("/u/"):
 			let redirectURL = config.issuer.appending(encodedPath: sent.percentEncodedPath)
-				.replacingQuery(with: sent.percentEncodedQuery).absoluteString
+				.mergingQuery(from: sent).absoluteString
 			logger.info("Redirecting Auth0 UI path to Auth0: \(redirectURL.redactedURL)")
 			return .redirect(RouteResponse(status: .found, headerFields: [.location: redirectURL]))
 		default:
@@ -177,7 +188,7 @@ extension HTTPSSETransport {
 
 		if request.uri.hasPrefix("/authorize") || request.uri.hasPrefix("/u/login") {
 			proxyRequest.setValue(config.issuer.absoluteString, forHTTPHeaderField: "Referer")
-			logger.info("Set Referer header to: \(config.issuer.absoluteString)")
+			logger.info("Set Referer header to: \(config.issuer.absoluteString.redactedURL)")
 		}
 
 		if let requestBody = request.body {
@@ -306,9 +317,11 @@ extension HTTPSSETransport {
 				  let fieldName = HTTPField.Name(keyString) else {
 				return
 			}
-			if fieldName == .location, valueString.hasPrefix("/") {
-				let baseURL = "\(config.issuer.scheme!)://\(config.issuer.host!)"
-				let absoluteURL = baseURL + valueString
+			if fieldName == .location,
+			   valueString.hasPrefix("/"),
+			   !valueString.hasPrefix("//"),
+			   let origin = config.issuer.originString {
+				let absoluteURL = origin + valueString
 				responseFields.append(HTTPField(name: fieldName, value: absoluteURL))
 				logger.info("""
 					Converted relative Location header '\(valueString.redactedURL)' to absolute: '\(absoluteURL.redactedURL)'
@@ -331,12 +344,40 @@ private extension URL {
 		return components.url ?? self
 	}
 
-	/// This URL with `query` in place of its own. `query` is percent-encoded and stays that way:
-	/// decoded and encoded again, a `%2B` would become a `+`, which stands for a space.
-	func replacingQuery(with query: String?) -> URL {
+	/// This URL with `sent`'s query parameters appended behind its own. Parameters already
+	/// present on this URL keep their values, and all values remain percent-encoded as sent
+	/// so `%2B` is not turned into `+`.
+	func mergingQuery(from sent: URLComponents) -> URL {
 		guard var components = URLComponents(url: self, resolvingAgainstBaseURL: true) else { return self }
-		components.percentEncodedQuery = query
+		let ownDecoded = components.queryItems ?? []
+		let ownEncoded = components.percentEncodedQueryItems ?? []
+		if ownEncoded.isEmpty {
+			components.percentEncodedQuery = sent.percentEncodedQuery
+			return components.url ?? self
+		}
+		let ownNames = Set(ownDecoded.map(\.name))
+		var merged = ownEncoded
+		for (decoded, encoded) in zip(sent.queryItems ?? [], sent.percentEncodedQueryItems ?? [])
+		where !ownNames.contains(decoded.name) {
+			merged.append(encoded)
+		}
+		components.percentEncodedQueryItems = merged
 		return components.url ?? self
+	}
+
+	/// Scheme, host, and port of this URL, without userinfo, path, query, or fragment.
+	var originString: String? {
+		guard var components = URLComponents(url: self, resolvingAgainstBaseURL: true),
+			  components.scheme != nil,
+			  components.host != nil else {
+			return nil
+		}
+		components.user = nil
+		components.password = nil
+		components.path = ""
+		components.query = nil
+		components.fragment = nil
+		return components.string
 	}
 }
 #endif
