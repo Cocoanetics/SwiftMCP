@@ -47,7 +47,8 @@ struct SecretsInLogTests {
                 called = try #require(try await call("/mcp", .legacy))
                 #if !canImport(FoundationNetworking)
                 // As in HTTPTransportLegacySSETests.
-                legacy = try #require(try await call("/sse", .legacy))
+                let sseSession: String = try #require(try await call("/sse", .legacy))
+                legacy = sseSession
                 #endif
             }
         }

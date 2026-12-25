@@ -186,6 +186,7 @@ internal final class KeepAliveTestServer: @unchecked Sendable {
     let port: Int
     private let listener: LoopbackSocket
     private let trickleHeaders: Bool
+    private let neverAnswers: Bool
     private let lock = NSLock()
     private var accepted = 0
     private var active = 0
@@ -195,8 +196,9 @@ internal final class KeepAliveTestServer: @unchecked Sendable {
     var acceptedConnections: Int { lock.withLock { accepted } }
     var activeConnections: Int { lock.withLock { active } }
 
-    init(trickleHeaders: Bool = false) throws {
+    init(trickleHeaders: Bool = false, neverAnswers: Bool = false) throws {
         self.trickleHeaders = trickleHeaders
+        self.neverAnswers = neverAnswers
         (listener, port) = try bindLoopbackSocket()
         guard listen(listener, 64) == 0 else { closeSocket(listener); throw POSIXError(.EIO) }
         // The threads that it starts inherit the block.
@@ -246,6 +248,7 @@ internal final class KeepAliveTestServer: @unchecked Sendable {
             closeSocket(client)
         }
         while let (wantsClose, bodyText) = readRequest(from: client) {
+            if neverAnswers { continue } // Waits until the client leaves.
             if trickleHeaders {
                 guard sendBytes(Array("HTTP/1.1 200 OK\r\n".utf8), to: client) else { return }
                 // Complete header lines keep arriving below the idle timeout, and the head

@@ -79,17 +79,7 @@ public struct URLSessionWebhookTransport: MCPWebhookTransport {
         // libcurl's sigpipe_restore writes back the disposition it saved.
         // Set SIG_IGN first. This does not block SIGPIPE on this thread.
         POSIXSignalShield.ignoreSIGPIPE()
-        let safeTimeout = Self.safeRequestTimeout(timeout)
-        var request = URLRequest(url: url, timeoutInterval: safeTimeout)
-        request.httpMethod = "POST"
-        request.httpBody = body
-        for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
-        #if canImport(FoundationNetworking)
-        // Ask compliant HTTP/1.1 receivers to close the connection after this
-        // attempt. HTTP/2 pooling and libcurl DNS caching can still reuse an
-        // earlier address; this header does not pin the vetted addresses.
-        request.setValue("close", forHTTPHeaderField: "Connection")
-        #endif
+        let request = Self.makeRequest(url: url, headers: headers, body: body, timeout: timeout)
 
         let collector = ResponseCollector(bodyLimit: bodyLimit)
         #if canImport(FoundationNetworking)
@@ -98,6 +88,7 @@ public struct URLSessionWebhookTransport: MCPWebhookTransport {
         router.register(collector, for: task)
         #else
         let configuration = URLSessionConfiguration.ephemeral
+        let safeTimeout = Self.safeRequestTimeout(timeout)
         configuration.timeoutIntervalForRequest = safeTimeout
         configuration.timeoutIntervalForResource = safeTimeout
         configuration.httpShouldSetCookies = false
@@ -133,6 +124,29 @@ public struct URLSessionWebhookTransport: MCPWebhookTransport {
         }
         let retryAfter = Self.parseRetryAfter(http.value(forHTTPHeaderField: "Retry-After"))
         return MCPWebhookResponse(statusCode: http.statusCode, retryAfter: retryAfter, body: responseBody)
+    }
+
+    /// Builds the POST for a delivery that may take `timeout` seconds.
+    static func makeRequest(url: URL, headers: [String: String], body: Data, timeout: TimeInterval) -> URLRequest {
+        #if canImport(FoundationNetworking)
+        // Only the timer in `send` may end the request. If the request's own limit
+        // ran out at the same moment, Foundation could complete the task while it
+        // is being cancelled and then trap, because the task is no longer registered.
+        let requestTimeout = safeRequestTimeout(timeout) + 60
+        #else
+        let requestTimeout = safeRequestTimeout(timeout)
+        #endif
+        var request = URLRequest(url: url, timeoutInterval: requestTimeout)
+        request.httpMethod = "POST"
+        request.httpBody = body
+        for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
+        #if canImport(FoundationNetworking)
+        // Ask compliant HTTP/1.1 receivers to close the connection after this
+        // attempt. HTTP/2 pooling and libcurl DNS caching can still reuse an
+        // earlier address; this header does not pin the vetted addresses.
+        request.setValue("close", forHTTPHeaderField: "Connection")
+        #endif
+        return request
     }
 
     /// Clamps `timeout` to a finite positive value safe for `URLRequest` and

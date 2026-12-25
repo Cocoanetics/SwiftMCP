@@ -281,4 +281,59 @@ struct WebhookTransportLifecycleTests {
         }
     }
 }
+
+// MARK: - Receivers that never answer
+
+extension WebhookTransportLifecycleTests {
+    @Test("Many deliveries to a receiver that never answers all end at their time limit")
+    func webhookConcurrentSilentDeliveriesTimeOut() async throws {
+        let server = try KeepAliveTestServer(neverAnswers: true)
+        defer { server.stop() }
+        let url = URL(string: "http://127.0.0.1:\(server.port)/hook")!
+        let transport = URLSessionWebhookTransport()
+        let count = 48
+
+        // At 1 second, the shortest limit of a request itself, both limits used to run out together.
+        await withTaskGroup(of: Void.self) { group in
+            for number in 0..<count {
+                group.addTask {
+                    let start = ProcessInfo.processInfo.systemUptime
+                    let error = await #expect(throws: URLError.self) {
+                        if number.isMultiple(of: 2) {
+                            _ = try await transport.post(url: url, headers: [:], body: Data("{}".utf8), timeout: 1)
+                        } else {
+                            _ = try await transport.post(
+                                url: url, headers: [:], body: Data("{}".utf8), timeout: 1, maxResponseBytes: 4096
+                            )
+                        }
+                    }
+                    #expect(error?.code == .timedOut)
+                    let elapsed = ProcessInfo.processInfo.systemUptime - start
+                    #expect(elapsed > 0.9 && elapsed < 15)
+                }
+            }
+        }
+
+        #expect(server.acceptedConnections == count)
+        #expect(await HTTPTransportTestHelpers.waitForCondition { server.activeConnections == 0 })
+        #if canImport(FoundationNetworking)
+        #expect(await HTTPTransportTestHelpers.waitForCondition { WebhookFoundationSession.inFlightCount == 0 })
+        #endif
+    }
+
+    @Test("Only Apple platforms give the request the same time limit as the delivery",
+          arguments: [(0.5, 1), (1, 1), (10, 10), (1e12, 31_536_000), (.infinity, 31_536_000)])
+    func webhookRequestTimeout(timeout: TimeInterval, limit: TimeInterval) {
+        let request = URLSessionWebhookTransport.makeRequest(
+            url: URL(string: "http://127.0.0.1/hook")!, headers: [:], body: Data(), timeout: timeout
+        )
+        #if canImport(FoundationNetworking)
+        #expect(request.timeoutInterval >= limit + 30)
+        // Foundation converts it to whole milliseconds.
+        #expect(request.timeoutInterval < 40_000_000)
+        #else
+        #expect(request.timeoutInterval == limit)
+        #endif
+    }
+}
 #endif
