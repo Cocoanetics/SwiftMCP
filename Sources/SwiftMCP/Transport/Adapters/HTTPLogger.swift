@@ -187,12 +187,12 @@ final class HTTPLogger: ChannelDuplexHandler, @unchecked Sendable {
     }
 
     /// Of a header that authenticates a client the log shows only that it was there, of a
-    /// session ID the start, and of a URL, as in `Location` or `Referer`, no query.
+    /// session ID the start, and of any other value nothing after a `?` or `#`. The value can be
+    /// a URL without looking like one, as `app:/callback?code=…` or `login?state=…` in `Location`.
     private func text(_ value: String, of header: String) -> String {
-        guard let name = HTTPField.Name(header) else { return value }
+        guard let name = HTTPField.Name(header) else { return .redacted }
         if name == .mcpSessionID, let sessionID = UUID(uuidString: value) { return sessionID.abbreviated }
-        if name.soundsSecret || redactedHeaders.contains(name) { return .redacted }
-        return value.hasPrefix("/") || value.contains("://") ? value.redactedURL : value
+        return name.soundsSecret || redactedHeaders.contains(name) ? .redacted : value.redactedURL
     }
 
     private func text(_ body: LoggedBody) -> String {

@@ -83,6 +83,31 @@ struct HTTPLoggerRedactionTests {
         ])
     }
 
+    @Test("The query of a URL is left out of a header even if the URL does not look like one", arguments: [
+        // A redirect to a native app (RFC 8252 §7.1), and one relative to the page.
+        ("Location", "com.example.app:/callback?code=secret", "com.example.app:/callback?<redacted>"),
+        ("Location", "login?state=secret", "login?<redacted>"), ("X-Next", "#token=secret", "#<redacted>")
+    ])
+    func unusualURL(header: String, value: String, logged: String) throws {
+        let connection = LoggedConnection(level: .trace)
+        defer { connection.close() }
+
+        try connection.receive(.GET, "/authorize")
+        try connection.send(status: .found, headers: [header: value])
+
+        #expect(connection.log.last == LogLine(.trace, "HTTP/1.1 302 Found\n\(header): \(logged)\n\n"))
+    }
+
+    @Test("Of a header whose name is not valid the value is left out")
+    func invalidName() throws {
+        let connection = LoggedConnection(level: .trace)
+        defer { connection.close() }
+
+        try connection.receive(.GET, "/mcp", headers: ["X-API Key": "secret"])
+
+        #expect(connection.log == [LogLine(.trace, "GET /mcp HTTP/1.1\nX-API Key: <redacted>\n\n")])
+    }
+
     @Test("Of the bodies at the authorization server's endpoints only the size is logged", arguments: [
         "/oauth/token", "//oauth/register", "/authorize", "/userinfo", "/u/login"
     ])
