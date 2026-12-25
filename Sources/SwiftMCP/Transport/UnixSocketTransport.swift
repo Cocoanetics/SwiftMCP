@@ -68,6 +68,14 @@ public final class UnixSocketTransport: Transport, MCPTransport, Service, @unche
     /// Internal so tests can shorten the wait.
     internal var eofDrainTimeout: TimeInterval = 30
 
+    /// Test seam: awaited in ``cleanupConnection(id:)`` after the connection
+    /// has been claimed as closing and before its channel is closed.
+    internal var beforeClosingChannel: (@Sendable () async -> Void)?
+
+    /// Test seam: awaited in ``open(_:)`` after credentials are recorded and
+    /// before enabling `autoRead` on the channel.
+    internal var beforeEnablingAutoRead: (@Sendable () async -> Void)?
+
     internal let connections = UnixSocketConnectionRegistry()
     internal let lifecycle = UnixSocketLifecycle()
     internal lazy var sessionManager = SessionManager(transport: self, sessionsAwaitFirstMessage: true)

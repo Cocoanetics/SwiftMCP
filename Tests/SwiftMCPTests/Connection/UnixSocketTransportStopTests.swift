@@ -6,6 +6,15 @@ import NIOPosix
 @_spi(TestKit) import ServiceLifecycle
 import Testing
 @testable import SwiftMCP
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#elseif canImport(Musl)
+import Musl
+#elseif canImport(Android)
+import Android
+#endif
 
 /// The owner of a `UnixSocketTransport` may start it again as soon as it has stopped. What stops it
 /// from inside belongs to one start, and must leave a later one alone.
@@ -180,6 +189,182 @@ struct UnixSocketTransportStopTests {
         #expect(lifecycle.finishStarting(listening) { _ in Task {} } == nil)
         #expect(lifecycle.listening != nil)
         try await listening.group.shutdownGracefully()
+    }
+}
+
+extension UnixSocketTransportStopTests {
+    @Test("stop() waits for a closing connection before shutting the event loop down", needsSocketFiles)
+    func stopWaitsForClosingConnection() async throws {
+        let directory = try SocketDirectory()
+        defer { directory.remove() }
+        let transport = UnixSocketTransport(server: UnixSocketTestServer(), path: directory.socket)
+        let entered = AsyncGate()
+        let release = AsyncGate()
+        transport.beforeClosingChannel = {
+            entered.open()
+            await release.wait()
+        }
+        try await transport.start()
+
+        let proxy = MCPServerProxy(config: .unix(config: MCPServerUnixConfig(path: directory.socket)))
+        try await proxy.connect()
+        #expect(transport.connectionCount == 1)
+        let sessionID = try #require(await transport.sessionManager.sessionIDs.first)
+        let session = try #require(await transport.sessionManager.existingSession(id: sessionID))
+
+        let disconnectTask = Task { await transport.disconnect(session) }
+        await entered.wait()
+
+        // The closing connection already counts as gone, yet its channel has not closed.
+        #expect(transport.connectionCount == 0)
+        #expect(await transport.diagnostics().connections == 0)
+
+        let stopFinished = HTTPTransportBox(false)
+        let stopTask = Task {
+            try await transport.stop()
+            stopFinished.value = true
+        }
+        #expect(await HTTPTransportTestHelpers.waitForCondition {
+            (try? UnixSocket.occupant(of: directory.socket)) != .listeningSocket
+        })
+        try await Task.sleep(nanoseconds: 50_000_000)
+        #expect(
+            !stopFinished.value,
+            "stop() must wait for cleanupConnection to schedule its close before shutting down the loop"
+        )
+
+        release.open()
+        try await stopTask.value
+        await disconnectTask.value
+        await proxy.disconnect()
+        #expect(stopFinished.value)
+        #expect(fileInfo(directory.socket) == nil)
+    }
+
+    @Test("stop() waits for an opening connection before shutting the event loop down", needsSocketFiles)
+    func stopWaitsForOpeningConnection() async throws {
+        let directory = try SocketDirectory()
+        defer { directory.remove() }
+        let transport = UnixSocketTransport(server: UnixSocketTestServer(), path: directory.socket)
+        let entered = AsyncGate()
+        let release = AsyncGate()
+        transport.beforeEnablingAutoRead = {
+            entered.open()
+            await release.wait()
+        }
+        try await transport.start()
+
+        let descriptor = try UnixSocket.connect(path: directory.socket)
+        defer { _ = close(descriptor) }
+        await entered.wait()
+        #expect(transport.connectionCount == 1)
+
+        let stopFinished = HTTPTransportBox(false)
+        let stopTask = Task {
+            try await transport.stop()
+            stopFinished.value = true
+        }
+        #expect(await HTTPTransportTestHelpers.waitForCondition { transport.connectionCount == 0 })
+        try await Task.sleep(nanoseconds: 50_000_000)
+        #expect(!stopFinished.value, "stop() must wait for open(_:) before shutting the event loop down")
+
+        release.open()
+        try await stopTask.value
+        #expect(stopFinished.value)
+        #expect(fileInfo(directory.socket) == nil)
+    }
+
+    @Test("A closing connection counts as gone while still tracked for shutdown until its channel closes")
+    func closingConnectionRegistrySemantics() async throws {
+        let registry = UnixSocketConnectionRegistry()
+        registry.open()
+        let channel = NIOAsyncTestingChannel()
+        let id = UUID()
+        let tasks = ConnectionTaskTracker()
+
+        let registered = registry.register(id: id, channel: channel, tasks: tasks, onUnclaimedClose: { _ in })
+        #expect(registered)
+        #expect(registry.count == 1)
+        #expect(registry.channel(for: id) != nil)
+        #expect(registry.snapshot().count == 1)
+
+        let closing = try #require(registry.beginClosing(id: id))
+        #expect(registry.count == 0)
+        #expect(registry.snapshot().isEmpty)
+        #expect(registry.channel(for: id) == nil)
+        #expect(!registry.setCredentials(PeerCredentials(uid: 1, gid: 1, pid: 1), for: id))
+        #expect(registry.beginClosing(id: id) == nil)
+        let usedWhileClosing = registry.withChannel(for: id) { _ in true }
+        #expect(usedWhileClosing == nil)
+
+        // Shutdown still sees the closing channel and waits for its close call.
+        let snapshot = registry.beginShutdown()
+        #expect(snapshot.channels.count == 1)
+
+        let drained = HTTPTransportBox(false)
+        let waitTask = Task {
+            await registry.waitForInFlightLoopCalls()
+            drained.value = true
+        }
+        try await Task.sleep(nanoseconds: 20_000_000)
+        #expect(!drained.value)
+
+        closing.closeChannel()
+        await waitTask.value
+        #expect(drained.value)
+        await channel.testingEventLoop.run()
+        try await channel.closeFuture.get()
+        await channel.testingEventLoop.shutdownGracefully()
+    }
+
+    @Test("send() after stop() fails without touching the shut-down event loop", needsSocketFiles)
+    func sendAfterStopRefusesChannel() async throws {
+        let directory = try SocketDirectory()
+        defer { directory.remove() }
+        let transport = UnixSocketTransport(server: UnixSocketTestServer(), path: directory.socket)
+        try await transport.start()
+
+        let proxy = MCPServerProxy(config: .unix(config: MCPServerUnixConfig(path: directory.socket)))
+        try await proxy.connect()
+        let sessionID = try #require(await transport.sessionManager.sessionIDs.first)
+        let session = try #require(await transport.sessionManager.existingSession(id: sessionID))
+
+        try await transport.stop()
+        await proxy.disconnect()
+
+        await #expect(throws: TransportError.self) {
+            try await session.work { _ in
+                try await transport.send(Data("{}".utf8))
+            }
+        }
+    }
+}
+
+/// One-shot async signal for deterministic race tests.
+private final class AsyncGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var isOpen = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func open() {
+        let resumed: [CheckedContinuation<Void, Never>] = lock.withLock {
+            guard !isOpen else { return [] }
+            isOpen = true
+            defer { waiters.removeAll() }
+            return waiters
+        }
+        resumed.forEach { $0.resume() }
+    }
+
+    func wait() async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let alreadyOpen: Bool = lock.withLock {
+                if isOpen { return true }
+                waiters.append(continuation)
+                return false
+            }
+            if alreadyOpen { continuation.resume() }
+        }
     }
 }
 #endif
