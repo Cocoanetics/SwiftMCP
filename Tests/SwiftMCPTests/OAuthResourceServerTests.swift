@@ -226,7 +226,9 @@ struct OAuthResourceServerTests {
     @Test("A forced key refresh keeps a set fetched or attempted within the last minute")
     func forcedRefreshIsRateLimited() async throws {
         let cache = JWKSCache()
-        let url = URL(string: "https://keys.invalid/jwks.json")!
+        // Nobody listens on this loopback port, so the fetch fails locally.
+        // This test must not depend on DNS or another host being reachable.
+        let url = URL(string: "http://127.0.0.1:9/jwks.json")!
         let keySet = try Signer().keySet
 
         await cache.seed(keySet, for: url)
