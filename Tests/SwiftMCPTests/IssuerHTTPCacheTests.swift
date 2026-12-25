@@ -24,13 +24,13 @@ struct IssuerHTTPCacheTests {
     }
 
     private func expectFreshDocument(
+        path: String = "/\(UUID().uuidString)/.well-known/openid-configuration",
         first: String,
         second: String,
         fetch: (URL) async throws -> String
     ) async throws {
         let document = Document(Data(first.utf8))
         let server = HTTPSSETransport(host: "127.0.0.1", port: 0)
-        let path = "/\(UUID().uuidString)/.well-known/openid-configuration"
         server.addRoute(.get, path, handler: { _ in await document.response() })
         try await server.start()
         do {
@@ -53,6 +53,48 @@ struct IssuerHTTPCacheTests {
         } catch {
             try? await server.stop()
             throw error
+        }
+    }
+
+    @Test("The metadata mirror fetches changed registration endpoints despite a cacheable response")
+    func mirroredMetadata() async throws {
+        try await expectFreshDocument(
+            path: "/.well-known/oauth-authorization-server/\(UUID().uuidString)",
+            first: #"{"registration_endpoint":"https://issuer.example/old"}"#,
+            second: #"{"registration_endpoint":"https://issuer.example/new"}"#
+        ) { url in
+            let issuer = url.deletingLastPathComponent().deletingLastPathComponent()
+                .deletingLastPathComponent().appendingPathComponent(url.lastPathComponent)
+            let mirror = HTTPSSETransport(server: Calculator(), port: 0)
+            mirror.oauthConfiguration = OAuthModeTests.external(issuer: issuer, mirror: true)
+            let response = try await mirror.handleMirroredAuthorizationServerMetadata(
+                request: OAuthModeTests.request(.get, "/.well-known/oauth-authorization-server"))
+            #expect(response.status == .ok)
+            let metadata = try #require(try OAuthModeTests.json(response.body))
+            let endpoint = try #require(metadata["registration_endpoint"] as? String)
+            return try #require(URL(string: endpoint)).lastPathComponent
+        }
+    }
+
+    @Test("Forwarded JWKS requests see rotated keys despite a cacheable response")
+    func forwardedRotatedKeys() async throws {
+        let proxy = HTTPSSETransport(server: Calculator(), port: 0)
+        try await expectFreshDocument(
+            path: "/\(UUID().uuidString)/.well-known/jwks.json",
+            first: #"{"keys":[{"kty":"RSA","kid":"old"}]}"#,
+            second: #"{"keys":[{"kty":"RSA","kid":"new"}]}"#
+        ) { url in
+            let issuer = url.deletingLastPathComponent().deletingLastPathComponent()
+            proxy.oauthConfiguration = OAuthConfiguration(
+                issuer: issuer,
+                authorizationEndpoint: issuer.appendingPathComponent("authorize"),
+                tokenEndpoint: issuer.appendingPathComponent("token"),
+                jwksEndpoint: url)
+            let response = try await proxy.handleOAuthProxy(
+                request: OAuthModeTests.request(.get, "/.well-known/jwks.json"))
+            #expect(response.status == .ok)
+            let jwks = try JSONDecoder().decode(JSONWebKeySet.self, from: #require(response.body))
+            return try #require(jwks.keys.first).kid
         }
     }
 
