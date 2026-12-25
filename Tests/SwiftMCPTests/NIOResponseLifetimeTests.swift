@@ -112,15 +112,18 @@ struct NIOResponseLifetimeTests {
         _ = try await second.finish(acceptAlreadyClosed: true)
     }
 
-    @Test("A blocked response write limits demand and drains on close or shutdown", arguments: [false, true])
-    func backpressuredResponseDrains(serverShutdown: Bool) async throws {
+    @Test("A blocked response write limits demand, and cancels its stream on close or shutdown",
+          arguments: [false, true], [false, true])
+    func backpressuredResponseDrains(serverShutdown: Bool, observed: Bool) async throws {
         let registry = NIOConnectionRegistry(logger: logger)
         let pulls = HTTPTransportBox(0)
+        let cancellations = HTTPTransportBox(0)
         let stream = AsyncStream<Data>(unfolding: {
             pulls.modify { $0 += 1 }
             return Data(repeating: 1, count: 64 << 10)
-        })
+        }, onCancel: { cancellations.modify { $0 += 1 } })
         let engine = HTTPSSETransport(server: Calculator())
+        if observed { engine.exchangeObserver = SilentObserver() }
         engine.addRoute(.get, "/blocked", handler: { _ in .eventStream(stream) })
         let writes = HeldBodyWrites()
         let handler = NIOHTTPChannelHandler(engine: engine, logger: logger, connections: registry)
@@ -140,6 +143,46 @@ struct NIOResponseLifetimeTests {
         #expect(writes.heldCount.value == 1)
         #expect(pulls.value == 1, "Closing a blocked writer must not consume the rest of the response")
         #expect(registry.taskCount == 0)
+        // An observer passes the cancellation on in a task of its own.
+        let told = await HTTPTransportTestHelpers.waitForCondition(timeoutNanoseconds: 5_000_000_000) {
+            cancellations.value > 0
+        }
+        #expect(told, "The stream must learn that its client left during a write")
+        #expect(cancellations.value == 1)
+        _ = try await channel.finish(acceptAlreadyClosed: true)
+    }
+
+    @Test("A response whose client left before it was ready has its stream cancelled")
+    func discardedResponseIsCancelled() async throws {
+        let registry = NIOConnectionRegistry(logger: logger)
+        let pulls = HTTPTransportBox(0)
+        let cancellations = HTTPTransportBox(0)
+        let started = HTTPTransportBox(false)
+        let engine = HTTPSSETransport(server: Calculator())
+        engine.addRoute(.get, "/late", handler: { _ in
+            started.value = true
+            // Ends when the closed channel cancels this handler.
+            for await _ in AsyncStream<Never>(unfolding: {
+                try? await Task.sleep(nanoseconds: 60_000_000_000)
+                return nil
+            }) {}
+            return .eventStream(AsyncStream(unfolding: {
+                pulls.modify { $0 += 1 }
+                return nil
+            }, onCancel: { cancellations.modify { $0 += 1 } }))
+        })
+        let handler = NIOHTTPChannelHandler(engine: engine, logger: logger, connections: registry)
+        let channel = await NIOAsyncTestingChannel(handler: handler)
+        try await channel.connect(to: SocketAddress(ipAddress: "127.0.0.1", port: 80)).get()
+        #expect(registry.register(channel))
+        let head = HTTPRequest(method: .get, scheme: "http", authority: "localhost", path: "/late")
+        try await channel.writeInbound(HTTPRequestPart.head(head))
+        try await channel.writeInbound(HTTPRequestPart.end(nil))
+        #expect(await HTTPTransportTestHelpers.waitForCondition { started.value })
+        try await channel.close().get()
+        await registry.quiesce(slowHandlerWarningAfter: 5)
+        #expect(cancellations.value == 1)
+        #expect(pulls.value == 0)
         _ = try await channel.finish(acceptAlreadyClosed: true)
     }
 
@@ -170,6 +213,12 @@ struct NIOResponseLifetimeTests {
         await registry.quiesce(slowHandlerWarningAfter: 5)
         _ = try await channel.finish(acceptAlreadyClosed: true)
     }
+}
+
+/// Has every response pass through a recorder.
+private struct SilentObserver: HTTPExchangeObserver {
+    func bodyCaptureLimit(for request: HTTPRequest) -> Int? { 0 }
+    func exchangeEnded(_ exchange: HTTPExchange) {}
 }
 
 /// A socket whose first body write cannot complete until it closes. Holding
