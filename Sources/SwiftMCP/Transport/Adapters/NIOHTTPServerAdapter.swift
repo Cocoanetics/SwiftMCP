@@ -42,6 +42,9 @@ final class NIOHTTPServerAdapter: @unchecked Sendable {
     private let connections: NIOConnectionRegistry
     var connectionCount: Int { connections.connectionCount }
     func connectionPeers() -> (named: [String: Int], unnamed: Int) { connections.connectionPeers() }
+    /// True while `shutdown()` is waiting for an SSE `terminate()` or
+    /// `endResponse()` that began before quiesce.
+    var isWaitingForInFlightLoopCalls: Bool { connections.isWaitingForInFlightLoopCalls }
     /// The shutdown in progress once `shutdown()` ran; `waitUntilClosed()` joins it.
     private var shutdownTask: Task<Void, Error>?
     private let lock = NIOLock()
