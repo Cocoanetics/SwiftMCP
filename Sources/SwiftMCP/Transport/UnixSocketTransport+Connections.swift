@@ -2,7 +2,7 @@
 //  UnixSocketTransport+Connections.swift
 //  SwiftMCP
 //
-//  Accepted connections: their registry, the channel handler that frames lines,
+//  Accepted connections: the channel handler that frames lines,
 //  the peer credentials read on accept, and per-connection teardown.
 //
 
@@ -20,72 +20,6 @@ import Musl
 #elseif canImport(Android)
 import Android
 #endif
-
-/// The open connections, by session ID. Lock-protected rather than an actor
-/// because registration runs synchronously in the child-channel initializer, on
-/// the event loop.
-final class UnixSocketConnectionRegistry: @unchecked Sendable {
-    struct Entry {
-        let channel: Channel
-        let tasks: ConnectionTaskTracker
-        var credentials: PeerCredentials?
-    }
-
-    private let lock = NSLock()
-    private var entries: [UUID: Entry] = [:]
-    private var isClosed = false
-
-    var count: Int {
-        lock.withLock { entries.count }
-    }
-
-    /// Accepts connections again, for a transport that is (re)starting.
-    func open() {
-        lock.withLock { isClosed = false }
-    }
-
-    /// Tracks a new connection. `false` once the transport is shutting down: the
-    /// caller closes the channel instead of serving it.
-    func register(id: UUID, channel: Channel, tasks: ConnectionTaskTracker) -> Bool {
-        lock.withLock {
-            guard !isClosed else { return false }
-            entries[id] = Entry(channel: channel, tasks: tasks, credentials: nil)
-            return true
-        }
-    }
-
-    /// Records the connection's credentials. `false` when it is already gone.
-    func setCredentials(_ credentials: PeerCredentials, for id: UUID) -> Bool {
-        lock.withLock {
-            guard entries[id] != nil else { return false }
-            entries[id]?.credentials = credentials
-            return true
-        }
-    }
-
-    func channel(for id: UUID) -> Channel? {
-        lock.withLock { entries[id]?.channel }
-    }
-
-    func remove(id: UUID) -> Entry? {
-        lock.withLock { entries.removeValue(forKey: id) }
-    }
-
-    /// Refuses new connections and hands back every open one, for shutdown.
-    func closeAll() -> [UUID: Entry] {
-        lock.withLock {
-            isClosed = true
-            let open = entries
-            entries.removeAll()
-            return open
-        }
-    }
-
-    /// Each connection with its credentials, `nil` while still being opened.
-    func snapshot() -> [(id: UUID, credentials: PeerCredentials?)] {
-        lock.withLock { entries.map { ($0.key, $0.value.credentials) } }
-    }
-}
 
 /// One accepted connection: its session once opened, and the line framer its
 /// reads go through.
@@ -118,7 +52,10 @@ final class UnixSocketServerConnection: @unchecked Sendable {
     /// The channel went active: read the peer's credentials, open the session, then read.
     func activate() {
         guard let transport else { return }
-        Task { await transport.open(self) }
+        transport.connections.spawnOpen(for: id) { [weak transport] in
+            guard let transport else { return }
+            await transport.open(self)
+        }
     }
 
     /// The session is open: handle what arrived before it, and everything after.
@@ -239,12 +176,10 @@ extension UnixSocketTransport {
     func initializeChannel(_ channel: Channel) -> EventLoopFuture<Void> {
         let id = UUID()
         let tasks = ConnectionTaskTracker()
-        guard connections.register(id: id, channel: channel, tasks: tasks) else {
+        guard connections.register(id: id, channel: channel, tasks: tasks, onUnclaimedClose: { [weak self] entry in
+            self?.handleUnclaimedClose(id: id, entry: entry)
+        }) else {
             return channel.close()
-        }
-        channel.closeFuture.whenComplete { [weak self] _ in
-            guard let self else { return }
-            Task { await self.cleanupConnection(id: id) }
         }
         let connection = UnixSocketServerConnection(id: id, channel: channel, tasks: tasks, transport: self)
         do {
@@ -261,13 +196,17 @@ extension UnixSocketTransport {
     ///
     /// A connection whose credentials cannot be read is closed: a session of this
     /// transport always has them, so `nil` keeps meaning "another transport".
+    /// Runs inside a task tracked by ``UnixSocketConnectionRegistry/spawnOpen(for:_:)``,
+    /// so ``stop()`` waits for it before shutting the event loop down.
     func open(_ connection: UnixSocketServerConnection) async {
+        guard connections.isOpen(id: connection.id) else { return }
         let credentials: PeerCredentials
         do {
             credentials = try await Self.peerCredentials(of: connection.channel)
         } catch {
             // A client that is already gone, typically: a liveness probe that
             // connects and closes at once.
+            guard connections.isOpen(id: connection.id) else { return }
             logger.notice("Could not read the peer credentials of a Unix socket client; closing it: \(error)")
             connection.channel.close(promise: nil)
             return
@@ -289,6 +228,7 @@ extension UnixSocketTransport {
             return
         }
         logger.info("Unix socket client connected (\(connection.id.abbreviated), \(credentials))")
+        await beforeEnablingAutoRead?()
         do {
             try await connection.channel.setOption(ChannelOptions.autoRead, value: true).get()
         } catch {
@@ -297,15 +237,28 @@ extension UnixSocketTransport {
     }
 
     /// Tears one connection down: its in-flight handlers cancelled, its channel
-    /// closed, its session removed. Reached from EOF, a channel error and
+    /// closed, its session removed. Reached from EOF, ``open(_:)`` failure, and
     /// ``disconnect(_:)``, so it is idempotent.
     func cleanupConnection(id: UUID) async {
-        if let entry = connections.remove(id: id) {
-            entry.tasks.cancelAll()
-            entry.channel.close(promise: nil)
+        if let closing = connections.beginClosing(id: id) {
+            let cancelled = closing.tasks.cancelAllReturningTasks()
+            connections.trackCancelledHandlers(cancelled)
+            await beforeClosingChannel?()
+            closing.closeChannel()
             logger.info("Unix socket client disconnected (\(id.abbreviated))")
         }
         await sessionManager.removeSession(id: id)
+    }
+
+    /// Finishes teardown for a connection whose channel closed on its own
+    /// (peer reset or pipeline error) before ``cleanupConnection(id:)`` or
+    /// shutdown claimed it. The channel is already closed, so nothing schedules
+    /// onto its event loop.
+    private func handleUnclaimedClose(id: UUID, entry: UnixSocketConnectionRegistry.Entry) {
+        let cancelled = entry.tasks.cancelAllReturningTasks()
+        connections.trackCancelledHandlers(cancelled)
+        logger.info("Unix socket client disconnected (\(id.abbreviated))")
+        Task { await self.sessionManager.removeSession(id: id) }
     }
 
     // MARK: - Peer credentials

@@ -106,14 +106,25 @@ extension UnixSocketTransport {
         guard let session = Session.current else {
             throw TransportError.bindingFailed("No active session for send")
         }
-        guard let channel = connections.channel(for: session.id) else {
-            throw TransportError.bindingFailed("No Unix socket connection for session \(session.id.abbreviated)")
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            let scheduled = connections.withChannel(for: session.id) { channel -> Bool in
+                logger.trace(
+                    "Unix socket OUT:\n\n\((String(bytes: data, encoding: .utf8) ?? "").redactedMessage)"
+                )
+                var buffer = channel.allocator.buffer(capacity: data.count + 1)
+                buffer.writeBytes(data)
+                buffer.writeInteger(UInt8(ascii: "\n"))
+                channel.writeAndFlush(buffer).whenComplete { result in
+                    continuation.resume(with: result)
+                }
+                return true
+            } ?? false
+            if !scheduled {
+                continuation.resume(throwing: TransportError.bindingFailed(
+                    "No Unix socket connection for session \(session.id.abbreviated)"
+                ))
+            }
         }
-        logger.trace("Unix socket OUT:\n\n\((String(bytes: data, encoding: .utf8) ?? "").redactedMessage)")
-        var buffer = channel.allocator.buffer(capacity: data.count + 1)
-        buffer.writeBytes(data)
-        buffer.writeInteger(UInt8(ascii: "\n"))
-        try await channel.writeAndFlush(buffer)
     }
 
     // MARK: - Listening
@@ -221,14 +232,21 @@ extension UnixSocketTransport {
             try? await listening.group.any().submit {}.get()
         }
 
-        let open = connections.closeAll()
-        var handlers: [Task<Void, Never>] = []
-        for entry in open.values {
-            handlers += entry.tasks.cancelAllReturningTasks()
-            entry.channel.close(promise: nil)
+        let snapshot = connections.beginShutdown()
+        await connections.waitForInFlightLoopCalls()
+
+        var handlers = snapshot.cancelledHandlers
+        for tracker in snapshot.trackers {
+            handlers += tracker.cancelAllReturningTasks()
         }
-        for entry in open.values {
-            try? await entry.channel.closeFuture.get()
+        for channel in snapshot.channels {
+            channel.close(promise: nil)
+        }
+        for channel in snapshot.channels {
+            try? await channel.closeFuture.get()
+        }
+        for openTask in snapshot.openTasks {
+            await openTask.value
         }
         if !(await Self.waitForHandlers(handlers, timeout: 5)) {
             logger.warning("Unix socket request handlers ignored cancellation for 5 s; shutting down anyway")
