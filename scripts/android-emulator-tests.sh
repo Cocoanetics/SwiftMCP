@@ -74,6 +74,13 @@ check_clock "before the tests"
 status=0
 # XCTest first, then Swift Testing. Flags go to the second only: XCTest rejects
 # --verbose before Swift Testing can run.
-adb shell "cd $remote && ./$runner && ./$runner --testing-library swift-testing" || status=$?
+#
+# At most 32 test cases at a time. Swift Testing would start all of them at once, and
+# the many servers they open together use more than 1,023 descriptors. The curl in
+# Swift's SDK for Android waits with select(), which cannot take a higher one, so
+# connections to local servers failed in tests all over the suite. The variable is set
+# in the emulator's shell, because `adb shell` does not pass on this machine's.
+limit=SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=32
+adb shell "cd $remote && ./$runner && $limit ./$runner --testing-library swift-testing" || status=$?
 check_clock "after the tests" || status=1
 exit "$status"
