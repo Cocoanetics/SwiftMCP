@@ -198,7 +198,7 @@ internal final class KeepAliveTestServer: @unchecked Sendable {
     init(trickleHeaders: Bool = false) throws {
         self.trickleHeaders = trickleHeaders
         (listener, port) = try bindLoopbackSocket()
-        guard listen(listener, 64) == 0 else { closeSocket(listener); throw POSIXError(.EADDRINUSE) }
+        guard listen(listener, 64) == 0 else { closeSocket(listener); throw POSIXError(.EIO) }
         // The threads that it starts inherit the block.
         POSIXSignalShield.withSIGPIPEBlockedForNewThreads {
             Thread.detachNewThread { [self] in acceptLoop() }

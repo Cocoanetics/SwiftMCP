@@ -245,8 +245,10 @@ struct MCPEventSubscriptionTests {
         let reopened = try MCPFileEventSubscriptionStore(fileURL: file)
         let loaded = try #require(try await reopened.subscription(id: stored.subscription.id, now: now))
         #expect(loaded.principal == "alice" && loaded.secret == secret)
+        #if !os(Windows) // Access there follows the directory's ACL, not a file mode.
         let attributes = try FileManager.default.attributesOfItem(atPath: file.path)
         #expect((attributes[.posixPermissions] as? Int) == 0o600)
+        #endif
     }
 
     @Test("A refresh without a cursor clears the stored one (both stores)")
@@ -269,21 +271,16 @@ struct MCPEventSubscriptionTests {
     func failedSaveIsNotCommitted() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("events-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer {
-            try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
-            try? FileManager.default.removeItem(at: directory)
-        }
+        defer { try? FileManager.default.removeItem(at: directory) }
         let store = try MCPFileEventSubscriptionStore(fileURL: directory.appendingPathComponent("subs.json"))
         let now = Date()
         let subscription = MCPEventSubscription(
             principal: "alice", name: "buildFinished", arguments: .object([:]), url: Self.url,
             secret: secret, createdAt: now, expiresAt: now.addingTimeInterval(600)
         )
-        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: directory.path)
-        guard (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) != nil,
-              !FileManager.default.isWritableFile(atPath: directory.path) else {
-            return // running as a user that ignores directory permissions
-        }
+        // A file in the directory's place makes the save fail on every platform and for every user.
+        try FileManager.default.removeItem(at: directory)
+        try Data().write(to: directory)
         await #expect(throws: (any Error).self) { try await store.upsert(subscription, now: now) }
         #expect(try await store.subscriptions(principal: nil, now: now).isEmpty)
     }

@@ -293,14 +293,20 @@ public actor MCPFileEventSubscriptionStore: MCPEventSubscriptionStore {
         let sorted = records.values.sorted { ($0.createdAt, $0.id) < ($1.createdAt, $1.id) }
         let directory = fileURL.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let contents = try encoder.encode(sorted)
 
+        #if os(Windows)
+        // `replaceItemAt` is not implemented there and ends the process. An atomic write also
+        // replaces the file in one step; who can read it follows from the directory's ACL.
+        try contents.write(to: fileURL, options: .atomic)
+        #else
         // The file holds webhook signing secrets: create the temporary file
         // private from the start, then move it into place, so it is never
         // readable by others, not even briefly.
         let temporary = directory.appendingPathComponent(".\(fileURL.lastPathComponent).\(UUID().uuidString).tmp")
         guard FileManager.default.createFile(
             atPath: temporary.path,
-            contents: try encoder.encode(sorted),
+            contents: contents,
             attributes: [.posixPermissions: 0o600]
         ) else {
             throw CocoaError(.fileWriteUnknown)
@@ -315,5 +321,6 @@ public actor MCPFileEventSubscriptionStore: MCPEventSubscriptionStore {
             try? FileManager.default.removeItem(at: temporary)
             throw error
         }
+        #endif
     }
 }

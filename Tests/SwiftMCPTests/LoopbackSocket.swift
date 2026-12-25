@@ -38,6 +38,8 @@ typealias LoopbackSocket = Int32
 private typealias AddressLength = socklen_t
 #endif
 
+// Every failure here is `EIO`: on Windows `POSIXError` has no socket codes.
+
 /// Opens a TCP socket that is neither bound nor connected.
 func openStreamSocket() throws -> LoopbackSocket {
     #if os(Windows)
@@ -75,7 +77,7 @@ func bindLoopbackSocket() throws -> (socket: LoopbackSocket, port: Int) {
     let bound = withLoopbackAddress(port: 0) { bind(opened, $0, $1) }
     guard bound == 0, let port = boundPort(of: opened) else {
         closeSocket(opened)
-        throw POSIXError(.EADDRINUSE)
+        throw POSIXError(.EIO)
     }
     return (opened, port)
 }

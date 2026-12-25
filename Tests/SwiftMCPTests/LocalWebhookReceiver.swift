@@ -75,14 +75,14 @@ final class SilentEndpoint: @unchecked Sendable {
         // Windows refuses attempts while a listener's queue is full, but leaves
         // them waiting when the listener wants to decide about each one itself.
         guard holdConnectionAttempts(of: listener) else { stop(); throw POSIXError(.EIO) }
-        guard listen(listener, 1) == 0 else { stop(); throw POSIXError(.EADDRINUSE) }
+        guard listen(listener, 1) == 0 else { stop(); throw POSIXError(.EIO) }
         #else
         // Linux drops connection attempts while a listener's queue is full. One
         // connection fills this one, and nobody accepts it.
-        guard listen(listener, 0) == 0 else { stop(); throw POSIXError(.EADDRINUSE) }
+        guard listen(listener, 0) == 0 else { stop(); throw POSIXError(.EIO) }
         let filler = try openStreamSocket()
         sockets.append(filler)
-        guard connectToLoopback(filler, port: port) else { stop(); throw POSIXError(.ECONNREFUSED) }
+        guard connectToLoopback(filler, port: port) else { stop(); throw POSIXError(.EIO) }
         #endif
         #endif
     }
@@ -121,7 +121,7 @@ final class LocalWebhookReceiver: @unchecked Sendable {
         self.handler = handler
         self.responseBody = responseBody
         let (listener, port) = try bindLoopbackSocket()
-        guard listen(listener, 16) == 0 else { closeSocket(listener); throw POSIXError(.EADDRINUSE) }
+        guard listen(listener, 16) == 0 else { closeSocket(listener); throw POSIXError(.EIO) }
         self.port = port
         self.listener = listener
         // A client may leave before its answer. The process does not always ignore the signal that
