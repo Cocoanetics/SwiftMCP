@@ -60,8 +60,14 @@ extension HTTPSSETransport {
 
 extension SessionManager {
     /// Pings the session and ends it when its client gave no sign of life in time.
-    func checkKeepAlive(_ session: Session, timeout: TimeInterval) async {
-        if await !session.respondsToPing(timeout: timeout) {
+    func checkKeepAlive(
+        _ session: Session,
+        timeout: TimeInterval,
+        sleep: @escaping @Sendable (TimeInterval) async throws -> Void = {
+            try await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000))
+        }
+    ) async {
+        if await !session.respondsToPing(timeout: timeout, sleep: sleep) {
             await disconnectSession(session)
         }
     }

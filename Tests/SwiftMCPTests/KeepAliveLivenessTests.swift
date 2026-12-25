@@ -125,20 +125,25 @@ struct KeepAliveLivenessTests {
         // Received before the ping, so no sign of life for it.
         await session.recordReceivedMessage()
 
-        let busyRound = Task { await manager.checkKeepAlive(session, timeout: 2) }
-        #expect(await HTTPTransportTestHelpers.waitForCondition(timeoutNanoseconds: 10_000_000_000) {
-            !transport.sentMessages.isEmpty
-        })
+        // The deadline passes when the test says so, not by the clock.
+        let busyDeadline = AsyncStream<Never>.makeStream()
+        let busyRound = Task {
+            await manager.checkKeepAlive(session, timeout: 30) { _ in for await _ in busyDeadline.stream {} }
+        }
+        #expect(await HTTPTransportTestHelpers.waitForCondition { !transport.sentMessages.isEmpty })
         await session.recordReceivedMessage()
+        busyDeadline.continuation.finish()
         await busyRound.value
         #expect(await manager.sessionIDs == [session.id])
 
-        let silentRound = Task { await manager.checkKeepAlive(session, timeout: 2) }
-        #expect(await HTTPTransportTestHelpers.waitForCondition(timeoutNanoseconds: 10_000_000_000) {
-            transport.sentMessages.count == 2
-        })
+        let silentDeadline = AsyncStream<Never>.makeStream()
+        let silentRound = Task {
+            await manager.checkKeepAlive(session, timeout: 30) { _ in for await _ in silentDeadline.stream {} }
+        }
+        #expect(await HTTPTransportTestHelpers.waitForCondition { transport.sentMessages.count == 2 })
         // What the server sends touches the session too, but is no sign of life.
         await session.touchActivity()
+        silentDeadline.continuation.finish()
         await silentRound.value
         #expect(await manager.sessionIDs.isEmpty)
     }

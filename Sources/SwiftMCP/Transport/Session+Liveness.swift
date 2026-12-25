@@ -14,13 +14,16 @@ extension Session {
     }
 
     /// Pings the client. Returns whether it is alive: it answered, or sent any other
-    /// message after the ping, before `timeout` passed.
-    internal func respondsToPing(timeout: TimeInterval) async -> Bool {
+    /// message after the ping, before `sleep` returned from waiting `timeout`.
+    internal func respondsToPing(
+        timeout: TimeInterval,
+        sleep: @escaping @Sendable (TimeInterval) async throws -> Void
+    ) async -> Bool {
         let receivedBefore = receivedMessageCount
         let id = JSONRPCID.string(UUID().uuidString)
         // Runs on this actor, so not before `send` has registered the ping.
         let deadline = Task {
-            try await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
+            try await sleep(timeout)
             _ = self.responses.fail(id, with: CancellationError())
         }
         defer { deadline.cancel() }
