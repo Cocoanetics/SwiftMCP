@@ -104,7 +104,7 @@ extension HTTPSSETransport {
 		session: Session,
 		origin: HTTPRequestOrigin
 	) async -> Bool {
-		await session.touchActivity()
+		await session.recordReceivedMessage()
 		let generalStreamContext = await sessionManager.primaryGeneralStreamID(for: session.id)
 			.map { OutboundStreamContext(streamID: $0, kind: .general) }
 

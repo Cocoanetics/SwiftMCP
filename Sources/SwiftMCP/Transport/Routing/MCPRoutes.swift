@@ -344,7 +344,7 @@ extension HTTPSSETransport {
 		guard let session = context.session else {
 			return await sessionManager.session(id: context.sessionID)
 		}
-		await session.touchActivity()
+		await session.recordReceivedMessage()
 		return session
 	}
 
@@ -367,7 +367,7 @@ extension HTTPSSETransport {
 				}
 				return await dispatcher.handle(messages)
 			}
-			return await self.server?.processBatch(messages, ignoringEmptyResponses: true) ?? []
+			return await self.server?.processBatch(messages) ?? []
 		}
 	}
 

@@ -22,7 +22,7 @@ public extension MCPServer {
     ///
     /// 1. Builds an ``MCPDispatcher`` over this server (applying the
     ///    initialize/batch gate, then dispatching through
-    ///    ``processBatch(_:ignoringEmptyResponses:)``) and hands it to every
+    ///    ``processBatch(_:)``) and hands it to every
     ///    transport via ``MCPTransport/connect(to:)``.
     /// 2. Runs every transport inside a `ServiceGroup`, trapping
     ///    `gracefulShutdownSignals` (SIGTERM/SIGINT by default). Each transport
