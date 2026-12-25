@@ -301,6 +301,32 @@ extension MCPServerProxy {
         headerParameters = nil
     }
 
+    /// Requests log notifications at or above `level` from the server (`logging/setLevel`).
+    ///
+    /// On a legacy session this sends `logging/setLevel` with `level`, telling the server
+    /// both the minimum severity to deliver and that this client asked for log messages
+    /// (so limited broadcasts with `onlyToSessionsThatAsked: true` include it). Throws
+    /// when the server answers with an error.
+    ///
+    /// Modern (`2026-07-28`) sessions have no `logging/setLevel` request; calling this
+    /// method on a modern session throws ``MCPServerProxyError/communicationError(_:)``
+    /// before anything is sent. Set ``requestLogLevel`` for per-request logging instead.
+    ///
+    /// - Parameter level: The minimum ``LogLevel`` the server should send.
+    public func setLogLevel(_ level: LogLevel) async throws {
+        if negotiatedEra == .modern {
+            let version = modernProtocolVersion ?? MCPProtocolVersion.modern
+            throw MCPServerProxyError.communicationError(
+                "logging/setLevel is not available on modern (\(version)) sessions; "
+                    + "set requestLogLevel for per-request logging instead"
+            )
+        }
+        try await requestResult(
+            method: "logging/setLevel",
+            params: ["level": .string(level.rawValue)]
+        )
+    }
+
     /// Sends a ping request to the server.
     ///
     /// The modern era has no `ping`. On a modern connection to a dual-era server

@@ -81,6 +81,13 @@ public actor Session {
     /// The minimum log level for this session (default: .info)
     public var minimumLogLevel: LogLevel = .info
 
+    /// Whether the client has asked for log messages via `logging/setLevel`
+    /// (or ``setMinimumLogLevel(_:)``).
+    ///
+    /// Starts `false` and becomes `true` once ``setMinimumLogLevel(_:)`` is called,
+    /// even when the requested level is `.info` (the default ``minimumLogLevel``).
+    public internal(set) var hasRequestedLogging: Bool = false
+
     /// Client capabilities received during initialization (if any).
     public var clientCapabilities: ClientCapabilities?
 
@@ -230,47 +237,6 @@ public actor Session {
         self.sseContinuation = continuation
     }
     #endif
-
-    // MARK: - Convenience Mutators
-
-    /// Update the access token stored for this session.
-    /// - Parameter token: The new access token value.
-    public func setAccessToken(_ token: String?) {
-        self.accessToken = token
-    }
-
-    /// Update the expiry date for the stored access token.
-    /// - Parameter date: The new expiry date.
-    public func setAccessTokenExpiry(_ date: Date?) {
-        self.accessTokenExpiry = date
-    }
-
-    /// Update the associated transport (weak reference) for this session.
-    public func setTransport(_ transport: (any Transport)?) {
-        self.transport = transport
-    }
-
-    #if Server
-    /// Update the connection associated with this session.
-    public func setConnection(_ connection: (any SSEConnection)?) {
-        self.connection = connection
-    }
-    #endif
-
-    /// Update the userInfo stored for this session.
-    public func setUserInfo(_ info: UserInfo?) {
-        self.userInfo = info
-    }
-
-    /// Update the ID token stored for this session.
-    public func setIDToken(_ token: String?) {
-        self.idToken = token
-    }
-
-    /// Update the expiry deadline used for retained sessions.
-    public func setExpiresAt(_ date: Date?) {
-        expiresAt = date
-    }
 
     /// Sends a JSON-RPC message to the client and waits for the response.
     /// - Parameter message: The JSON-RPC message to send

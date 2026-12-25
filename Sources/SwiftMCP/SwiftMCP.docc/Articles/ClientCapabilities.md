@@ -267,6 +267,19 @@ Elicitation supports these JSON Schema types for flat object structures:
 Supported string formats include: `email`, `uri`, `date`, `date-time`.
 String constraints like `minLength` and `maxLength` are also supported for validation.
 
+## Logging
+
+Legacy clients can opt in to server log notifications and set their minimum severity with `MCPServerProxy.setLogLevel(_:)`:
+
+```swift
+await proxy.setLogNotificationHandler(logHandler)
+try await proxy.setLogLevel(.warning)
+```
+
+Sending `logging/setLevel` updates the session's `minimumLogLevel` and marks `Session.hasRequestedLogging` as `true` (even when requesting `.info`), so the client receives server broadcasts sent with `onlyToSessionsThatAsked: true`.
+
+On modern (`2026-07-28`) sessions, `logging/setLevel` does not exist; calling `setLogLevel(_:)` throws without sending a request. Set `MCPServerProxy.requestLogLevel` for per-request log notifications instead.
+
 ## Best Practices
 
 1. **Always check capabilities** before using client features

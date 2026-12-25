@@ -133,9 +133,15 @@ public final class UnixSocketTransport: Transport, MCPTransport, Service, @unche
 // MARK: - Broadcasting
 
 extension UnixSocketTransport {
-    /// Broadcasts a log message to all connected sessions.
-    public func broadcastLog(_ message: LogMessage) async {
-        await sessionManager.broadcastLog(message)
+    /// Broadcasts a log message to connected sessions.
+    /// - Parameters:
+    ///   - message: The log message to broadcast.
+    ///   - onlyToSessionsThatAsked: When `true`, only sessions whose client asked for
+    ///     log messages via `logging/setLevel` (``Session/hasRequestedLogging``) receive
+    ///     the broadcast. Defaults to `false`, sending to every session at or above its
+    ///     ``Session/minimumLogLevel``.
+    public func broadcastLog(_ message: LogMessage, onlyToSessionsThatAsked: Bool = false) async {
+        await sessionManager.broadcastLog(message, onlyToSessionsThatAsked: onlyToSessionsThatAsked)
     }
 
     /// Broadcasts a tools list-changed notification to all connected sessions.

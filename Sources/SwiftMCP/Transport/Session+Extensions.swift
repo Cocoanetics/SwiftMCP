@@ -29,9 +29,11 @@ extension Session {
         try? await transport?.send(notification)
     }
 
-    /// Update the minimum log level for this session.
+    /// Update the minimum log level for this session and mark that the client
+    /// asked for log messages (``hasRequestedLogging``).
     public func setMinimumLogLevel(_ level: LogLevel) {
         self.minimumLogLevel = level
+        self.hasRequestedLogging = true
     }
 
     /// Send a log message notification to the client associated with this session.
@@ -221,5 +223,47 @@ extension Session {
     /// Mark the session as having received an MCP initialize request.
     public func markInitializeRequestReceived() {
         hasReceivedInitializeRequest = true
+    }
+}
+
+// MARK: - Convenience Mutators
+extension Session {
+    /// Update the access token stored for this session.
+    /// - Parameter token: The new access token value.
+    public func setAccessToken(_ token: String?) {
+        self.accessToken = token
+    }
+
+    /// Update the expiry date for the stored access token.
+    /// - Parameter date: The new expiry date.
+    public func setAccessTokenExpiry(_ date: Date?) {
+        self.accessTokenExpiry = date
+    }
+
+    /// Update the associated transport (weak reference) for this session.
+    public func setTransport(_ transport: (any Transport)?) {
+        self.transport = transport
+    }
+
+    #if Server
+    /// Update the connection associated with this session.
+    public func setConnection(_ connection: (any SSEConnection)?) {
+        self.connection = connection
+    }
+    #endif
+
+    /// Update the userInfo stored for this session.
+    public func setUserInfo(_ info: UserInfo?) {
+        self.userInfo = info
+    }
+
+    /// Update the ID token stored for this session.
+    public func setIDToken(_ token: String?) {
+        self.idToken = token
+    }
+
+    /// Update the expiry deadline used for retained sessions.
+    public func setExpiresAt(_ date: Date?) {
+        expiresAt = date
     }
 }

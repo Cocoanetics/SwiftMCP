@@ -12,11 +12,20 @@ extension SessionManager {
         }
     }
 
-    /// Broadcast a log message to all sessions, filtered by their minimumLogLevel.
-    func broadcastLog(_ message: LogMessage) async {
+    /// Broadcast a log message to sessions, filtered by their ``Session/minimumLogLevel``.
+    ///
+    /// - Parameters:
+    ///   - message: The log message to broadcast.
+    ///   - onlyToSessionsThatAsked: When `true`, only sessions whose client asked for
+    ///     log messages via `logging/setLevel` (``Session/hasRequestedLogging``) receive
+    ///     the broadcast. Defaults to `false`, sending to all sessions.
+    func broadcastLog(_ message: LogMessage, onlyToSessionsThatAsked: Bool = false) async {
         await cleanupExpiredState()
         for session in sessions.values {
             guard await unexpiredSession(id: session.id) === session else { continue }
+            if onlyToSessionsThatAsked {
+                guard await session.hasRequestedLogging else { continue }
+            }
             await session.work { session in
                 await session.sendLogNotification(message)
             }
