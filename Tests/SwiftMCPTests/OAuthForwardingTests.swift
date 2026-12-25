@@ -64,8 +64,15 @@ struct OAuthForwardingTests {
                 let answer = try await Self.userInfo(of: "user-\(number)", through: proxy)
                 #expect(answer == #"{"sub":"user-\#(number)"}"#)
             }
+            #if canImport(FoundationNetworking)
+            // Off Apple, forwarded requests share one process-wide session to avoid
+            // libcurl 8.11+ teardown aborts, so sequential requests reuse at most
+            // one pooled connection rather than leaking one per request.
+            #expect(await HTTPTransportTestHelpers.waitForCondition { issuer.adapterConnectionCount <= 1 })
+            #else
             // A session that nobody invalidates keeps its connection to the issuer.
             #expect(await HTTPTransportTestHelpers.waitForCondition { issuer.adapterConnectionCount == 0 })
+            #endif
         }
     }
 
