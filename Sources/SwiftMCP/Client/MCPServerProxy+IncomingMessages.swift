@@ -2,7 +2,11 @@
 import SwiftCross
 
 extension MCPServerProxy {
-    internal func processIncomingMessage(event: String = "", data: String) async {
+    internal func processIncomingMessage(
+        event: String = "",
+        data: String,
+        notifications: NotificationQueue
+    ) async {
         if data.isEmpty {
             return
         }
@@ -26,13 +30,16 @@ extension MCPServerProxy {
         logger.trace("[MCP DEBUG] Received JSON-RPC message: \(data.redactedMessage)")
         let decoder = JSONDecoder()
         if let message = try? decoder.decode(JSONRPCMessage.self, from: jsonData) {
-            await dispatchDecodedMessage(message)
+            await dispatchDecodedMessage(message, notifications: notifications)
         } else {
             logger.error("[MCP DEBUG] Failed to decode JSON-RPC message")
         }
     }
 
-    private func dispatchDecodedMessage(_ message: JSONRPCMessage) async {
+    private func dispatchDecodedMessage(
+        _ message: JSONRPCMessage,
+        notifications: NotificationQueue
+    ) async {
         switch message {
         case .request(let requestData):
             if requestData.method == "ping" {
@@ -42,7 +49,7 @@ extension MCPServerProxy {
                 logger.debug("[MCP DEBUG] Ignoring client request: \(requestData.method)")
             }
         case .notification(let notification):
-            await handleNotification(notification)
+            notifications.enqueue(notification)
         case .response, .errorResponse:
             let delivered = message.id.map { responses.resolve($0, with: message) } ?? false
             if !delivered {
