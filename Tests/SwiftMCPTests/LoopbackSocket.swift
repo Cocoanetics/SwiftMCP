@@ -152,10 +152,12 @@ func stopListening(on listener: LoopbackSocket) {
 /// two seconds before it reports that a port is closed. Without effect if Windows refuses the setting.
 private func failFastWhenRefused(_ socket: LoopbackSocket) {
     // SIO_TCP_INITIAL_RTO and its TCP_INITIAL_RTO_PARAMETERS: a 16-bit round-trip time, the number
-    // of repetitions and a byte of padding. 0xFE is TCP_INITIAL_RTO_NO_SYN_RETRANSMISSIONS. Swift
-    // imports none of them. libuv sets the same values for loopback connections.
+    // of repetitions and a byte of padding. 0xFFFF is TCP_INITIAL_RTO_UNSPECIFIED_RTT (leaving the
+    // initial RTT at Windows' default for live listeners) and 0xFE is
+    // TCP_INITIAL_RTO_NO_SYN_RETRANSMISSIONS. Swift imports none of them. libuv sets the same
+    // values for loopback connections.
     let setInitialRetransmission: DWORD = 0x9800_0011
-    var parameters: [UInt8] = [0xFE, 0, 0xFE, 0]
+    var parameters: [UInt8] = [0xFF, 0xFF, 0xFE, 0]
     var returned: DWORD = 0
     _ = WSAIoctl(socket, setInitialRetransmission, &parameters, DWORD(parameters.count), nil, 0, &returned, nil, nil)
 }
