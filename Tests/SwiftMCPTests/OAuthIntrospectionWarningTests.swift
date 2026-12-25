@@ -12,7 +12,10 @@ import HTTPTypes
 import Testing
 @testable import SwiftMCP
 
-@Suite("Warnings about failed introspections", .tags(.unit), .loopbackShared, .timeLimit(.minutes(1)))
+/// One test at a time, because each of them starts a server. The curl in Swift's SDK for Android
+/// cannot use a descriptor above 1,023: once all suites together have that many open, it connects
+/// to no server any more.
+@Suite("Warnings about failed introspections", .tags(.unit), .serialized, .loopbackShared, .timeLimit(.minutes(1)))
 struct OAuthIntrospectionWarningTests {
     private static let token = "a+b/c&d%25=="
     private static let clientSecret = "s&cret"
