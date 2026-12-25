@@ -23,8 +23,9 @@ import Logging
 /// an engine-side `terminate()` — and each such touch after
 /// `shutdownGracefully` closed the loop is NIO's "Cannot schedule tasks on an
 /// EventLoop that has already shut down". `quiesce(slowHandlerWarningAfter:)`
-/// closes every channel and awaits its handler tasks while the loops are still
-/// up, so no touch is left to land on a closed one.
+/// refuses new off-loop schedules, waits for any already in ``withChannel(_:_:)``,
+/// then closes every channel and awaits its handler tasks while the loops are
+/// still up, so no touch is left to land on a closed one.
 ///
 /// Lock-protected rather than an actor: registration runs on an event loop,
 /// inside the synchronous child-channel initializer.
@@ -38,6 +39,11 @@ final class NIOConnectionRegistry: @unchecked Sendable {
     }
     private var tasks: [UUID: HandlerTask] = [:]
     private var isQuiescing = false
+    /// Off-loop event-loop scheduling calls currently in progress. Quiesce
+    /// waits until this reaches zero before closing channels and, later, the
+    /// adapter shuts the loops down.
+    private var activeLoopCalls = 0
+    private var loopCallsDrainedWaiters: [CheckedContinuation<Void, Never>] = []
 
     init(logger: Logger) {
         self.logger = logger
@@ -46,6 +52,12 @@ final class NIOConnectionRegistry: @unchecked Sendable {
     /// Includes cancelled tasks until their operation has actually returned.
     var taskCount: Int { lock.withLock { tasks.count } }
     var connectionCount: Int { lock.withLock { channels.count } }
+    /// True while `quiesce` is blocked on a ``withChannel(_:_:)`` call that
+    /// started before the quiesce. The shutdown-race test waits on this
+    /// instead of a timeout.
+    var isWaitingForInFlightLoopCalls: Bool {
+        lock.withLock { isQuiescing && !loopCallsDrainedWaiters.isEmpty }
+    }
 
     /// Accepted sockets grouped by remote host, without the port. A channel
     /// whose address is not known yet counts as unnamed.
@@ -106,6 +118,23 @@ final class NIOConnectionRegistry: @unchecked Sendable {
         }
     }
 
+    /// Runs `body` with `channel` while preventing quiesce from finishing until
+    /// `body` returns. Returns `nil` when the channel is gone or quiesce has
+    /// begun, so a later `terminate()` or `endResponse()` does nothing.
+    ///
+    /// `body` must be synchronous and only schedule NIO work: it holds the
+    /// shutdown pin until it returns.
+    func withChannel<T>(_ channel: Channel, _ body: (Channel) -> T) -> T? {
+        let accepted = lock.withLock { () -> Bool in
+            guard !isQuiescing, channels[ObjectIdentifier(channel)] != nil else { return false }
+            activeLoopCalls += 1
+            return true
+        }
+        guard accepted else { return nil }
+        defer { finishLoopCall() }
+        return body(channel)
+    }
+
     /// Close every tracked connection, then cancel its handler tasks and wait
     /// for every one of them to finish.
     ///
@@ -126,6 +155,7 @@ final class NIOConnectionRegistry: @unchecked Sendable {
             isQuiescing = true
             return (Array(self.channels.values), self.tasks.values.map(\.task))
         }
+        await waitForInFlightLoopCalls()
         for channel in channels {
             channel.close(promise: nil)
         }
@@ -149,6 +179,29 @@ final class NIOConnectionRegistry: @unchecked Sendable {
             await task.value
         }
         watchdog.cancel()
+    }
+
+    /// Waits until every ``withChannel(_:_:)`` call that started before quiesce
+    /// has finished scheduling onto the event loop.
+    private func waitForInFlightLoopCalls() async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let drained: Bool = lock.withLock {
+                if activeLoopCalls == 0 { return true }
+                loopCallsDrainedWaiters.append(continuation)
+                return false
+            }
+            if drained { continuation.resume() }
+        }
+    }
+
+    private func finishLoopCall() {
+        let waiters: [CheckedContinuation<Void, Never>] = lock.withLock {
+            activeLoopCalls -= 1
+            guard isQuiescing, activeLoopCalls == 0 else { return [] }
+            defer { loopCallsDrainedWaiters.removeAll() }
+            return loopCallsDrainedWaiters
+        }
+        waiters.forEach { $0.resume() }
     }
 }
 #endif
