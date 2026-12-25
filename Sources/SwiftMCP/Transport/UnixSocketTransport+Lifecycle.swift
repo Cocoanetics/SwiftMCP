@@ -33,7 +33,38 @@ extension UnixSocketTransport {
     ///   path, ``UnixSocketError/notASocket(path:)`` when a file that is not a
     ///   socket is there, or ``UnixSocketError/operationFailed(operation:path:errno:)``.
     public func start() async throws {
-        guard lifecycle.beginStarting() else { return }
+        _ = try await startOrJoin()
+    }
+
+    /// Starts the transport and returns once it has stopped: through ``stop()``,
+    /// a graceful shutdown of its `ServiceGroup`, or cancellation.
+    ///
+    /// When the transport has been started already, this waits for that start to end. Once it
+    /// has ended, neither cancellation nor a graceful shutdown affects a later start.
+    public func run() async throws {
+        let generation = try await startOrJoin()
+        await withGracefulShutdownHandler {
+            await withTaskCancellationHandler {
+                await lifecycle.waitUntilStopped(generation: generation)
+            } onCancel: {
+                self.requestStop(generation: generation)
+            }
+        } onGracefulShutdown: { [weak self] in
+            self?.requestStop(generation: generation)
+        }
+    }
+
+    /// Stops accepting, closes every connection — cancelling its in-flight
+    /// requests — removes the socket file and shuts the event loop down.
+    /// Idempotent; a concurrent call waits for the first.
+    public func stop() async throws {
+        await lifecycle.stop(startTeardown)?.value
+    }
+
+    /// Does what ``start()`` does, and returns the generation of the start it made or joined.
+    private func startOrJoin() async throws -> UInt64 {
+        let (generation, isNew) = lifecycle.beginStarting()
+        guard isNew else { return generation }
         let listening: UnixSocketLifecycle.Listening
         do {
             listening = try await listen()
@@ -43,41 +74,18 @@ extension UnixSocketTransport {
         }
         listening.listener.closeFuture.whenComplete { [weak self] _ in
             // The listener only closes on its own when it fails; stop cleanly then.
-            self?.requestStop()
+            self?.requestStop(generation: generation)
         }
         logger.info("Listening on Unix socket \(path)")
         // There is a teardown to wait for when `stop()` was called while starting.
         await lifecycle.finishStarting(listening, startTeardown)?.value
+        return generation
     }
 
-    /// Starts the transport and returns once it has stopped: through ``stop()``,
-    /// a graceful shutdown of its `ServiceGroup`, or cancellation.
-    public func run() async throws {
-        try await start()
-        await withGracefulShutdownHandler {
-            await withTaskCancellationHandler {
-                await lifecycle.waitUntilStopped()
-            } onCancel: {
-                self.requestStop()
-            }
-        } onGracefulShutdown: { [weak self] in
-            self?.requestStop()
-        }
-    }
-
-    /// Stops accepting, closes every connection — cancelling its in-flight
-    /// requests — removes the socket file and shuts the event loop down.
-    /// Idempotent; a concurrent call waits for the first.
-    public func stop() async throws {
-        await requestStop()?.value
-    }
-
-    /// Begins to stop, unless that has begun already, and returns the teardown to wait for.
-    /// Whatever stops the transport from inside calls this right away: from a task of its own,
-    /// the call could come after the next `start()`, and would stop the transport again.
-    @discardableResult
-    private func requestStop() -> Task<Void, Never>? {
-        lifecycle.stop(startTeardown)
+    /// Stops the transport from inside. The caller names the start it belongs to, because the
+    /// owner may have started the transport again by now, and that start must go on.
+    private func requestStop(generation: UInt64) {
+        _ = lifecycle.stop(generation: generation, startTeardown)
     }
 
     private func startTeardown(of listening: UnixSocketLifecycle.Listening) -> Task<Void, Never> {

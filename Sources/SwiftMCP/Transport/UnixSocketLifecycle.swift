@@ -58,14 +58,21 @@ final class UnixSocketLifecycle: @unchecked Sendable {
 
     private let lock = NSLock()
     private var phase: Phase = .stopped
+    /// The start that the phase belongs to. Each one gets the next number, so that whatever
+    /// belongs to an earlier start can tell that the transport has been started again.
+    private var generation: UInt64 = 0
+    /// Those who wait for this start to end.
     private var waiters: [CheckedContinuation<Void, Never>] = []
 
-    /// `true` when the transport was stopped and is now starting.
-    func beginStarting() -> Bool {
+    /// Begins a new start when the transport is stopped, and joins the current one otherwise.
+    /// Returns its generation in the same step: by the time of a later question, the transport
+    /// could have been started again.
+    func beginStarting() -> (generation: UInt64, isNew: Bool) {
         lock.withLock {
-            guard case .stopped = phase else { return false }
+            guard case .stopped = phase else { return (generation, false) }
+            generation += 1
             phase = .starting(stopRequested: false)
-            return true
+            return (generation, true)
         }
     }
 
@@ -100,8 +107,13 @@ final class UnixSocketLifecycle: @unchecked Sendable {
 
     /// The teardown to wait for: started now by `makeTeardown` when running, the
     /// one in progress when stopping, `nil` otherwise.
-    func stop(_ makeTeardown: (Listening) -> Task<Void, Never>) -> Task<Void, Never>? {
+    ///
+    /// - Parameter generation: The only start to stop. `nil` stops whichever is current.
+    func stop(
+        generation: UInt64? = nil, _ makeTeardown: (Listening) -> Task<Void, Never>
+    ) -> Task<Void, Never>? {
         lock.withLock {
+            if let generation, generation != self.generation { return nil }
             switch phase {
             case .running(let listening):
                 let teardown = makeTeardown(listening)
@@ -127,10 +139,11 @@ final class UnixSocketLifecycle: @unchecked Sendable {
         resumed.forEach { $0.resume() }
     }
 
-    /// Returns once the transport is stopped.
-    func waitUntilStopped() async {
+    /// Returns once the given start has ended, at once if a later one has begun.
+    func waitUntilStopped(generation: UInt64) async {
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             let stopped: Bool = lock.withLock {
+                if generation != self.generation { return true }
                 if case .stopped = phase { return true }
                 waiters.append(continuation)
                 return false
