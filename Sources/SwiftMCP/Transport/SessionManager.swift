@@ -45,6 +45,8 @@ actor SessionManager {
     internal let retentionInterval: TimeInterval
     /// Idle-session lifetime; defaults to stream retention for existing callers.
     internal let sessionRetentionInterval: TimeInterval
+    /// Whether a client has its session as soon as it connects, before its first message.
+    internal let sessionsAwaitFirstMessage: Bool
 
     /// Sessions whose most recent resource-updated broadcast could not be
     /// routed, so the outage is logged once instead of once per broadcast.
@@ -96,12 +98,14 @@ actor SessionManager {
         transport: (any Transport)? = nil,
         retentionInterval: TimeInterval = 5 * 60,
         sessionRetentionInterval: TimeInterval? = nil,
+        sessionsAwaitFirstMessage: Bool = false,
         onConnectionRegistered: (@Sendable (Int) -> Void)? = nil,
         onConnectionRemoved: (@Sendable (Int) -> Void)? = nil
     ) {
         self.transport = transport
         self.retentionInterval = retentionInterval
         self.sessionRetentionInterval = sessionRetentionInterval ?? retentionInterval
+        self.sessionsAwaitFirstMessage = sessionsAwaitFirstMessage
         self.onConnectionRegistered = onConnectionRegistered
         self.onConnectionRemoved = onConnectionRemoved
         self.hub = SSEStreamHub(bufferCapacity: 256, retentionInterval: retentionInterval)

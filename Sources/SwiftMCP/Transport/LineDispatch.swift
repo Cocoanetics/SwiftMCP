@@ -73,6 +73,7 @@ enum LineDispatch {
         await session.work { _ in
             do {
                 let messages = try JSONRPCMessage.decodeMessages(from: data)
+                await session.setAwaitsFirstMessage(false)
                 if let dispatcher = route.dispatcher {
                     try await dispatch(messages, through: dispatcher, route: route)
                 } else {

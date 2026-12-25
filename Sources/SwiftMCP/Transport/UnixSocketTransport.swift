@@ -70,7 +70,7 @@ public final class UnixSocketTransport: Transport, MCPTransport, Service, @unche
 
     internal let connections = UnixSocketConnectionRegistry()
     internal let lifecycle = UnixSocketLifecycle()
-    internal lazy var sessionManager = SessionManager(transport: self)
+    internal lazy var sessionManager = SessionManager(transport: self, sessionsAwaitFirstMessage: true)
 
     /// Creates a server-coupled transport.
     ///
