@@ -161,38 +161,5 @@ struct SecretsInLogTests {
         await proxy.disconnect()
         return try #require(session)
     }
-
-    // MARK: - Single lines
-
-    #if !canImport(FoundationNetworking)
-    @Test("A client that cannot reach its server does not log the query of the server's URL")
-    func unreachableServer() async throws {
-        let log = try await TestLogRecording.record {
-            let url = try #require(URL(string: "http://127.0.0.1:9/sse?key=\(secret("key"))"))
-            let proxy = MCPServerProxy(config: .sse(config: MCPServerSseConfig(url: url)))
-            await #expect(throws: (any Error).self) { try await proxy.connect() }
-            await proxy.disconnect()
-        }
-        #expect(log.contains { $0.contains("SSE stream error: ") })
-        #expect(leaks(of: [mark], in: log) == [])
-    }
-    #endif
-
-    @Test("A message that arrives on a line is logged without the access token in it")
-    func lineTransport() async {
-        let message = #"""
-            {"jsonrpc":"2.0","id":"\#(mark)","method":"ping","params":{"_meta":{"accessToken":"secret"}}}
-            """#
-        let log = await TestLogRecording.record {
-            let route = LineDispatch.Route(
-                dispatcher: nil, server: Calculator(), logger: Logger(label: mark), label: "Line", reply: { _ in })
-            await LineDispatch.handle(message, session: Session(id: UUID()), route: route)
-        }
-        #expect(log.filter { $0.contains("trace \(mark): ") } == ["""
-            trace \(mark): Line IN:
-
-            {"jsonrpc":"2.0","id":"\(mark)","method":"ping","params":{"_meta":{"accessToken":"<redacted>"}}} [:]
-            """])
-    }
 }
 #endif

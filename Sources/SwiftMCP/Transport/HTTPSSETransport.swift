@@ -347,7 +347,7 @@ public final class HTTPSSETransport: Transport, MCPTransport, Service, MCPHTTPEn
             let response = try await routeMatch.route.handler(self, request)
             return response.engineResponse
         } catch {
-            logger.error("Route handler error: \(error)")
+            logger.error("Route handler error: \(error.redactedDescription)")
             return EngineResponse(
                 status: .internalServerError,
                 headerFields: [:],

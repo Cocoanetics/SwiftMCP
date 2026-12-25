@@ -177,9 +177,10 @@ extension MCPServerProxy {
             // are excluded: their 404 can also mean an expired resume point on a
             // still-live session.
             if httpResponse.statusCode == 404, sessionID != nil, requestBody != nil {
-                logger.error(
-                    "[MCP DEBUG] Streamable request rejected — session invalidated by server: \(responseBody)"
-                )
+                // The answer may repeat the session ID, and the response can have named another.
+                let sentSessionID = request.value(forHTTPHeaderField: HTTPField.Name.mcpSessionID.rawName)
+                let answer = responseBody.abbreviating(sessionIDs: sentSessionID, sessionID).redactedMessage
+                logger.error("[MCP DEBUG] Streamable request rejected — session invalidated by server: \(answer)")
                 throw MCPServerProxyError.sessionInvalidated
             }
 

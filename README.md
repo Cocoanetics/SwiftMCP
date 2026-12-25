@@ -405,7 +405,8 @@ At `trace` that log contains whole messages: the arguments and results of tools,
 over HTTP the bodies of your own routes, unless they are longer than 1 MB. Treat it as
 confidential. At every level the library leaves out the secrets it knows:
 
-- of the URL of a request, and of a URL in a header, everything from the `?` or `#` on
+- of the URL of a request, and of a URL in a header, everything from the `?` or `#` on,
+  and a user name and password
 - the bodies at the OAuth endpoints, and the access token a client can send in `_meta`
 - the values of `Authorization`, `Proxy-Authorization`, `Cookie` and `Set-Cookie`, and
   of headers with `api-key`, `apikey`, `token`, `secret` or `password` in their name
