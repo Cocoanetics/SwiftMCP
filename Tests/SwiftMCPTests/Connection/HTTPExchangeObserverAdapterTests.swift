@@ -130,7 +130,7 @@ private final class RawHTTPClient: Sendable {
     func reset() async throws {
         let channel = try #require(self.channel.value)
         let provider = try #require(channel as? SocketOptionProvider)
-        try await provider.setSoLinger(linger(l_onoff: 1, l_linger: 0)).get()
+        try await provider.setSoLinger(NIOLinger(l_onoff: 1, l_linger: 0)).get()
         try await channel.close().get()
     }
 
