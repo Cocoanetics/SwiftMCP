@@ -55,7 +55,7 @@ struct BroadcastResourceUpdatedTests {
         iteration: Int
     ) async throws {
         let mcpURL = baseURL.appendingPathComponent("mcp")
-        let urlSession = URLSession(configuration: .ephemeral)
+        let urlSession = URLSession.forTest()
 
         // 1. initialize — the first request the server ever sees.
         let (sessionID, initEvents) = try await Self.naming("initialize (iteration \(iteration))", on: transport) {

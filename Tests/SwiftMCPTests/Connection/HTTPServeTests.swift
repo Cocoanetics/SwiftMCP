@@ -112,7 +112,7 @@ struct HTTPServeTests {
         let messagesURL = try #require(URL(string: endpointEvent.data))
 
         // POST initialize to the legacy endpoint; the reply arrives on the stream.
-        let postSession = URLSession(configuration: .ephemeral)
+        let postSession = URLSession.forTest()
         var initRequest = URLRequest(url: messagesURL)
         initRequest.httpMethod = "POST"
         initRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -184,7 +184,7 @@ struct HTTPServeTests {
             ]),
             .request(id: 2, method: "ping")
         ]
-        let postSession = URLSession(configuration: .ephemeral)
+        let postSession = URLSession.forTest()
         var post = URLRequest(url: messagesURL)
         post.httpMethod = "POST"
         post.setValue("application/json", forHTTPHeaderField: "Content-Type")

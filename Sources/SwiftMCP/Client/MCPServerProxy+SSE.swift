@@ -31,6 +31,7 @@ extension MCPServerProxy {
         // Keep the default finite request timeout for legacy POSTs. Streaming
         // requests override it on their URLRequest below.
         configuration.timeoutIntervalForResource = Self.streamTimeout
+        configuration.avoidWaitingForConnections()
         let session = MCPProxyHTTPSession(configuration: configuration)
         httpSession = session
         return session

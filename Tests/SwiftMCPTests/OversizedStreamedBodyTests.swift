@@ -34,7 +34,7 @@ struct OversizedStreamedBodyTests {
         request.setValue("application/json, text/event-stream", forHTTPHeaderField: "Accept")
         request.httpBodyStream = InputStream(data: Data(repeating: 0x20, count: 2 << 20))
 
-        let session = URLSession(configuration: .ephemeral)
+        let session = URLSession.forTest()
         do {
             let (_, response) = try await session.data(for: request)
             let httpResponse = try #require(response as? HTTPURLResponse)

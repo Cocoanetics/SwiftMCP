@@ -34,7 +34,7 @@ struct HTTPTransportLegacySSETests {
         #expect(hasEndpoint)
         #expect(messagesURL.path.hasPrefix("/messages/"))
 
-        let postSession = URLSession(configuration: .ephemeral)
+        let postSession = URLSession.forTest()
         var initRequest = URLRequest(url: messagesURL)
         initRequest.httpMethod = "POST"
         initRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -68,7 +68,7 @@ struct HTTPTransportLegacySSETests {
         let (transport, baseURL) = try await HTTPTransportTestHelpers.startTransport()
         defer { Task { try? await transport.stop() } }
 
-        let session = URLSession(configuration: .ephemeral)
+        let session = URLSession.forTest()
         let url = baseURL
             .appendingPathComponent("messages")
             .appendingPathComponent(UUID().uuidString)

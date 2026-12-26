@@ -87,5 +87,18 @@ struct MCPProxyHTTPSessionTests {
         #expect(MCPProxyHTTPSession(configuration: other).session !== first.session)
     }
     #endif
+
+    /// The answer to a request that waited for a connection can get lost on Windows (#457).
+    @Test("On Windows, the client's requests never wait for a connection")
+    func requestsDoNotWaitForConnections() async throws {
+        let url = try #require(URL(string: "http://127.0.0.1:9/mcp"))
+        let proxy = MCPServerProxy(config: .sse(config: MCPServerSseConfig(url: url)))
+        let limit = try await proxy.sharedURLSession().session.configuration.httpMaximumConnectionsPerHost
+        #if os(Windows)
+        #expect(limit == 0)
+        #else
+        #expect(limit == URLSessionConfiguration.default.httpMaximumConnectionsPerHost)
+        #endif
+    }
 }
 #endif

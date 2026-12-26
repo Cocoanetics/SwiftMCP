@@ -220,7 +220,7 @@ struct BroadcastZombieRegressionTests {
         let (transport, baseURL) = try await HTTPTransportTestHelpers.startTransport(
             server: PushFixtureServer(), retentionInterval: 1.0
         )
-        let urlSession = URLSession(configuration: .ephemeral)
+        let urlSession = URLSession.forTest()
 
         do {
             try await body(transport, baseURL.appendingPathComponent("mcp"), urlSession)

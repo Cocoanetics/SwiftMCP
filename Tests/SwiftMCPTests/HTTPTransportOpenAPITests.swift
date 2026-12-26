@@ -17,7 +17,7 @@ struct HTTPTransportOpenAPITests {
         let (sessionID, _) = try await HTTPTransportTestHelpers.initializeSession(
             url: baseURL.appendingPathComponent("mcp")
         )
-        let session = URLSession(configuration: .ephemeral)
+        let session = URLSession.forTest()
 
         var deleteReq = URLRequest(url: baseURL.appendingPathComponent("mcp"))
         deleteReq.httpMethod = "DELETE"
@@ -32,7 +32,7 @@ struct HTTPTransportOpenAPITests {
         let (transport, baseURL) = try await HTTPTransportTestHelpers.startTransport()
         defer { Task { try? await transport.stop() } }
 
-        let session = URLSession(configuration: .ephemeral)
+        let session = URLSession.forTest()
         var request = URLRequest(url: baseURL.appendingPathComponent("mcp"))
         request.httpMethod = "DELETE"
         request.setValue(UUID().uuidString, forHTTPHeaderField: "Mcp-Session-Id")
@@ -54,7 +54,7 @@ struct HTTPTransportOpenAPITests {
         defer { Task { try? await transport.stop() } }
 
         let url = baseURL.appendingPathComponent("mcp")
-        let sharedSession = URLSession(configuration: .ephemeral)
+        let sharedSession = URLSession.forTest()
         let (sessionID, _) = try await HTTPTransportTestHelpers.initializeSession(
             url: url, urlSession: sharedSession
         )
@@ -128,7 +128,7 @@ struct HTTPTransportOpenAPITests {
         let (transport, baseURL) = try await HTTPTransportTestHelpers.startTransport()
         defer { Task { try? await transport.stop() } }
 
-        let session = URLSession(configuration: .ephemeral)
+        let session = URLSession.forTest()
         var request = URLRequest(url: baseURL.appendingPathComponent("mcp"))
         request.httpMethod = "OPTIONS"
 
@@ -152,7 +152,7 @@ struct HTTPTransportOpenAPITests {
         try await transport.start()
         defer { Task { try? await transport.stop() } }
 
-        let session = URLSession(configuration: .ephemeral)
+        let session = URLSession.forTest()
         let url = URL(string: "http://127.0.0.1:\(transport.port)/.well-known/ai-plugin.json")!
 
         let (data, response) = try await session.data(from: url)
@@ -170,7 +170,7 @@ struct HTTPTransportOpenAPITests {
         let (transport, baseURL) = try await HTTPTransportTestHelpers.startTransport()
         defer { Task { try? await transport.stop() } }
 
-        let session = URLSession(configuration: .ephemeral)
+        let session = URLSession.forTest()
         let url = URL(string: "\(baseURL.absoluteString)/.well-known/ai-plugin.json")!
 
         let (_, response) = try await session.data(from: url)
@@ -185,7 +185,7 @@ struct HTTPTransportOpenAPITests {
         try await transport.start()
         defer { Task { try? await transport.stop() } }
 
-        let session = URLSession(configuration: .ephemeral)
+        let session = URLSession.forTest()
         let url = URL(string: "http://127.0.0.1:\(transport.port)/openapi.json")!
 
         let (data, response) = try await session.data(from: url)
@@ -208,7 +208,7 @@ struct HTTPTransportOpenAPITests {
         try await transport.start()
         defer { Task { try? await transport.stop() } }
 
-        let session = URLSession(configuration: .ephemeral)
+        let session = URLSession.forTest()
         let url = URL(string: "http://127.0.0.1:\(transport.port)/calculator/add")!
 
         var request = URLRequest(url: url)
@@ -228,7 +228,7 @@ struct HTTPTransportOpenAPITests {
         let (transport, baseURL) = try await HTTPTransportTestHelpers.startTransport()
         defer { Task { try? await transport.stop() } }
 
-        let session = URLSession(configuration: .ephemeral)
+        let session = URLSession.forTest()
         var request = URLRequest(url: baseURL.appendingPathComponent("mcp"))
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -243,7 +243,7 @@ struct HTTPTransportOpenAPITests {
         let (transport, baseURL) = try await HTTPTransportTestHelpers.startTransport()
         defer { Task { try? await transport.stop() } }
 
-        let session = URLSession(configuration: .ephemeral)
+        let session = URLSession.forTest()
         var request = URLRequest(url: baseURL.appendingPathComponent("sse"))
         request.setValue("application/json", forHTTPHeaderField: "Accept")
 
@@ -256,7 +256,7 @@ struct HTTPTransportOpenAPITests {
         let (transport, baseURL) = try await HTTPTransportTestHelpers.startTransport()
         defer { Task { try? await transport.stop() } }
 
-        let session = URLSession(configuration: .ephemeral)
+        let session = URLSession.forTest()
         let request = try HTTPTransportTestHelpers.streamablePOSTRequest(
             url: baseURL.appendingPathComponent("mcp"),
             message: HTTPTransportTestHelpers.initializeRequest(),
@@ -271,7 +271,7 @@ struct HTTPTransportOpenAPITests {
         let (transport, baseURL) = try await HTTPTransportTestHelpers.startTransport()
         defer { Task { try? await transport.stop() } }
 
-        let session = URLSession(configuration: .ephemeral)
+        let session = URLSession.forTest()
         let (_, response) = try await session.data(from: baseURL.appendingPathComponent("nonexistent"))
         #expect((response as! HTTPURLResponse).statusCode == 404)
     }

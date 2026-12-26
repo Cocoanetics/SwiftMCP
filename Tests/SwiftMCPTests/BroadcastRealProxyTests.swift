@@ -60,7 +60,7 @@ struct BroadcastRealProxyTests {
 
         // Agent-like background POST traffic on its own session, as the daemon
         // sees from CLI/agent clients while the app connects.
-        let agentSession = URLSession(configuration: .ephemeral)
+        let agentSession = URLSession.forTest()
         let agentTraffic = try await startAgentTraffic(mcpURL: mcpURL, urlSession: agentSession)
 
         let recorder = PushRecorder()

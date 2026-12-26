@@ -20,7 +20,7 @@ struct BatchingGateHTTPTests {
         request.setValue("application/json, text/event-stream", forHTTPHeaderField: "Accept")
         request.httpBody = try JSONEncoder().encode(messages)
 
-        let session = URLSession(configuration: .ephemeral)
+        let session = URLSession.forTest()
         let (data, response) = try await session.data(for: request)
         let httpResponse = try #require(response as? HTTPURLResponse)
         return (httpResponse, data)
