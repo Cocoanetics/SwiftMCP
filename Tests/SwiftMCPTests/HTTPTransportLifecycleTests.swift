@@ -214,7 +214,7 @@ struct HTTPTransportLifecycleTests {
         #else
         for _ in 0..<5 {
             let (transport, baseURL) = try await HTTPTransportTestHelpers.startTransport()
-            let urlSession = URLSession(configuration: .ephemeral)
+            let urlSession = URLSession.forTest()
             let (sessionID, _) = try await HTTPTransportTestHelpers.initializeSession(
                 url: baseURL.appendingPathComponent("mcp"), urlSession: urlSession
             )
@@ -290,7 +290,7 @@ private final class RequestChurn: @unchecked Sendable {
     func start() {
         workers = (0..<workerCount).map { _ in
             Task { [self] in
-                let urlSession = URLSession(configuration: .ephemeral)
+                let urlSession = URLSession.forTest()
                 while !isStopped {
                     guard let request = try? HTTPTransportTestHelpers.streamablePOSTRequest(
                         url: url, message: HTTPTransportTestHelpers.initializeRequest()

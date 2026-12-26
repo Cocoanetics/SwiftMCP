@@ -2,6 +2,15 @@
 import Foundation
 @testable import SwiftMCP
 
+/// Gives other tasks the time to do what a test expects them not to do: 1,000 turns, but at most a
+/// second. On a busy machine with four cores one turn can take 60 ms (#457).
+func letOtherTasksRun() async {
+    let start = ContinuousClock.now
+    for _ in 0..<1_000 where ContinuousClock.now - start < .seconds(1) {
+        await Task.yield()
+    }
+}
+
 /// An actor whose test waits suspend until its state changes.
 ///
 /// Cancelling a waiting task resumes it at once. A test's time limit cancels the

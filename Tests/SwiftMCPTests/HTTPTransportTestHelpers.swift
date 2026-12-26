@@ -17,6 +17,16 @@ final class ResumableServer {
     }
 }
 
+extension URLSession {
+    /// A session for one test, set up like the client's: on Windows, no request waits for a
+    /// connection, because its answer could get lost there (#457).
+    static func forTest() -> URLSession {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.avoidWaitingForConnections()
+        return URLSession(configuration: configuration)
+    }
+}
+
 struct HTTPTransportStreamCapture {
     let response: HTTPTransportBox<HTTPURLResponse?>
     let events: HTTPTransportBox<[SSEClientMessage]>
@@ -123,7 +133,7 @@ enum HTTPTransportTestHelpers {
 
     static func readFiniteSSEResponse(
         _ request: URLRequest,
-        urlSession: URLSession = URLSession(configuration: .ephemeral)
+        urlSession: URLSession = URLSession.forTest()
     ) async throws -> (HTTPURLResponse, [SSEClientMessage]) {
         let (bytes, response) = try await urlSession.bytes(for: request)
         guard let httpResponse = response as? HTTPURLResponse else {
@@ -140,7 +150,7 @@ enum HTTPTransportTestHelpers {
 
     static func openStreamingRequest(
         _ request: URLRequest,
-        urlSession: URLSession = URLSession(configuration: .ephemeral)
+        urlSession: URLSession = URLSession.forTest()
     ) -> HTTPTransportStreamCapture {
         let responseBox = HTTPTransportBox<HTTPURLResponse?>(nil)
         let eventsBox = HTTPTransportBox<[SSEClientMessage]>([])
@@ -185,7 +195,7 @@ enum HTTPTransportTestHelpers {
 
     static func initializeSession(
         url: URL,
-        urlSession: URLSession = URLSession(configuration: .ephemeral)
+        urlSession: URLSession = URLSession.forTest()
     ) async throws -> (String, [SSEClientMessage]) {
         let request = try streamablePOSTRequest(url: url, message: initializeRequest())
         let (response, events) = try await readFiniteSSEResponse(request, urlSession: urlSession)
