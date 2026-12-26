@@ -95,7 +95,7 @@ struct MCPEventStreamOrderingTests {
         let first = Task { try await server.emit("tick", "a", eventId: "a") }
         await server.gate.waitUntilHeld()
         let second = Task { try await server.emit("tick", "b", eventId: "b") }
-        for _ in 0..<1_000 { await Task.yield() }
+        await letOtherTasksRun()
         await server.gate.release()
         _ = try await first.value
         _ = try await second.value
@@ -156,7 +156,7 @@ struct MCPEventStreamOrderingTests {
             closed.set()
         }
         await recorder.waitUntilHeld()
-        for _ in 0..<1_000 { await Task.yield() }
+        await letOtherTasksRun()
         #expect(!closed.isSet, "close returned before terminated was sent")
         await recorder.release()
         await closing.value
