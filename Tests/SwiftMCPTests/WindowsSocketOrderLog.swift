@@ -10,7 +10,7 @@
 import Foundation
 import WinSDK
 
-private typealias EventSelect = @convention(c) (SOCKET, WSAEVENT?, CLong) -> CInt
+private typealias EventSelect = @convention(c) (SOCKET, HANDLE?, CLong) -> CInt
 private typealias CloseSocket = @convention(c) (SOCKET) -> CInt
 
 /// Tells whether a socket was closed while it was registered, from the begin and the return of each call.
@@ -154,7 +154,7 @@ final class SocketOrderLog: @unchecked Sendable {
         }
     }
 
-    private func select(_ socket: SOCKET, _ event: WSAEVENT?, _ wanted: CLong) -> CInt {
+    private func select(_ socket: SOCKET, _ event: HANDLE?, _ wanted: CLong) -> CInt {
         let name = wanted == 0 ? "unselect" : "select \(wanted)"
         note(socket, name, caller: caller()) { $0.beginSelect() }
         let result = eventSelect(socket, event, wanted)
