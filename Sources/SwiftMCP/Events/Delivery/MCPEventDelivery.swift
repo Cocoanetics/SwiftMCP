@@ -170,6 +170,9 @@ enum MCPEventDeliveryEngine {
         store: any MCPEventSubscriptionStore,
         configuration: MCPEventDeliveryConfiguration
     ) async throws -> MCPEventDeliveryOutcome {
+        // One independent message per subscription delivery, retained across retries.
+        let messageId = "msg_" + UUID().uuidString.lowercased()
+
         func outcome(
             _ status: MCPEventDeliveryStatus, _ attempts: Int, _ code: Int? = nil, _ error: String? = nil
         ) -> MCPEventDeliveryOutcome {
@@ -215,7 +218,8 @@ enum MCPEventDeliveryEngine {
 
             // Sign only after the final asynchronous check so the replay timestamp is fresh.
             let headers = signedHeaders(
-                signer: signer, messageId: eventId, body: body, subscriptionId: latest.id, configuration: configuration
+                signer: signer, messageId: messageId, body: body,
+                subscriptionId: latest.id, configuration: configuration
             )
 
             do {
@@ -320,7 +324,8 @@ extension MCPEventProviding {
     /// Top-level `nil` optionals and JSON `null` are rejected before recording.
     ///
     /// - Parameters:
-    ///   - eventId: Stable id used for deduplication; generated when omitted.
+    ///   - eventId: Stable occurrence id; generated when omitted. Independent of the
+    ///     per-delivery `webhook-id` used for receiver deduplication.
     ///     Pass the upstream's own id so repeated surfacing of one event collapses.
     ///   - attributes: Values subscriber filters match; defaults to the object wire payload
     ///     (`value` for scalars, `items` for arrays, `{}` for Void). Explicit values replace that default.

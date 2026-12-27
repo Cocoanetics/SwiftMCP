@@ -313,7 +313,9 @@ let deployment = try occurrence.payload(as: String.self) // "production"
 ```
 
 Keep the captured bytes for signature verification; re-encoding JSON may
-change them. Retries reuse the same serialized body and `webhook-id`.
+change them. Each subscription delivery gets an independent random `webhook-id`,
+separate from the body’s `eventId`. Receivers deduplicate on `webhook-id`. Retries
+reuse that ID and the serialized body, with a freshly generated timestamp and signature.
 
 ## Server replay log
 

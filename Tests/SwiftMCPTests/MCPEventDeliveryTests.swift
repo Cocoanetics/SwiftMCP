@@ -82,10 +82,11 @@ struct MCPEventDeliveryTests {
     }
 
     func subscribe(
-        _ server: DeliveryTestServer, project: String = "A", token: String = "alice", unsubscribe: Bool = false
+        _ server: DeliveryTestServer, project: String = "A", token: String = "alice", unsubscribe: Bool = false,
+        url: String = Self.url
     ) async throws -> String? {
         let arguments: JSONValue = .object(["project": .string(project)])
-        let delivery = EventsWebhookDelivery(url: Self.url, secret: unsubscribe ? nil : secret)
+        let delivery = EventsWebhookDelivery(url: url, secret: unsubscribe ? nil : secret)
         let method = unsubscribe ? "events/unsubscribe" : "events/subscribe"
         let name = "buildFinished"
         var params = unsubscribe
@@ -129,7 +130,9 @@ struct MCPEventDeliveryTests {
         let request = try #require(receiver.requests.first)
         #expect(receiver.requests.count == 1, "only the matching subscription receives it")
         try WebhookSigner(secret: secret).verify(headers: request.headers, body: request.body)
-        #expect(request.headers["webhook-id"] == "evt_1")
+        let messageId = try #require(request.headers["webhook-id"])
+        #expect(messageId.hasPrefix("msg_"))
+        #expect(messageId != "evt_1")
         #expect(request.headers["x-mcp-subscription-id"] == id)
         let occurrence = try JSONDecoder().decode(MCPEventOccurrence.self, from: request.body)
         #expect(occurrence.eventId == "evt_1")
@@ -148,7 +151,14 @@ struct MCPEventDeliveryTests {
         }
         defer { receiver.stop() }
         let delays = HTTPTransportBox<[TimeInterval]>([])
-        let server = makeServer(target: receiver.target, delays: delays)
+        let clock = HTTPTransportBox(Date())
+        var config = configuration(target: receiver.target, delays: delays)
+        config.now = { clock.value }
+        config.sleep = { delay in
+            delays.modify { $0.append(delay) }
+            clock.modify { $0 = $0.addingTimeInterval(delay) }
+        }
+        let server = DeliveryTestServer(store: MCPInMemoryEventSubscriptionStore(), configuration: config)
         _ = try await subscribe(server)
 
         let outcome = try #require(try await emitBuild(server, eventId: "evt_retry").first)
@@ -158,11 +168,17 @@ struct MCPEventDeliveryTests {
 
         let requests = receiver.requests
         #expect(requests.count == 3)
-        #expect(Set(requests.compactMap { $0.headers["webhook-id"] }) == ["evt_retry"])
+        let messageId = try #require(requests.first?.headers["webhook-id"])
+        #expect(messageId.hasPrefix("msg_"))
+        #expect(messageId != "evt_retry")
+        #expect(requests.allSatisfy { $0.headers["webhook-id"] == messageId })
+        #expect(Set(requests.compactMap { $0.headers["webhook-timestamp"] }).count == 3)
+        #expect(Set(requests.compactMap { $0.headers["webhook-signature"] }).count == 3)
         #expect(Set(requests.map(\.body)).count == 1, "the body is serialized once")
         for request in requests {
-            try WebhookSigner(secret: secret).verify(headers: request.headers, body: request.body)
+            try WebhookSigner(secret: secret).verify(headers: request.headers, body: request.body, now: clock.value)
             let occurrence = try JSONDecoder().decode(MCPEventOccurrence.self, from: request.body)
+            #expect(occurrence.eventId == "evt_retry")
             #expect(occurrence.data == .object(["value": .string("ok")]))
         }
     }
