@@ -46,7 +46,11 @@ struct WindowsURLSessionCloseOrderDiagnostics {
                     var results: [CloseOrderResult] = []
                     for index in stride(from: worker, to: queue.count, by: 2)
                     where Date().timeIntervalSince(start) < Self.secondsForAll {
-                        results.append(try await runChild(queue[index], environment: environment))
+                        let result = try await runChild(queue[index], environment: environment)
+                        // At once: another test may crash this process (#457) before the summary.
+                        report("process \(index) \(result.line)")
+                        for event in result.trace { report("process \(index)   \(event)") }
+                        results.append(result)
                     }
                     return results
                 }
@@ -57,9 +61,6 @@ struct WindowsURLSessionCloseOrderDiagnostics {
         for setting in CloseOrderSetting.all {
             let own = results.filter { $0.setting == setting.name }
             report(CloseOrderResult.summary(of: own, setting: setting.name))
-            for trace in own.map(\.trace).filter({ !$0.isEmpty }).prefix(3) {
-                trace.forEach { report("  \($0)") }
-            }
             #expect(own.count == Self.runsPerSetting, "\(setting.name): too few processes")
             let started = own.filter(\.didStart).count
             #expect(started == own.count, "\(setting.name): a process never ran the workload")
@@ -173,6 +174,20 @@ struct CloseOrderResult: Sendable {
     private var exit: String { timedOut ? "timeout" : String(UInt32(bitPattern: status), radix: 16) }
     private var answered: String {
         lines.first { $0.hasPrefix("finished") }?.split(separator: " ").dropFirst(2).first.map(String.init) ?? "-"
+    }
+
+    /// Everything about this one process.
+    var line: String {
+        let marks = [
+            crashed ? (didFinish ? "crashed after the last answer" : "crashed") : nil,
+            lostReply ? "lost replies" : nil,
+            otherFailure ? "other failures" : nil,
+            closedEarly ? "closed a registered socket" : nil,
+            closedOverlapping ? "closed during a registration call" : nil,
+            foundSocketGone ? "registration call failed with 10038" : nil,
+            didStart ? nil : "never started"
+        ].compactMap { $0 }
+        return "\(setting): exit \(exit), answered \(answered) of 4800\(marks.map { ", " + $0 }.joined())"
     }
 
     static func summary(of results: [CloseOrderResult], setting: String) -> String {
