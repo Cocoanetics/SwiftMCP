@@ -72,7 +72,10 @@ struct WindowsURLSessionCloseOrderDiagnostics {
         SocketOrderLog.install()
         report("started \(setting.name)")
         let port = startCloseOrderServer()
-        let summary = await CloseOrderWorkload(setting: setting, port: port).run()
+        let workload = CloseOrderWorkload(setting: setting, port: port)
+        // It owns the kept sessions, so it is never released: they stay until the process has ended.
+        _ = Unmanaged.passRetained(workload)
+        let summary = await workload.run()
         report("finished \(summary)")
         // As in the earlier measurements: sockets of ended sessions are closed on other threads.
         try? await Task.sleep(nanoseconds: 500_000_000)
@@ -159,9 +162,14 @@ struct CloseOrderResult: Sendable {
     private var crashed: Bool { !timedOut && status != 0 }
     private var lostReply: Bool { lines.contains("failed -1001") }
     private var otherFailure: Bool { lines.contains { $0.hasPrefix("failed") && $0 != "failed -1001" } }
+    /// The close began after the registration and returned before anything else ran for the socket.
     private var closedEarly: Bool { lines.contains { $0.hasPrefix("EARLY") } }
+    /// The close ran at the same time as a `WSAEventSelect`, so their order is unknown.
+    private var closedOverlapping: Bool { lines.contains { $0.hasPrefix("OVERLAPPING") } }
+    /// `WSAEventSelect` failed with 10038: the socket was closed before, whatever the hooks saw.
+    private var foundSocketGone: Bool { lines.contains { $0.hasPrefix("GONE") } }
     /// The latest events of the socket whose registration failed.
-    var trace: [String] { Array(lines.filter { $0.hasPrefix("HISTORY") }.prefix(4)) }
+    var trace: [String] { Array(lines.filter { $0.hasPrefix("HISTORY") }.prefix(6)) }
     private var exit: String { timedOut ? "timeout" : String(UInt32(bitPattern: status), radix: 16) }
     private var answered: String {
         lines.first { $0.hasPrefix("finished") }?.split(separator: " ").dropFirst(2).first.map(String.init) ?? "-"
@@ -174,6 +182,8 @@ struct CloseOrderResult: Sendable {
             + ", with lost replies \(count(\.lostReply)), with other failures \(count(\.otherFailure))"
             + ", timed out \(count(\.timedOut)), incomplete \(count { !$0.didFinish })"
             + ", closed a registered socket \(count(\.closedEarly))"
+            + ", closed during a registration call \(count(\.closedOverlapping))"
+            + ", registration call failed with 10038 \(count(\.foundSocketGone))"
             + ", exits [\(results.map(\.exit).joined(separator: " "))]"
             + ", answered of 4800 [\(results.map(\.answered).joined(separator: " "))]"
     }

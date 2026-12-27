@@ -13,6 +13,52 @@ import WinSDK
 private typealias EventSelect = @convention(c) (SOCKET, WSAEVENT?, CLong) -> CInt
 private typealias CloseSocket = @convention(c) (SOCKET) -> CInt
 
+/// Tells whether a socket was closed while it was registered, from the begin and the return of each call.
+///
+/// Two calls that overlap have no order that can be seen from outside, so such a close is `overlapping`.
+/// A socket number that is used again while the old close returns counts as overlapping too.
+struct SocketCallOrder {
+    enum Close {
+        case unregistered, registered, overlapping
+    }
+
+    private var isRegistered = false
+    private var selecting = 0
+    private var closing = 0
+    private var overlapped = false
+    private var closedRegistered = false
+
+    mutating func beginSelect() {
+        selecting += 1
+        if closing > 0 { overlapped = true }
+    }
+
+    mutating func endSelect(succeeded: Bool, registers: Bool) {
+        selecting -= 1
+        // After an overlap nobody knows whether the registration outlived the close.
+        if overlapped { isRegistered = false } else if succeeded { isRegistered = registers }
+        forgetOverlapWhenIdle()
+    }
+
+    mutating func beginClose() {
+        closing += 1
+        if selecting > 0 { overlapped = true }
+        closedRegistered = isRegistered
+        isRegistered = false
+    }
+
+    mutating func endClose() -> Close {
+        closing -= 1
+        let close: Close = overlapped ? .overlapping : closedRegistered ? .registered : .unregistered
+        forgetOverlapWhenIdle()
+        return close
+    }
+
+    private mutating func forgetOverlapWhenIdle() {
+        if selecting == 0, closing == 0 { overlapped = false }
+    }
+}
+
 /// Notes every `WSAEventSelect` of Dispatch and every `closesocket` of FoundationNetworking.
 ///
 /// It replaces the two imports in those DLLs. It reports a socket that is closed while Dispatch
@@ -23,7 +69,6 @@ final class SocketOrderLog: @unchecked Sendable {
         let thread: DWORD
         let socket: SOCKET
         let what: String
-        let error: CInt
         /// The innermost return address in one of the modules.
         let caller: UnsafeMutableRawPointer?
     }
@@ -79,7 +124,7 @@ final class SocketOrderLog: @unchecked Sendable {
 
     private let lock = NSLock()
     private var events: [Event] = []
-    private var registered: Set<SOCKET> = []
+    private var orders: [SOCKET: SocketCallOrder] = [:]
     private let modules: [Module]
     private let eventSelect: EventSelect
     private let closeSocket: CloseSocket
@@ -89,7 +134,7 @@ final class SocketOrderLog: @unchecked Sendable {
         let winsock = "ws2_32.dll".withCString(encodedAs: UTF16.self) { GetModuleHandleW($0) }
         eventSelect = unsafeBitCast(GetProcAddress(winsock, "WSAEventSelect"), to: EventSelect.self)
         closeSocket = unsafeBitCast(GetProcAddress(winsock, "closesocket"), to: CloseSocket.self)
-        events.reserveCapacity(1 << 16)
+        events.reserveCapacity(1 << 17)
     }
 
     static func install() {
@@ -110,53 +155,71 @@ final class SocketOrderLog: @unchecked Sendable {
     }
 
     private func select(_ socket: SOCKET, _ event: WSAEVENT?, _ wanted: CLong) -> CInt {
+        let name = wanted == 0 ? "unselect" : "select \(wanted)"
+        note(socket, name, caller: caller()) { $0.beginSelect() }
         let result = eventSelect(socket, event, wanted)
         let error = result == 0 ? 0 : WSAGetLastError()
-        note(socket, wanted == 0 ? "unselect" : "select \(wanted)", error)
-        lock.withLock {
-            guard result == 0 else { return }
-            if wanted == 0 { registered.remove(socket) } else { registered.insert(socket) }
+        note(socket, "\(name) returned, error \(error)", caller: nil) {
+            $0.endSelect(succeeded: result == 0, registers: wanted != 0)
         }
-        if error == WSAENOTSOCK { reportHistory(of: socket) }
+        if error == WSAENOTSOCK {
+            report("GONE when \(name) ran for socket \(socket)")
+            reportHistory(of: socket)
+        }
         WSASetLastError(error)
         return result
     }
 
     private func close(_ socket: SOCKET) -> CInt {
-        // Noted before the call: afterwards somebody else may already have the same number.
-        note(socket, "close", 0)
-        if lock.withLock({ registered.remove(socket) }) != nil { report("EARLY close of socket \(socket)") }
-        return closeSocket(socket)
+        note(socket, "close", caller: caller()) { $0.beginClose() }
+        let result = closeSocket(socket)
+        let error = WSAGetLastError()
+        switch note(socket, "close returned", caller: nil, { $0.endClose() }) {
+        case .registered: report("EARLY close of socket \(socket)")
+        case .overlapping: report("OVERLAPPING close of socket \(socket)")
+        case .unregistered: break
+        }
+        WSASetLastError(error)
+        return result
     }
 
-    private func note(_ socket: SOCKET, _ what: String, _ error: CInt) {
-        var now = LARGE_INTEGER()
-        _ = QueryPerformanceCounter(&now)
-        // The first frames are this log's own.
+    /// The innermost return address in one of the modules; the first frames are this log's own.
+    private func caller() -> UnsafeMutableRawPointer? {
         var frames = [UnsafeMutableRawPointer?](repeating: nil, count: 12)
         _ = RtlCaptureStackBackTrace(0, DWORD(frames.count), &frames, nil)
-        let caller = frames.lazy.compactMap { $0 }.first { address in
+        return frames.lazy.compactMap { $0 }.first { address in
             self.modules.contains { $0.offset(of: address) != nil }
         }
-        let event = Event(
-            ticks: now.QuadPart, thread: GetCurrentThreadId(),
-            socket: socket, what: what, error: error, caller: caller
-        )
-        lock.withLock { events.append(event) }
+    }
+
+    /// Notes the event and updates the socket's order in one step, so both have the same sequence.
+    private func note<Value>(
+        _ socket: SOCKET,
+        _ what: String,
+        caller: UnsafeMutableRawPointer?,
+        _ update: (inout SocketCallOrder) -> Value
+    ) -> Value {
+        lock.withLock {
+            var now = LARGE_INTEGER()
+            _ = QueryPerformanceCounter(&now)
+            events.append(Event(
+                ticks: now.QuadPart, thread: GetCurrentThreadId(), socket: socket, what: what, caller: caller
+            ))
+            return update(&orders[socket, default: SocketCallOrder()])
+        }
     }
 
     private func reportHistory(of socket: SOCKET) {
         var frequency = LARGE_INTEGER()
         _ = QueryPerformanceFrequency(&frequency)
-        for event in lock.withLock({ events.filter { $0.socket == socket }.suffix(4) }).reversed() {
+        for event in lock.withLock({ events.filter { $0.socket == socket }.suffix(6) }).reversed() {
             let time = String(format: "%.3f", Double(event.ticks) * 1000 / Double(frequency.QuadPart))
             report("HISTORY socket \(socket) \(time) ms thread \(event.thread) \(event.what)"
-                + " error \(event.error) from \(place(event.caller))")
+                + (event.caller.map { " from \(place($0))" } ?? ""))
         }
     }
 
-    private func place(_ address: UnsafeMutableRawPointer?) -> String {
-        guard let address else { return "elsewhere" }
+    private func place(_ address: UnsafeMutableRawPointer) -> String {
         for module in modules {
             if let offset = module.offset(of: address) { return "\(module.name)+0x\(String(offset, radix: 16))" }
         }
