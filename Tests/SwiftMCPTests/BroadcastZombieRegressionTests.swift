@@ -211,14 +211,16 @@ struct BroadcastZombieRegressionTests {
 
     // MARK: - Helpers
 
-    /// Starts a push-fixture transport with a one-second retention interval,
-    /// runs `body` against it, and always tears down both the transport and the
+    /// Starts a push-fixture transport with one-second stream retention and
+    /// hour-long session retention. Session expiry is outside these regressions;
+    /// idle sessions must survive scheduling stalls during setup and broadcasts.
+    /// Runs `body` against it, and always tears down both the transport and the
     /// client session — a failing phase must strand neither.
     private func withPushTransport(
         _ body: (HTTPSSETransport, URL, URLSession) async throws -> Void
     ) async throws {
         let (transport, baseURL) = try await HTTPTransportTestHelpers.startTransport(
-            server: PushFixtureServer(), retentionInterval: 1.0
+            server: PushFixtureServer(), retentionInterval: 1.0, sessionRetentionInterval: 3_600
         )
         let urlSession = URLSession.forTest()
 
