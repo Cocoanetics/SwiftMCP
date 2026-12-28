@@ -1,0 +1,632 @@
+[
+  {
+    "origins": 1,
+    "process": 0,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 1 closed 0 | closed while registered 0, REMOVE after close 0\n",
+    "stderr": ""
+  },
+  {
+    "origins": 1,
+    "process": 1,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 1 closed 0 | closed while registered 0, REMOVE after close 0\n",
+    "stderr": ""
+  },
+  {
+    "origins": 1,
+    "process": 2,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 1 closed 0 | closed while registered 0, REMOVE after close 0\n",
+    "stderr": ""
+  },
+  {
+    "origins": 1,
+    "process": 3,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 1 closed 0 | closed while registered 0, REMOVE after close 0\n",
+    "stderr": ""
+  },
+  {
+    "origins": 1,
+    "process": 4,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 1 closed 0 | closed while registered 0, REMOVE after close 0\n",
+    "stderr": ""
+  },
+  {
+    "origins": 1,
+    "process": 5,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 1 closed 0 | closed while registered 0, REMOVE after close 0\n",
+    "stderr": ""
+  },
+  {
+    "origins": 1,
+    "process": 6,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 1 closed 0 | closed while registered 0, REMOVE after close 0\n",
+    "stderr": ""
+  },
+  {
+    "origins": 1,
+    "process": 7,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 1 closed 0 | closed while registered 0, REMOVE after close 0\n",
+    "stderr": ""
+  },
+  {
+    "origins": 1,
+    "process": 8,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 1 closed 0 | closed while registered 0, REMOVE after close 0\n",
+    "stderr": ""
+  },
+  {
+    "origins": 1,
+    "process": 9,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 1 closed 0 | closed while registered 0, REMOVE after close 0\n",
+    "stderr": ""
+  },
+  {
+    "origins": 1,
+    "process": 10,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 1 closed 0 | closed while registered 0, REMOVE after close 0\n",
+    "stderr": ""
+  },
+  {
+    "origins": 1,
+    "process": 11,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 1 closed 0 | closed while registered 0, REMOVE after close 0\n",
+    "stderr": ""
+  },
+  {
+    "origins": 1,
+    "process": 12,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 1 closed 0 | closed while registered 0, REMOVE after close 0\n",
+    "stderr": ""
+  },
+  {
+    "origins": 1,
+    "process": 13,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 1 closed 0 | closed while registered 0, REMOVE after close 0\n",
+    "stderr": ""
+  },
+  {
+    "origins": 1,
+    "process": 14,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 1 closed 0 | closed while registered 0, REMOVE after close 0\n",
+    "stderr": ""
+  },
+  {
+    "origins": 1,
+    "process": 15,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 1 closed 0 | closed while registered 0, REMOVE after close 0\n",
+    "stderr": ""
+  },
+  {
+    "origins": 1,
+    "process": 16,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 1 closed 0 | closed while registered 0, REMOVE after close 0\n",
+    "stderr": ""
+  },
+  {
+    "origins": 1,
+    "process": 17,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 1 closed 0 | closed while registered 0, REMOVE after close 0\n",
+    "stderr": ""
+  },
+  {
+    "origins": 1,
+    "process": 18,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 1 closed 0 | closed while registered 0, REMOVE after close 0\n",
+    "stderr": ""
+  },
+  {
+    "origins": 1,
+    "process": 19,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 1 closed 0 | closed while registered 0, REMOVE after close 0\n",
+    "stderr": ""
+  },
+  {
+    "origins": 1,
+    "process": 20,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 1 closed 0 | closed while registered 0, REMOVE after close 0\n",
+    "stderr": ""
+  },
+  {
+    "origins": 1,
+    "process": 21,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 1 closed 0 | closed while registered 0, REMOVE after close 0\n",
+    "stderr": ""
+  },
+  {
+    "origins": 1,
+    "process": 22,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 1 closed 0 | closed while registered 0, REMOVE after close 0\n",
+    "stderr": ""
+  },
+  {
+    "origins": 1,
+    "process": 23,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 1 closed 0 | closed while registered 0, REMOVE after close 0\n",
+    "stderr": ""
+  },
+  {
+    "origins": 1,
+    "process": 24,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 1 closed 0 | closed while registered 0, REMOVE after close 0\n",
+    "stderr": ""
+  },
+  {
+    "origins": 1,
+    "process": 25,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 1 closed 0 | closed while registered 0, REMOVE after close 0\n",
+    "stderr": ""
+  },
+  {
+    "origins": 1,
+    "process": 26,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 1 closed 0 | closed while registered 0, REMOVE after close 0\n",
+    "stderr": ""
+  },
+  {
+    "origins": 1,
+    "process": 27,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 1 closed 0 | closed while registered 0, REMOVE after close 0\n",
+    "stderr": ""
+  },
+  {
+    "origins": 1,
+    "process": 28,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 1 closed 0 | closed while registered 0, REMOVE after close 0\n",
+    "stderr": ""
+  },
+  {
+    "origins": 1,
+    "process": 29,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 1 closed 0 | closed while registered 0, REMOVE after close 0\n",
+    "stderr": ""
+  },
+  {
+    "origins": 4,
+    "process": 0,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 4 closed 0 | closed while registered 0, REMOVE after close 0\n",
+    "stderr": ""
+  },
+  {
+    "origins": 4,
+    "process": 1,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 4 closed 0 | closed while registered 0, REMOVE after close 0\n",
+    "stderr": ""
+  },
+  {
+    "origins": 4,
+    "process": 2,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 4 closed 0 | closed while registered 0, REMOVE after close 0\n",
+    "stderr": ""
+  },
+  {
+    "origins": 4,
+    "process": 3,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 4 closed 0 | closed while registered 0, REMOVE after close 0\n",
+    "stderr": ""
+  },
+  {
+    "origins": 4,
+    "process": 4,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 4 closed 0 | closed while registered 0, REMOVE after close 0\n",
+    "stderr": ""
+  },
+  {
+    "origins": 4,
+    "process": 5,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 4 closed 0 | closed while registered 0, REMOVE after close 0\n",
+    "stderr": ""
+  },
+  {
+    "origins": 4,
+    "process": 6,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 4 closed 0 | closed while registered 0, REMOVE after close 0\n",
+    "stderr": ""
+  },
+  {
+    "origins": 4,
+    "process": 7,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 4 closed 0 | closed while registered 0, REMOVE after close 0\n",
+    "stderr": ""
+  },
+  {
+    "origins": 4,
+    "process": 8,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 4 closed 0 | closed while registered 0, REMOVE after close 0\n",
+    "stderr": ""
+  },
+  {
+    "origins": 4,
+    "process": 9,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 4 closed 0 | closed while registered 0, REMOVE after close 0\n",
+    "stderr": ""
+  },
+  {
+    "origins": 4,
+    "process": 10,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 4 closed 0 | closed while registered 0, REMOVE after close 0\n",
+    "stderr": ""
+  },
+  {
+    "origins": 4,
+    "process": 11,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 4 closed 0 | closed while registered 0, REMOVE after close 0\n",
+    "stderr": ""
+  },
+  {
+    "origins": 4,
+    "process": 12,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 4 closed 0 | closed while registered 0, REMOVE after close 0\n",
+    "stderr": ""
+  },
+  {
+    "origins": 4,
+    "process": 13,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 4 closed 0 | closed while registered 0, REMOVE after close 0\n",
+    "stderr": ""
+  },
+  {
+    "origins": 4,
+    "process": 14,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 4 closed 0 | closed while registered 0, REMOVE after close 0\n",
+    "stderr": ""
+  },
+  {
+    "origins": 4,
+    "process": 15,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 4 closed 0 | closed while registered 0, REMOVE after close 0\n",
+    "stderr": ""
+  },
+  {
+    "origins": 4,
+    "process": 16,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 4 closed 0 | closed while registered 0, REMOVE after close 0\n",
+    "stderr": ""
+  },
+  {
+    "origins": 4,
+    "process": 17,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 4 closed 0 | closed while registered 0, REMOVE after close 0\n",
+    "stderr": ""
+  },
+  {
+    "origins": 4,
+    "process": 18,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 4 closed 0 | closed while registered 0, REMOVE after close 0\n",
+    "stderr": ""
+  },
+  {
+    "origins": 4,
+    "process": 19,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 4 closed 0 | closed while registered 0, REMOVE after close 0\n",
+    "stderr": ""
+  },
+  {
+    "origins": 4,
+    "process": 20,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 4 closed 0 | closed while registered 0, REMOVE after close 0\n",
+    "stderr": ""
+  },
+  {
+    "origins": 4,
+    "process": 21,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 4 closed 0 | closed while registered 0, REMOVE after close 0\n",
+    "stderr": ""
+  },
+  {
+    "origins": 4,
+    "process": 22,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 4 closed 0 | closed while registered 0, REMOVE after close 0\n",
+    "stderr": ""
+  },
+  {
+    "origins": 4,
+    "process": 23,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 4 closed 0 | closed while registered 0, REMOVE after close 0\n",
+    "stderr": ""
+  },
+  {
+    "origins": 4,
+    "process": 24,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 4 closed 0 | closed while registered 0, REMOVE after close 0\n",
+    "stderr": ""
+  },
+  {
+    "origins": 4,
+    "process": 25,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 4 closed 0 | closed while registered 0, REMOVE after close 0\n",
+    "stderr": ""
+  },
+  {
+    "origins": 4,
+    "process": 26,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 4 closed 0 | closed while registered 0, REMOVE after close 0\n",
+    "stderr": ""
+  },
+  {
+    "origins": 4,
+    "process": 27,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 4 closed 0 | closed while registered 0, REMOVE after close 0\n",
+    "stderr": ""
+  },
+  {
+    "origins": 4,
+    "process": 28,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 4 closed 0 | closed while registered 0, REMOVE after close 0\n",
+    "stderr": ""
+  },
+  {
+    "origins": 4,
+    "process": 29,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 4 closed 0 | closed while registered 0, REMOVE after close 0\n",
+    "stderr": ""
+  },
+  {
+    "origins": 7,
+    "process": 0,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 260 closed 256 | closed while registered 122, REMOVE after close 122\n",
+    "stderr": ""
+  },
+  {
+    "origins": 7,
+    "process": 1,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 264 closed 260 | closed while registered 138, REMOVE after close 138\n",
+    "stderr": ""
+  },
+  {
+    "origins": 7,
+    "process": 2,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 267 closed 263 | closed while registered 133, REMOVE after close 133\n",
+    "stderr": ""
+  },
+  {
+    "origins": 7,
+    "process": 3,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 245 closed 241 | closed while registered 98, REMOVE after close 98\n",
+    "stderr": ""
+  },
+  {
+    "origins": 7,
+    "process": 4,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 272 closed 268 | closed while registered 99, REMOVE after close 99\n",
+    "stderr": ""
+  },
+  {
+    "origins": 7,
+    "process": 5,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 242 closed 238 | closed while registered 99, REMOVE after close 99\n",
+    "stderr": ""
+  },
+  {
+    "origins": 7,
+    "process": 6,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 277 closed 273 | closed while registered 102, REMOVE after close 102\n",
+    "stderr": ""
+  },
+  {
+    "origins": 7,
+    "process": 7,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 266 closed 262 | closed while registered 79, REMOVE after close 79\n",
+    "stderr": ""
+  },
+  {
+    "origins": 7,
+    "process": 8,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 247 closed 243 | closed while registered 116, REMOVE after close 116\n",
+    "stderr": ""
+  },
+  {
+    "origins": 7,
+    "process": 9,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 236 closed 232 | closed while registered 110, REMOVE after close 110\n",
+    "stderr": ""
+  },
+  {
+    "origins": 7,
+    "process": 10,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 262 closed 258 | closed while registered 141, REMOVE after close 141\n",
+    "stderr": ""
+  },
+  {
+    "origins": 7,
+    "process": 11,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 230 closed 226 | closed while registered 128, REMOVE after close 128\n",
+    "stderr": ""
+  },
+  {
+    "origins": 7,
+    "process": 12,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 248 closed 244 | closed while registered 131, REMOVE after close 131\n",
+    "stderr": ""
+  },
+  {
+    "origins": 7,
+    "process": 13,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 245 closed 241 | closed while registered 133, REMOVE after close 133\n",
+    "stderr": ""
+  },
+  {
+    "origins": 7,
+    "process": 14,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 250 closed 246 | closed while registered 132, REMOVE after close 132\n",
+    "stderr": ""
+  },
+  {
+    "origins": 7,
+    "process": 15,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 257 closed 253 | closed while registered 133, REMOVE after close 133\n",
+    "stderr": ""
+  },
+  {
+    "origins": 7,
+    "process": 16,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 258 closed 254 | closed while registered 108, REMOVE after close 108\n",
+    "stderr": ""
+  },
+  {
+    "origins": 7,
+    "process": 17,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 273 closed 269 | closed while registered 129, REMOVE after close 129\n",
+    "stderr": ""
+  },
+  {
+    "origins": 7,
+    "process": 18,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 271 closed 267 | closed while registered 140, REMOVE after close 140\n",
+    "stderr": ""
+  },
+  {
+    "origins": 7,
+    "process": 19,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 260 closed 256 | closed while registered 96, REMOVE after close 96\n",
+    "stderr": ""
+  },
+  {
+    "origins": 7,
+    "process": 20,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 271 closed 267 | closed while registered 179, REMOVE after close 179\n",
+    "stderr": ""
+  },
+  {
+    "origins": 7,
+    "process": 21,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 238 closed 234 | closed while registered 96, REMOVE after close 96\n",
+    "stderr": ""
+  },
+  {
+    "origins": 7,
+    "process": 22,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 258 closed 254 | closed while registered 139, REMOVE after close 139\n",
+    "stderr": ""
+  },
+  {
+    "origins": 7,
+    "process": 23,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 275 closed 271 | closed while registered 128, REMOVE after close 128\n",
+    "stderr": ""
+  },
+  {
+    "origins": 7,
+    "process": 24,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 290 closed 286 | closed while registered 101, REMOVE after close 101\n",
+    "stderr": ""
+  },
+  {
+    "origins": 7,
+    "process": 25,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 267 closed 263 | closed while registered 103, REMOVE after close 103\n",
+    "stderr": ""
+  },
+  {
+    "origins": 7,
+    "process": 26,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 270 closed 266 | closed while registered 132, REMOVE after close 132\n",
+    "stderr": ""
+  },
+  {
+    "origins": 7,
+    "process": 27,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 252 closed 248 | closed while registered 120, REMOVE after close 120\n",
+    "stderr": ""
+  },
+  {
+    "origins": 7,
+    "process": 28,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 274 closed 270 | closed while registered 108, REMOVE after close 108\n",
+    "stderr": ""
+  },
+  {
+    "origins": 7,
+    "process": 29,
+    "status": 0,
+    "output": "curl 8.9.1 limit 0, 1 at once, 600 rounds, 0 streams: answered 600 failed 0 opened 295 closed 291 | closed while registered 121, REMOVE after close 121\n",
+    "stderr": ""
+  }
+]

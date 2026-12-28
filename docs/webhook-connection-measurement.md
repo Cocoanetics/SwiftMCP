@@ -94,6 +94,96 @@ capacity. A maintainer must choose the cap and admission behavior, and the
 candidate needs Windows measurements before it is adopted. No mitigation is
 built here.
 
+## Post-#479 local origin comparison
+
+A new build of unmodified static curl **8.9.1**, without TLS or HTTP/2,
+ran the retained correctly framed probe on macOS, with immediate webhook-style
+POSTs and receivers ignoring `Connection: close`. Each row is 30 independent
+processes, one transfer at a time, 600 requests per process. All 90 processes
+exited successfully within their 20-second process deadlines. [Raw process
+reports](diagnostics/webhook-origin-probe-results.json) retain each result.
+
+| Origins | Processes with early close | Replies | Request errors | Connections opened | Early closes / subsequent REMOVE |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | 0/30 | 18,000 | 0 | 30 | 0 / 0 |
+| 4 | 0/30 | 18,000 | 0 | 120 | 0 / 0 |
+| 7 | 30/30 | 18,000 | 0 | 7,820 | 3,594 / 3,594 |
+
+These counts support testing origin binding, but do not establish Windows crash
+reduction, safe session retirement, TLS behavior, or universal safety with one or
+four origins. They measure curl socket watches rather than Dispatch or Foundation.
+The diagnostic library's initial default build enabled unused LDAP support and
+printed Apple LDAP deprecation warnings. Rebuilding with LDAP/LDAPS disabled
+removed those warnings; the final diagnostic library and probe compiled without
+warnings. No dependency source was patched or upstream report posted.
+
+## Post-#479 measurement gate
+
+The measurement branch starts at main **001e67fc13fdccb14aa7e1f4a3446598b19d5cb7**.
+It changes no production code or CI workflows. Main ignores `Package.resolved`;
+this branch temporarily tracks the existing local resolution for repeatability,
+without resolving upgrades. SwiftCross is **1.5.0 /
+126c4e7773c20b1310a7a1c53666b33227f15265** in that snapshot. The unmeasured main
+revision has a 1.5.0 minimum, not a recorded resolved revision. There is no mitigation candidate or before/after crash-rate
+claim in this phase. #465 remains open; request timeouts remain separate in #471.
+
+Source assumptions checked for this gate:
+
+- [curl 8.9.1 conncache.c](https://github.com/curl/curl/blob/curl-8_9_1/lib/conncache.c):
+  `Curl_conncache_return_conn` defaults to `num_easy * 4`, then extracts the oldest
+  connection when over capacity. The age comparison uses whole milliseconds.
+  One serial transfer across several origins can therefore trigger eviction;
+  this does not prove that every early socket close has this cause.
+- [Foundation 6.4.2 MultiHandle.swift](https://github.com/swiftlang/swift-corelibs-foundation/blob/swift-6.4.2-RELEASE/Sources/FoundationNetworking/URLSession/libcurl/MultiHandle.swift)
+  and [EasyHandle.swift](https://github.com/swiftlang/swift-corelibs-foundation/blob/swift-6.4.2-RELEASE/Sources/FoundationNetworking/URLSession/libcurl/EasyHandle.swift):
+  the multi handle configures host limits and pipelining, with cache-size settings
+  left as TODOs. Its close callback schedules socket closure; teardown retains a
+  socket reference until Dispatch cancellation handlers finish. The implementation
+  explicitly assumes curl unregisters before requesting closure. No public
+  URLSession cache-size/reuse option was found in these wrappers; this is source
+  review, not proof that no workaround exists elsewhere.
+- SwiftCross 1.5.0 `StreamingSessionPool.swift` and `URLSession+AsyncBytes.swift`
+  were read from the resolved revision. Sessions match by origin/configuration;
+  only idle sessions are bounded (8 by default), with 60-second lifetime and
+  5-second quiet period. Retirement removes entries under the lease lock, retains
+  closing resources, calls `finishTasksAndInvalidate`, then releases after
+  `didBecomeInvalidWithError` via the pool queue. Active sessions are unbounded.
+  Its retirement guard is **Windows compiler <6.5**, not just 6.4.x. The planner's
+  narrower retirement range must be settled before any production change. This
+  review does not newly verify bundled curl versions or TLS retirement safety.
+
+`WebhookWindowsMeasurement` is temporary test-only instrumentation. The unchanged
+Windows full-trait test step runs 30 independent child processes selected by an
+exact suite filter and protected against recursive orchestration by an environment
+sentinel. macOS runs one child as a harness smoke check. Each child uses the real
+`URLSessionWebhookTransport`, seven ephemeral loopback origins, immediate HTTP/1.1
+responses that ignore `Connection: close`, and 60 rounds of ten concurrent POSTs
+(600 attempts, half head-only and half bounded to 4096 bytes). The receiver frames
+complete Content-Length requests, retains surplus bytes, and finishes partial
+writes. Bounded replies must echo the request identity. No retries are added.
+
+Each request has a **1-second whole-response deadline**. Each process has a
+**45-second deadline**, after which the parent terminates and reaps it. Process
+outcomes include exit status and termination reason (not raw NTSTATUS), explicit
+illegal-instruction plus `dispatch.dll` signature, other abnormal exits, deadline
+kills, and missing `BODY_RESULTS` markers. Full child output is retained in the CI
+log, including crash banners and per-round counts. Request -1001s, other errors,
+server request counts, opened connections, and connections active at the final
+marker are separate observations. Crashes/deadlines are measured outcomes; harness
+invariants fail the test. Ordinary tests are unchanged and still run.
+
+Aggregate request rates must use complete reports with their denominator; partial
+progress from crashed/killed processes must be listed separately. A -1001 is not
+individual proof of a lost reply. A body marker does not establish a clean exit.
+This harness does not trace socket-close/removal ordering. Plain HTTP only: **TLS,
+HTTP/2, real DNS, and production HTTPS receiver behavior remain unmeasured**.
+
+Windows results are pending publication and CI. If the seven-origin baseline has
+no dispatch crashes, the planned fallback is a separate eight-origin, bounded-body
+only setting with 90 independent processes. A production candidate and retirement
+stress are outside this baseline gate. Evidence must go to a maintainer decision
+before proceeding with mitigation; this branch must not merge or close #465.
+
 ## Reproduction
 
 Use an unmodified static curl 8.9.1 built without TLS. Supply its include and
@@ -102,6 +192,8 @@ MissionControl build folder. Link CoreFoundation, CoreServices and
 SystemConfiguration on macOS. Run each command in **30 separate processes**:
 
 ```text
+probe 0 1 600 0 1 1 0 0 0
+probe 0 1 600 0 4 1 0 0 0
 probe 0 1 600 0 5 0 0 0 0
 probe 0 1 600 0 8 0 0 0 0
 probe 0 1 600 0 7 1 0 0 0
