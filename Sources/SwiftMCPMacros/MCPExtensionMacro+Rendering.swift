@@ -79,6 +79,7 @@ MCPToolMetadata(
 
         var literals: [String] = []
         var cases: [String] = []
+        var typedCases: [String] = []
 
         for (funcDecl, attribute) in resourceFns {
             let extractor = FunctionMetadataExtractor(funcDecl: funcDecl, context: context)
@@ -86,6 +87,10 @@ MCPToolMetadata(
             let res = parseResourceArgs(attribute: attribute, defaults: extracted)
             literals.append(renderResourceLiteral(res: res, extracted: extracted))
             cases.append(renderResourceCase(extracted: extracted))
+            typedCases.append("""
+      case "\(extracted.functionName)":
+         return try await server.__mcpResourceTypedCall_\(extracted.functionName)(arguments)
+""")
         }
 
         return """
@@ -105,6 +110,18 @@ MCPToolMetadata(
 \(cases.joined(separator: "\n"))
       default:
          throw MCPResourceError.notFound(uri: requestedUri.absoluteString)
+      }
+   }
+
+   public static func callResourceTyped(
+      _ name: String,
+      on server: \(extendedType),
+      arguments: JSONDictionary
+   ) async throws -> any Sendable {
+      switch name {
+\(typedCases.joined(separator: "\n"))
+      default:
+         throw MCPResourceError.notFound(uri: "function://\\(name)")
       }
    }
 """

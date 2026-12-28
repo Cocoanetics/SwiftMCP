@@ -182,7 +182,10 @@ public var mcpResourceTemplates: [MCPResourceTemplate] {
         output.append(mcpResourceTemplatesProperty)
 
         output.append(makeInternalCallResourceMethod(mcpResources: mcpResources))
+        output.append(makeInternalCallResourceTypedMethod(mcpResources: mcpResources))
+        output.append(makePrepareResourceCallMethod())
         output.append(makeCallResourceAsFunctionMethod())
+        output.append(makeCallResourceTypedMethod())
         output.append(makeGetResourceMethod())
 
         return output
@@ -239,19 +242,14 @@ internal func __callResourceFunction(
 /// - Parameters:
 ///   - name: The name of the resource function to call
 ///   - arguments: The arguments to pass to the resource function
-/// - Returns: The result of the resource function execution
+/// - Returns: The text of the first serialized content, or an empty string if it has none
 /// - Throws: An error if the resource function doesn't exist or cannot be called
 public func callResourceAsFunction(
    _ name: String,
    arguments: JSONDictionary
 ) async throws -> Encodable & Sendable {
-   // Find the resource metadata by name
-   guard let metadata = mcpResourceMetadata.first(where: { $0.functionMetadata.name == name }) else {
-      throw MCPResourceError.notFound(uri: "function://\\(name)")
-   }
-
-   // Enrich arguments with default values using the same logic as tools
-   let enrichedArguments = try metadata.enrichArguments(arguments)
+   // Find the resource and enrich arguments with default values
+   let (metadata, enrichedArguments) = try __prepareResourceFunctionCall(name, arguments: arguments)
 
    // Get the first template (we know there's at least one since this is a function resource)
    guard let template = metadata.uriTemplates.first else {
