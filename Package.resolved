@@ -1,5 +1,5 @@
 {
-  "originHash" : "5580d579f944b303757413e4b178a8e72d895f8ad991ae8c99981d4268748991",
+  "originHash" : "3be60e835fa90d3fec6c0283786658a728fb72ec2d637d3871968a83b8e2a0fa",
   "pins" : [
     {
       "identity" : "jsonfoundation",
@@ -213,8 +213,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/Cocoanetics/SwiftCross.git",
       "state" : {
-        "revision" : "1f7ff5e939501186164daade59cfbbe8336b344e",
-        "version" : "1.2.1"
+        "revision" : "14ab1ab89736d46e5dad5ba729df669295cdb3f6",
+        "version" : "1.4.0"
       }
     }
   ],

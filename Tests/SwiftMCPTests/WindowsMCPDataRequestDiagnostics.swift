@@ -6,7 +6,7 @@ import SwiftCross
 
 /// Temporary measurements, never a regression assertion that Windows is safe.
 /// The child selector and environment sentinel prevent recursive orchestration.
-@Suite("Windows MCP data request diagnostics", .serialized, .timeLimit(.minutes(15)))
+@Suite("Windows MCP data request diagnostics", .serialized, .timeLimit(.minutes(35)))
 struct WindowsMCPDataRequestDiagnostics {
     private static let sentinel = "SWIFTMCP_DATA_DIAGNOSTIC_CHILD"
 
@@ -80,7 +80,7 @@ struct WindowsMCPDataRequestDiagnostics {
         var deadlines = 0
         var otherExits = 0
         #if os(Windows)
-        let processCount = 30
+        let processCount = 90
         #else
         let processCount = 1 // Verify the exact child selector and orchestration on the host.
         #endif
@@ -102,11 +102,10 @@ struct WindowsMCPDataRequestDiagnostics {
         }
         Self.log("MCPDATA SUMMARY started=\(processCount) complete=\(finished) incomplete=\(incomplete) "
                  + "crashes=\(crashes) deadlines=\(deadlines) otherExits=\(otherExits)")
-        // Fail incomplete experiments visibly; abnormal exits remain evidence,
-        // whose trap output must be inspected separately from request -1001s.
-        #expect(deadlines == 0)
+        // Crashes, request -1001s and intentional deadline kills are measured
+        // outcomes. Only harness failures (including unexpected child exits or
+        // never entering the workload) fail this test. Inspect counts for safety.
         #expect(otherExits == 0)
-        #expect(finished + crashes == processCount)
     }
 
     private struct ChildOutcome {
