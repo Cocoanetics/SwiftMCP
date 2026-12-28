@@ -38,7 +38,11 @@ extension MCPProxyHTTPSession {
         for request: URLRequest,
         isRepeatable: Bool = false
     ) async throws -> (Data, URLResponse) {
-        #if canImport(FoundationNetworking)
+        #if os(Windows) && compiler(<6.5)
+        // Keep the start registered until the body ends, so retirement cancels
+        // a read after headers just as it cancels Foundation's data(for:).
+        try await start { session in try await session.swiftMCPData(for: request) }
+        #elseif canImport(FoundationNetworking)
         try await start { session in try await session.data(for: request) }
         #else
         try await start(request, isRepeatable: isRepeatable) { session, delegate in
