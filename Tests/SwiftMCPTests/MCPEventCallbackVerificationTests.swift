@@ -138,6 +138,17 @@ struct MCPEventCallbackVerificationTests {
         let challenge = try JSONDecoder().decode(WebhookCallbackVerification.Challenge.self, from: request.body)
         #expect(challenge.type == "verification")
         #expect(challenge.challenge.count >= 32)
+
+        let failure = await MCPEventDeliveryEngine.verifyCallback(
+            url: Self.url, secret: secret, subscriptionId: id,
+            configuration: server.eventDeliveryConfiguration
+        )
+        #expect(failure == nil)
+        let next = try #require(transport.requests.value.last)
+        let messageId = try #require(next.headers["webhook-id"])
+        #expect(messageId.hasPrefix("msg_"))
+        #expect(messageId != request.headers["webhook-id"])
+        try WebhookSigner(secret: secret).verify(headers: next.headers, body: next.body)
     }
 
     @Test("A 200 without the echoed challenge is -32015 challenge_failed and stores nothing", arguments: [false, true])

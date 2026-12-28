@@ -19,6 +19,15 @@ import SwiftCross
 @Suite("HTTP transport lifecycle", .serialized)
 struct HTTPTransportLifecycleTests {
 
+    /// Whether swift-nio's selector has the fault of #468. Only its Windows backend does.
+    private static var selectorPollsClosedSockets: Bool {
+        #if os(Windows)
+        true
+        #else
+        false
+        #endif
+    }
+
     @Test("start() is idempotent while running")
     func startIsIdempotent() async throws {
         let transport = HTTPSSETransport(server: Calculator(), host: "127.0.0.1", port: 0)
@@ -80,8 +89,17 @@ struct HTTPTransportLifecycleTests {
     /// test process with exit code 1 mid-test, with no failure or crash text and
     /// no closing summary, so Android runs a lighter churn; Linux and macOS keep
     /// the full one. The time limit turns a hang into a reported failure.
+    ///
+    /// Skipped on Windows (#468): swift-nio's `SelectorWSAPoll` can pass a socket it has
+    /// already closed to `WSAPoll`, which then fails with 10038 (`WSAENOTSOCK`). That ends the
+    /// event loop, and an assertion in `SelectableEventLoop.run()` takes the whole test process
+    /// down. Remove the skip once a swift-nio release fixes this (apple/swift-nio#3706).
     @Test(
         "stop() under connection churn neither crashes nor accepts late connections",
+        .disabled(
+            if: Self.selectorPollsClosedSockets,
+            "swift-nio can crash the test process: https://github.com/Cocoanetics/SwiftMCP/issues/468"
+        ),
         .loopbackExclusive, .timeLimit(.minutes(3))
     )
     func stopUnderConnectionChurn() async throws {

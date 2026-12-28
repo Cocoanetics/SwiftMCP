@@ -10,7 +10,8 @@ import Foundation
 
 /// One event occurrence, as polled, pushed or POSTed to a subscriber's webhook.
 public struct MCPEventOccurrence: Codable, Sendable, Equatable {
-    /// Stable identifier, also sent as `webhook-id`; receivers deduplicate on it.
+    /// Stable occurrence identifier shared across subscriptions and delivery modes.
+    /// Webhook receivers deduplicate deliveries using the independent `webhook-id` header.
     public let eventId: String
     public let name: String
     /// ISO 8601 time the event occurred.

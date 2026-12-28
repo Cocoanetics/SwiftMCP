@@ -54,7 +54,8 @@ extension MCPEventDeliveryTests {
             #expect(occurrence.eventId == fixture.rawValue)
             #expect(occurrence.meta == nil)
             #expect(request.headers["x-mcp-subscription-id"] == subscription)
-            #expect(request.headers["webhook-id"] == occurrence.eventId)
+            #expect(request.headers["webhook-id"]?.hasPrefix("msg_") == true)
+            #expect(request.headers["webhook-id"] != occurrence.eventId)
             let log = try await server.eventLog.read(
                 name: fixture.rawValue, after: origin, maxAge: nil, limit: 10, now: Date()
             )
