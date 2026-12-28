@@ -15,12 +15,21 @@ struct CollectedHTTPDataTests {
             HTTPRouteResponse(
                 status: .created, headerFields: [.contentType: "application/octet-stream"], body: expected)
         })
+        server.addRoute(.get, "/redirect-body", handler: { _ in
+            HTTPRouteResponse<Data?>(status: .found, headerFields: [.location: "/body"], body: nil)
+        })
         try await server.start()
         do {
             let url = URL(string: "http://127.0.0.1:\(server.port)/body")!
             let (body, response) = try await URLSession.shared.collectedStreamingData(for: URLRequest(url: url))
             #expect(body == expected)
             #expect((response as? HTTPURLResponse)?.statusCode == 201)
+            let redirect = URL(string: "http://127.0.0.1:\(server.port)/redirect-body")!
+            let (redirectedBody, redirectedResponse) = try await URLSession.shared.swiftMCPData(
+                for: URLRequest(url: redirect))
+            #expect(redirectedBody == expected)
+            #expect((redirectedResponse as? HTTPURLResponse)?.statusCode == 201)
+            #expect(redirectedResponse.url?.path == "/body")
             try await server.stop()
         } catch { try? await server.stop(); throw error }
     }
