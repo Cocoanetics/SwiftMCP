@@ -103,7 +103,13 @@ struct CollectedHTTPDataTests {
             } else {
                 result = try await session.data(for: URLRequest(url: url), timeLimit: 5)
             }
-            #expect(result.0 == Data("redirect".utf8))
+            #if canImport(FoundationNetworking) && !(os(Windows) && compiler(<6.5))
+            // FoundationNetworking's own data(for:) drops the body of a refused redirect.
+            let keepsBody = collectDirectly
+            #else
+            let keepsBody = true
+            #endif
+            if keepsBody { #expect(result.0 == Data("redirect".utf8)) }
             #expect((result.1 as? HTTPURLResponse)?.statusCode == 302)
             #expect(followed.value == 0)
             try await server.stop()
