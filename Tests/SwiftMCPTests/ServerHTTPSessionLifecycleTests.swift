@@ -190,11 +190,13 @@ internal final class KeepAliveTestServer: @unchecked Sendable {
     private let ignoresClose: Bool
     private let lock = NSLock()
     private var accepted = 0
+    private var receivedRequests = 0
     private var active = 0
     private var stopped = false
     private var clients: [LoopbackSocket] = []
 
     var acceptedConnections: Int { lock.withLock { accepted } }
+    var requestCount: Int { lock.withLock { receivedRequests } }
     var activeConnections: Int { lock.withLock { active } }
 
     init(trickleHeaders: Bool = false, neverAnswers: Bool = false, ignoresClose: Bool = false) throws {
@@ -249,7 +251,9 @@ internal final class KeepAliveTestServer: @unchecked Sendable {
             }
             closeSocket(client)
         }
-        while let (wantsClose, bodyText) = readRequest(from: client) {
+        var pending = Data()
+        while let (wantsClose, bodyText) = readRequest(from: client, pending: &pending) {
+            lock.withLock { receivedRequests += 1 }
             if neverAnswers { continue } // Waits until the client leaves.
             if trickleHeaders {
                 guard sendBytes(Array("HTTP/1.1 200 OK\r\n".utf8), to: client) else { return }
@@ -270,10 +274,11 @@ internal final class KeepAliveTestServer: @unchecked Sendable {
         }
     }
 
-    private func readRequest(from client: LoopbackSocket) -> (wantsClose: Bool, bodyText: String)? {
+    private func readRequest(
+        from client: LoopbackSocket, pending data: inout Data
+    ) -> (wantsClose: Bool, bodyText: String)? {
         var buffer = [UInt8](repeating: 0, count: 4096)
         let separator = Data("\r\n\r\n".utf8)
-        var data = Data()
         while data.range(of: separator) == nil {
             let count = receiveBytes(from: client, into: &buffer)
             guard count > 0 else { return nil }
@@ -290,6 +295,7 @@ internal final class KeepAliveTestServer: @unchecked Sendable {
         }
         let wantsClose = !ignoresClose && headers["connection"]?.lowercased().contains("close") == true
         let bodyText = String(bytes: body.prefix(expected), encoding: .utf8) ?? ""
+        data = Data(body.dropFirst(expected))
         return (wantsClose, bodyText)
     }
 
