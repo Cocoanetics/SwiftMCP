@@ -3,6 +3,10 @@
 import Foundation
 import WinSDK
 
+// WinSock2.h: FIONREAD = _IOR('f', 127, u_long). Swift cannot import this
+// sizeof-based macro. Windows u_long is 4 bytes, including on 64-bit Windows.
+private let lostReplyFIONREAD: CLong = 0x4004_667F
+
 private typealias EventSelect = @convention(c) (SOCKET, HANDLE?, CLong) -> CInt
 private typealias CloseSocket = @convention(c) (SOCKET) -> CInt
 private typealias SocketIO = @convention(c) (SOCKET, UnsafeMutablePointer<CChar>?, CInt, CInt) -> CInt
@@ -216,7 +220,7 @@ final class LostReplySocketLog: @unchecked Sendable {
         }
         for (socket, identity) in candidates {
             var bytes: u_long = 0
-            let result = ioctlsocket(socket, FIONREAD, &bytes)
+            let result = ioctlsocket(socket, lostReplyFIONREAD, &bytes)
             if result == 0, bytes > 0 { _ = lock.withLock { unread.insert(identity) } }
             note(socket, "pre-timeout \(identity) FIONREAD result \(result) bytes \(bytes) error \(WSAGetLastError())")
         }
@@ -237,7 +241,7 @@ final class LostReplySocketLog: @unchecked Sendable {
             + " serverReceived=\(snapshot.1) serverSent=\(snapshot.2)")
         if let socket = snapshot.0 {
             var bytes: u_long = 0
-            let result = ioctlsocket(socket, FIONREAD, &bytes)
+            let result = ioctlsocket(socket, lostReplyFIONREAD, &bytes)
             lostReplyReport("TRACE \(identity) FIONREAD result \(result) bytes \(bytes) error \(WSAGetLastError())"
                 + "; socket may already be closed or reused")
             for line in lock.withLock({ histories[socket, default: []] }) {
