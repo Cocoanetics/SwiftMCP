@@ -93,11 +93,11 @@ final class LostReplySocketLog: @unchecked Sendable {
     }
 
     static func install() -> Bool {
-        let select: EventSelect = { shared.select($0, $1, $2) }
-        let close: CloseSocket = { shared.close($0) }
-        let recv: SocketIO = { shared.recv($0, $1, $2, $3) }
-        let send: SocketSend = { shared.send($0, $1, $2, $3) }
-        let events: EnumEvents = { shared.events($0, $1, $2) }
+        let select: EventSelect = { LostReplySocketLog.shared.select($0, $1, $2) }
+        let close: CloseSocket = { LostReplySocketLog.shared.close($0) }
+        let recv: SocketIO = { LostReplySocketLog.shared.recv($0, $1, $2, $3) }
+        let send: SocketSend = { LostReplySocketLog.shared.send($0, $1, $2, $3) }
+        let events: EnumEvents = { LostReplySocketLog.shared.events($0, $1, $2) }
         let replacements: [(String, (UnsafeMutableRawPointer, UnsafeMutableRawPointer))] = [
             ("WSAEventSelect", (unsafeBitCast(shared.eventSelect, to: UnsafeMutableRawPointer.self),
              unsafeBitCast(select, to: UnsafeMutableRawPointer.self))),
