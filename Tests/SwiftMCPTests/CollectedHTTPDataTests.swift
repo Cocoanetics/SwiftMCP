@@ -110,6 +110,28 @@ struct CollectedHTTPDataTests {
         } catch { try? await server.stop(); throw error }
     }
 
+    @Test("A challenged request returns the 401 and its body to forwarding")
+    func unauthorizedResponse() async throws {
+        let server = HTTPSSETransport(host: "127.0.0.1", port: 0)
+        server.addRoute(.get, "/challenge", handler: { _ in
+            HTTPRouteResponse(
+                status: .unauthorized, headerFields: [.wwwAuthenticate: "Basic realm=\"issuer\""],
+                body: Data("invalid_client".utf8))
+        })
+        try await server.start()
+        let session = URLSession(configuration: .ephemeral, delegate: NoRedirectDelegate(), delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+        do {
+            let url = URL(string: "http://127.0.0.1:\(server.port)/challenge")!
+            let (body, response) = try await session.collectedStreamingData(
+                for: URLRequest(url: url, timeoutInterval: 10),
+                delegate: session.delegate as? any URLSessionTaskDelegate)
+            #expect((response as? HTTPURLResponse)?.statusCode == 401)
+            #expect(body == Data("invalid_client".utf8))
+            try await server.stop()
+        } catch { try? await server.stop(); throw error }
+    }
+
     @Test("Forwarding's whole-response deadline cancels an unfinished redirect body")
     func unfinishedRedirectDeadline() async throws {
         let followed = HTTPTransportBox(0)
