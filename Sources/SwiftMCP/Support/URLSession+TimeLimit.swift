@@ -35,7 +35,7 @@ extension URLSession {
             // begun, and beginning one in an invalidated session aborts the process.
             defer { if invalidate { finishTasksAndInvalidate() } }
             do {
-                continuation.yield(try await data(for: request))
+                continuation.yield(try await swiftMCPData(for: request))
             } catch {
                 continuation.finish(throwing: error)
             }
