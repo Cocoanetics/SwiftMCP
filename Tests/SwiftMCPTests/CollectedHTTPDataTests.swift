@@ -128,31 +128,42 @@ struct CollectedHTTPDataTests {
         defer { heartbeat.cancel() }
         // Each stream has its own consumer; the response bytes stay alive until
         // the complete POST-like request finishes or cleanup cancels them.
+        let ready = HTTPTransportBox(0)
+        let ended = HTTPTransportBox(0)
         let streams = (0..<4).map { _ in
             Task {
+                defer { ended.modify { $0 += 1 } }
                 let (bytes, _) = try await session.bytes(for: URLRequest(url: URL(string: base + "/stream")!))
+                ready.modify { $0 += 1 }
                 for try await _ in bytes { try Task.checkCancellation() }
             }
         }
         do {
-            let opened = await HTTPTransportTestHelpers.waitForCondition { continuations.value.count == 4 }
-            #expect(opened)
+            let opened = await HTTPTransportTestHelpers.waitForCondition { ready.value == 4 }
+            try #require(opened)
+            #expect(ended.value == 0)
             let (body, _) = try await session.data(for: URLRequest(url: URL(string: base + "/body")!))
             #expect(body == Data("done".utf8))
-            continuations.value.forEach { $0.finish() }
-            streams.forEach { $0.cancel() }
-            session.retire()
-            for stream in streams { _ = try? await stream.value }
+            #expect(ended.value == 0)
+            await finish(streams, continuations: continuations, session: session)
             try await server.stop()
         } catch {
-            continuations.value.forEach { $0.finish() }
-            streams.forEach { $0.cancel() }
-            session.retire()
-            for stream in streams { _ = try? await stream.value }
+            await finish(streams, continuations: continuations, session: session)
             try? await server.stop()
             throw error
         }
     }
+    private func finish(
+        _ streams: [Task<Void, Error>],
+        continuations: HTTPTransportBox<[AsyncStream<Data>.Continuation]>,
+        session: MCPProxyHTTPSession
+    ) async {
+        continuations.value.forEach { $0.finish() }
+        streams.forEach { $0.cancel() }
+        session.retire()
+        for stream in streams { _ = try? await stream.value }
+    }
+
     #endif
 }
 #endif
