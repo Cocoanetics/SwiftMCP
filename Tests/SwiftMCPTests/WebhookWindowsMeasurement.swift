@@ -68,7 +68,7 @@ struct WebhookWindowsMeasurement {
         let arguments = CommandLine.arguments
         if let index = arguments.firstIndex(of: "--test-bundle-path"), index + 1 < arguments.count {
             process.arguments = ["--test-bundle-path", arguments[index + 1],
-                                 "--filter", "WebhookWindowsMeasurement"]
+                                 "--testing-library", "swift-testing", "--filter", "WebhookWindowsMeasurement"]
         } else {
             process.arguments = ["--testing-library", "swift-testing", "--filter", "WebhookWindowsMeasurement"]
         }
