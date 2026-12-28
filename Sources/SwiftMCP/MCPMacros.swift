@@ -158,7 +158,10 @@ public macro MCPAppIntentTool(
         named(mcpResourceTemplates),
         named(getResource),
         named(__callResourceFunction),
+        named(__callResourceFunctionTyped),
+        named(__prepareResourceFunctionCall),
         named(callResourceAsFunction),
+        named(callResourceTyped),
         named(mcpPromptMetadata),
         named(callPrompt),
         named(mcpEventMetadata),
@@ -203,7 +206,18 @@ public macro MCPServer(
 /// @MCPResource(["users://{user_id}/profile", "users://{user_id}"])
 /// func getUserProfile(user_id: Int, lang: String = "en") -> ProfileResource
 /// ```
-@attached(peer, names: prefixed(__mcpResourceMetadata_), prefixed(__mcpResourceCall_))
+///
+/// Clients read the function's result serialized, as text or as a blob. Swift code that has
+/// the server can call the function by its name for the value itself, if its type is
+/// `Sendable`: ``MCPResourceProviding/callResourceTyped(_:arguments:)``.
+@attached(
+    peer,
+    names:
+        prefixed(__mcpResourceMetadata_),
+        prefixed(__mcpResourceValue_),
+        prefixed(__mcpResourceCall_),
+        prefixed(__mcpResourceTypedCall_)
+)
 public macro MCPResource<T>(
     _ template: T,
     name: String? = nil,
@@ -236,7 +250,8 @@ public macro MCPEvent(
 ///    `static func callTool(_:on:arguments:)` dispatcher.
 ///  - `static let resourceMetadata: [MCPResourceMetadata]` and a typed
 ///    `static func callResource(_:on:arguments:requestedUri:overrideMimeType:)`
-///    dispatcher.
+///    dispatcher, plus `static func callResourceTyped(_:on:arguments:)`, which returns
+///    the function's own result.
 ///  - `static let promptMetadata: [MCPPromptMetadata]` and a typed
 ///    `static func callPrompt(_:on:arguments:)` dispatcher.
 ///  - `static func register(in: <ServerType>)` — installs this extension on

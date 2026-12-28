@@ -1,5 +1,6 @@
 // Expanding a macro needs parts of swift-syntax that Package.swift adds to the tests on these platforms only.
 #if os(macOS) || os(Linux)
+import Foundation
 import SwiftParser
 import SwiftSyntaxMacroExpansion
 import Testing
@@ -24,7 +25,7 @@ struct MCPResourceExpansionTests {
             }
             """)
         let resultHandling = """
-            let result = try await item(id: id)
+            let result: \(returnType) = try await __mcpResourceValue_item(params)
             return GenericResourceContent.fromResult(
                 result as Any,
                 uri: requestedUri,
@@ -32,6 +33,67 @@ struct MCPResourceExpansionTests {
             )
             """
         #expect(withoutWhitespace(expansion).contains(withoutWhitespace(resultHandling)))
+    }
+
+    @Test("Only one function reads the arguments and calls the resource; the two others call it")
+    func argumentsAreReadOnce() {
+        let expansion = withoutWhitespace(expand("""
+            actor Server {
+                @MCPResource("item://{id}/{page}")
+                func item(id: String, page: Int) async throws -> Item {
+                    try await load(id, page)
+                }
+            }
+            """))
+        #expect(occurrences(of: "params.extractValue(", in: expansion) == 2)
+        #expect(occurrences(of: "tryawaititem(id:id,page:page)", in: expansion) == 1)
+        #expect(occurrences(of: "tryawait__mcpResourceValue_item(params)", in: expansion) == 2)
+    }
+
+    @Test("All three functions stay in the isolation of the resource")
+    func attributesPropagate() {
+        let expansion = withoutWhitespace(expand("""
+            final class Server {
+                @MCPResource("item://all")
+                @MainActor
+                func item() -> Item { Item() }
+            }
+            """))
+        for name in ["__mcpResourceValue_item", "__mcpResourceCall_item", "__mcpResourceTypedCall_item"] {
+            #expect(expansion.contains("@MainActorprivatefunc\(name)("))
+        }
+    }
+
+    /// A constant whose type is inferred as `Void` is a warning.
+    @Test("The type of a Void result is not inferred")
+    func voidResultHasAType() {
+        let expansion = withoutWhitespace(expand("""
+            actor Server {
+                @MCPResource("item://refresh")
+                func refresh() {}
+            }
+            """))
+        #expect(occurrences(of: "letresult:Void=", in: expansion) == 2)
+        #expect(!expansion.contains("letresult="))
+    }
+
+    @Test("The result type is checked before the resource runs")
+    func typeIsCheckedFirst() {
+        let expansion = withoutWhitespace(expand("""
+            actor Server {
+                @MCPResource("item://all")
+                func item() -> Item? { nil }
+            }
+            """))
+        #expect(expansion.contains(withoutWhitespace("""
+            let erase = try MCPResourceResultErasure.erasure(of: Item?.self, resource: "item")
+            let result: Item? = try await __mcpResourceValue_item(params)
+            return erase(result)
+            """)))
+    }
+
+    private func occurrences(of part: String, in code: String) -> Int {
+        code.components(separatedBy: part).count - 1
     }
 
     private func expand(_ source: String) -> String {

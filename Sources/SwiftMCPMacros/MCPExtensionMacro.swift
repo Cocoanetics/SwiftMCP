@@ -140,18 +140,25 @@ public enum \(extensionName) {
     }
 
     private static func makeContributionInitArgs(annotations: AnnotatedMembers) -> String {
+        // The dispatchers are closures, because Swift 5 warns when a function becomes a `@Sendable` one.
         var contributionInit: [String] = []
         if !annotations.toolFns.isEmpty {
             contributionInit.append("toolMetadata: toolMetadata")
-            contributionInit.append("toolDispatcher: callTool")
+            contributionInit.append("toolDispatcher: { try await callTool($0, on: $1, arguments: $2) }")
         }
         if !annotations.resourceFns.isEmpty {
             contributionInit.append("resourceMetadata: resourceMetadata")
-            contributionInit.append("resourceDispatcher: callResource")
+            contributionInit.append(
+                "resourceDispatcher: { try await callResource("
+                    + "$0, on: $1, arguments: $2, requestedUri: $3, overrideMimeType: $4) }"
+            )
+            contributionInit.append(
+                "typedResourceDispatcher: { try await callResourceTyped($0, on: $1, arguments: $2) }"
+            )
         }
         if !annotations.promptFns.isEmpty {
             contributionInit.append("promptMetadata: promptMetadata")
-            contributionInit.append("promptDispatcher: callPrompt")
+            contributionInit.append("promptDispatcher: { try await callPrompt($0, on: $1, arguments: $2) }")
         }
         if !annotations.eventFns.isEmpty {
             contributionInit.append("eventMetadata: eventMetadata")
