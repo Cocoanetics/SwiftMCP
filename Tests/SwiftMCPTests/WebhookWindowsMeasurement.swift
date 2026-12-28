@@ -12,12 +12,12 @@ struct WebhookWindowsMeasurement {
     @Test("Measure unchanged webhook transport in independent processes")
     func measure() async throws {
         let environment = ProcessInfo.processInfo.environment
-        if environment[Self.sentinel] == "baseline" {
+        if environment[Self.sentinel] == "fallback-eight-bounded" {
             try await workload()
             return
         }
         #if os(Windows)
-        let count = 30
+        let count = 90
         #else
         let count = 1 // Harness smoke check; native macOS sessions are not Windows evidence.
         #endif
@@ -72,7 +72,7 @@ struct WebhookWindowsMeasurement {
         } else {
             process.arguments = ["--testing-library", "swift-testing", "--filter", "WebhookWindowsMeasurement"]
         }
-        process.environment = environment.merging([Self.sentinel: "baseline"]) { _, new in new }
+        process.environment = environment.merging([Self.sentinel: "fallback-eight-bounded"]) { _, new in new }
         process.standardOutput = output
         process.standardError = output
         try process.run()
@@ -100,9 +100,10 @@ struct WebhookWindowsMeasurement {
     }
 
     private func workload() async throws {
-        let servers = try (0..<7).map { _ in try KeepAliveTestServer(ignoresClose: true) }
+        let servers = try (0..<8).map { _ in try KeepAliveTestServer(ignoresClose: true) }
         defer { servers.forEach { $0.stop() } }
-        report("started origins=7 rounds=60 senders=10 timeout=1 headOnly=5 boundedBody=5 TLS=false")
+        report("started setting=fallback-eight-bounded origins=8 rounds=60 senders=10"
+            + " timeout=1 headOnly=0 boundedBody=10 TLS=false")
         let transport = URLSessionWebhookTransport()
         let counts = HTTPTransportBox(Counts())
         for round in 0..<60 {
@@ -113,17 +114,10 @@ struct WebhookWindowsMeasurement {
                         let body = "\(sender)-\(round)"
                         do {
                             let url = URL(string: "http://127.0.0.1:\(port)/hook")!
-                            let response: MCPWebhookResponse
-                            if sender.isMultiple(of: 2) {
-                                response = try await transport.post(
-                                    url: url, headers: [:], body: Data(body.utf8), timeout: 1)
-                            } else {
-                                response = try await transport.post(
-                                    url: url, headers: [:], body: Data(body.utf8), timeout: 1, maxResponseBytes: 4096)
-                            }
+                            let response = try await transport.post(
+                                url: url, headers: [:], body: Data(body.utf8), timeout: 1, maxResponseBytes: 4096)
                             let answer = response.body.flatMap { String(bytes: $0, encoding: .utf8) }
-                            if response.statusCode != 200 || (!sender.isMultiple(of: 2)
-                                && answer?.hasSuffix(":\(body)") != true) {
+                            if response.statusCode != 200 || answer?.hasSuffix(":\(body)") != true {
                                 report("problem response sender=\(sender) round=\(round)")
                             }
                             counts.modify { $0.success += 1 }

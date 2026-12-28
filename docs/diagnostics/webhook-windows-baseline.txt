@@ -1,0 +1,132 @@
+Source: https://github.com/Cocoanetics/SwiftMCP/actions/runs/52403414002/job/162097347440
+PR head: 8fd007808547c33a03fcbdeab331989e18cefbd4
+Search: W465 (BODY_RESULTS|SUMMARY|process=|environment|requestTimeout|requestError)
+All 66 matching log lines, with original line numbers. No truncation reported.
+
+19486: 2026-12-28T23:18:39.1801954Z W465 environment GITHUB_SHA=00f77f6740f4cfa3ab9bd4053f0a483952ce4fec
+19487: 2026-12-28T23:18:39.1803529Z W465 environment ImageOS=win25-vs2026
+19488: 2026-12-28T23:18:39.1804412Z W465 environment ImageVersion=20261213.340.1
+19489: 2026-12-28T23:18:39.1806459Z W465 environment GITHUB_RUN_ID=52403414002
+--
+19562: 2026-12-28T23:18:39.1930415Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 serverRequests=600 opened=414 active=40
+--
+19571: 2026-12-28T23:18:39.1935259Z W465 process=0 exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+19644: 2026-12-28T23:18:39.1992973Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 serverRequests=600 opened=407 active=40
+--
+19653: 2026-12-28T23:18:39.1997184Z W465 process=1 exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+19726: 2026-12-28T23:18:39.2050349Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 serverRequests=600 opened=465 active=40
+--
+19735: 2026-12-28T23:18:39.2054582Z W465 process=2 exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+19808: 2026-12-28T23:18:39.2107147Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 serverRequests=600 opened=447 active=41
+--
+19817: 2026-12-28T23:18:39.2111498Z W465 process=3 exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+19890: 2026-12-28T23:18:39.2163589Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 serverRequests=600 opened=415 active=40
+--
+19899: 2026-12-28T23:18:39.2167691Z W465 process=4 exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+19972: 2026-12-28T23:18:39.2221578Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 serverRequests=600 opened=438 active=40
+--
+19981: 2026-12-28T23:18:39.2225779Z W465 process=5 exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+20054: 2026-12-28T23:18:39.2278602Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 serverRequests=600 opened=463 active=40
+--
+20063: 2026-12-28T23:18:39.2282823Z W465 process=6 exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+20125: 2026-12-28T23:18:39.2329577Z W465 requestTimeout sender=9 round=49 code=-1001
+--
+20137: 2026-12-28T23:18:39.2340162Z W465 BODY_RESULTS attempted=600 success=599 timeout=1 other=0 serverRequests=600 opened=440 active=40
+--
+20146: 2026-12-28T23:18:39.2344548Z W465 process=7 exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+20219: 2026-12-28T23:18:39.2414806Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 serverRequests=600 opened=475 active=40
+--
+20228: 2026-12-28T23:18:39.2419188Z W465 process=8 exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+20301: 2026-12-28T23:18:39.2473491Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 serverRequests=600 opened=447 active=41
+--
+20310: 2026-12-28T23:18:39.2478203Z W465 process=9 exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+20383: 2026-12-28T23:18:39.2528954Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 serverRequests=600 opened=435 active=40
+--
+20392: 2026-12-28T23:18:39.2533099Z W465 process=10 exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+20465: 2026-12-28T23:18:39.2570712Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 serverRequests=600 opened=441 active=40
+--
+20474: 2026-12-28T23:18:39.2574995Z W465 process=11 exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+20547: 2026-12-28T23:18:39.2629969Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 serverRequests=600 opened=420 active=41
+--
+20556: 2026-12-28T23:18:39.2634333Z W465 process=12 exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+20629: 2026-12-28T23:18:39.2687167Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 serverRequests=600 opened=450 active=40
+--
+20638: 2026-12-28T23:18:39.2689114Z W465 process=13 exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+20711: 2026-12-28T23:18:39.2710495Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 serverRequests=600 opened=429 active=40
+--
+20720: 2026-12-28T23:18:39.2712315Z W465 process=14 exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+20793: 2026-12-28T23:18:39.2733720Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 serverRequests=600 opened=413 active=41
+--
+20802: 2026-12-28T23:18:39.2735931Z W465 process=15 exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+20875: 2026-12-28T23:18:39.2751863Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 serverRequests=600 opened=414 active=40
+--
+20884: 2026-12-28T23:18:39.2753157Z W465 process=16 exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+20957: 2026-12-28T23:18:39.2766130Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 serverRequests=600 opened=445 active=40
+--
+20966: 2026-12-28T23:18:39.2767261Z W465 process=17 exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+21039: 2026-12-28T23:18:39.2779555Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 serverRequests=600 opened=420 active=40
+--
+21048: 2026-12-28T23:18:39.2780763Z W465 process=18 exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+21121: 2026-12-28T23:18:39.2794930Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 serverRequests=600 opened=436 active=40
+--
+21130: 2026-12-28T23:18:39.2796369Z W465 process=19 exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+21203: 2026-12-28T23:18:39.2829951Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 serverRequests=600 opened=443 active=40
+--
+21212: 2026-12-28T23:18:39.2831156Z W465 process=20 exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+21285: 2026-12-28T23:18:39.2843746Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 serverRequests=600 opened=439 active=40
+--
+21294: 2026-12-28T23:18:39.2844908Z W465 process=21 exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+21367: 2026-12-28T23:18:39.2857116Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 serverRequests=600 opened=431 active=41
+--
+21376: 2026-12-28T23:18:39.2858392Z W465 process=22 exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+21449: 2026-12-28T23:18:39.2870277Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 serverRequests=600 opened=407 active=40
+--
+21458: 2026-12-28T23:18:39.2871461Z W465 process=23 exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+21531: 2026-12-28T23:18:39.2883821Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 serverRequests=600 opened=412 active=41
+--
+21540: 2026-12-28T23:18:39.2884891Z W465 process=24 exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+21613: 2026-12-28T23:18:39.2897779Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 serverRequests=600 opened=405 active=40
+--
+21622: 2026-12-28T23:18:39.2899055Z W465 process=25 exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+21695: 2026-12-28T23:18:39.2910906Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 serverRequests=600 opened=424 active=40
+--
+21704: 2026-12-28T23:18:39.2911954Z W465 process=26 exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+21777: 2026-12-28T23:18:39.2924750Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 serverRequests=600 opened=438 active=40
+--
+21786: 2026-12-28T23:18:39.2925833Z W465 process=27 exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+21859: 2026-12-28T23:18:39.2937614Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 serverRequests=600 opened=401 active=40
+--
+21868: 2026-12-28T23:18:39.2938947Z W465 process=28 exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+21941: 2026-12-28T23:18:39.2951530Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 serverRequests=600 opened=415 active=41
+--
+21950: 2026-12-28T23:18:39.2953192Z W465 process=29 exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+21951: 2026-12-28T23:18:39.2953458Z W465 SUMMARY processes=30 clean=30 dispatchTraps=0 deadlines=0 incomplete=0 otherAbnormal=0

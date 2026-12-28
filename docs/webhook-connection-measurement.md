@@ -152,7 +152,8 @@ Source assumptions checked for this gate:
   narrower retirement range must be settled before any production change. This
   review does not newly verify bundled curl versions or TLS retirement safety.
 
-`WebhookWindowsMeasurement` is temporary test-only instrumentation. The unchanged
+At baseline head `8fd0078`, `WebhookWindowsMeasurement` is temporary test-only
+instrumentation. The unchanged
 Windows full-trait test step runs 30 independent child processes selected by an
 exact suite filter and protected against recursive orchestration by an environment
 sentinel. macOS runs one child as a harness smoke check. Each child uses the real
@@ -178,11 +179,52 @@ individual proof of a lost reply. A body marker does not establish a clean exit.
 This harness does not trace socket-close/removal ordering. Plain HTTP only: **TLS,
 HTTP/2, real DNS, and production HTTPS receiver behavior remain unmeasured**.
 
-Windows results are pending publication and CI. If the seven-origin baseline has
-no dispatch crashes, the planned fallback is a separate eight-origin, bounded-body
-only setting with 90 independent processes. A production candidate and retirement
-stress are outside this baseline gate. Evidence must go to a maintainer decision
-before proceeding with mitigation; this branch must not merge or close #465.
+### Windows baseline result and fallback gate
+
+The [baseline Windows job](https://github.com/Cocoanetics/SwiftMCP/actions/runs/52403414002/job/162097347440)
+passed at PR head **8fd007808547c33a03fcbdeab331989e18cefbd4**. Actions tested
+merge ref **00f77f6740f4cfa3ab9bd4053f0a483952ce4fec**, as recorded by
+`GITHUB_SHA`. Swift **6.4.2**, x86_64, image **windows-2025-vs2026 /
+20261213.340.1**, OS build **26100**. Resolution logged SwiftCross **1.5.0**;
+the committed snapshot pins **126c4e7773c20b1310a7a1c53666b33227f15265**.
+[Retained log extracts](diagnostics/webhook-windows-baseline.txt) contain every
+per-process result, body-results report, timeout event and summary.
+
+| Baseline outcome | Count |
+| --- | ---: |
+| Independent processes / clean exits | 30 / 30 |
+| Explicit dispatch illegal-instruction signatures | 0 |
+| Process deadlines / incomplete body reports / other abnormal exits | 0 / 0 / 0 |
+| Complete body reports | 30 |
+| Requests attempted / recorded by receivers | 18,000 / 18,000 |
+| Successful responses | 17,999 |
+| Request -1001s / processes observing them | 1 / 1 |
+| Other request errors | 0 |
+| Connections opened | 12,929 |
+
+Observed crash rate is **0/30** for this setting; request timeout rate is
+**1/18,000 (0.0056%)**, separately. Process 7 observed the timeout (sender 9,
+round 49). There is no censored process progress to add. The timeout alone does
+not establish a lost reply (#471). Zero crashes does not establish safety or
+contradict the curl-only early-close result. The log's `warning:` matches were
+verbose manifest compiler-command echoes, with no source diagnostic identified.
+
+The current diagnostic now runs the planned fallback: **eight origins,
+bounded-body responses only, 90 independent Windows processes**, still 60 rounds
+of ten concurrent POSTs (600 requests per process), immediate replies, no retries,
+a 4096-byte response limit, one-second request deadlines, and 45-second process
+deadlines. All counters and the correctly framed receiver are retained; macOS
+runs one child as a smoke check. The child sentinel identifies this setting as
+`fallback-eight-bounded`. The workload differs from the baseline in origin count,
+response mode and sample size; neither revision contains a mitigation, so this
+is not a before/after mitigation comparison. Dependency pins are unchanged.
+
+Fallback Windows results remain pending. A truncated job or fewer than 90
+completed processes must be reported as incomplete, never as 0/90 crashes.
+TLS, HTTP/2 and real HTTPS receivers remain unmeasured. No production candidate
+or retirement stress is included. Report both settings to the supervisor for a
+decision after the fallback result, before further work. This PR must not merge
+or close #465, and auto-merge stays off.
 
 ## Reproduction
 
