@@ -17,6 +17,12 @@ import SwiftCross
 /// libcurl 8.11+ (see ``SharedFoundationSessions``). Foundation also targets
 /// every session at a shared serial queue, so cancelling a DNS lookup can still
 /// delay other sessions until the lookup ends.
+///
+/// Don't let a session run several requests at once: on Windows with Swift older
+/// than 6.5 that can end the process. There curl 8.9.1 may close the connection of
+/// a request that has just finished while Dispatch still watches its socket, if
+/// others in the session finish at the same moment. With one request at a time it
+/// only closes connections that nothing watches any more (#465).
 internal enum WebhookFoundationSession {
     private struct Entry {
         let session: URLSession

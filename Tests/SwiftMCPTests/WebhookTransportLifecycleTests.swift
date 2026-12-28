@@ -282,6 +282,56 @@ struct WebhookTransportLifecycleTests {
     }
 }
 
+// MARK: - Receivers that keep their connections
+
+extension WebhookTransportLifecycleTests {
+    /// curl keeps four connections in a session that runs one request, and closes
+    /// one for each further receiver. Closed too early, that ends the process on
+    /// Windows (#465).
+    @Test("Deliveries to more receivers than a session keeps connections for all get their own answer")
+    func webhookManyReceiversKeepingConnections() async throws {
+        let servers = try (0..<7).map { _ in try KeepAliveTestServer(ignoresClose: true) }
+        defer { servers.forEach { $0.stop() } }
+        let transport = URLSessionWebhookTransport()
+        let lostReplies = HTTPTransportBox(0)
+
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            for sender in 0..<10 {
+                group.addTask {
+                    for round in 0..<40 {
+                        let port = servers[(sender + round * 3) % servers.count].port
+                        let body = "\(sender)-\(round)"
+                        do {
+                            let response = try await transport.post(
+                                url: URL(string: "http://127.0.0.1:\(port)/hook")!, headers: [:],
+                                body: Data(body.utf8), timeout: 5, maxResponseBytes: 4096
+                            )
+                            #expect(response.statusCode == 200)
+                            let answer = response.body.flatMap { String(bytes: $0, encoding: .utf8) }
+                            #expect(answer?.hasSuffix(":\(body)") == true)
+                        } catch let error as URLError where error.code == .timedOut {
+                            lostReplies.modify { $0 += 1 }
+                        }
+                    }
+                }
+            }
+            try await group.waitForAll()
+        }
+
+        #if os(Windows)
+        // Windows loses a few replies in a thousand, which is a fault of its own (#471).
+        #expect(lostReplies.value <= 20)
+        #else
+        #expect(lostReplies.value == 0)
+        #endif
+        #if canImport(FoundationNetworking)
+        // Otherwise curl had no connection to close and this test shows nothing.
+        #expect(servers.contains { $0.activeConnections > 0 })
+        #expect(await HTTPTransportTestHelpers.waitForCondition { WebhookFoundationSession.inFlightCount == 0 })
+        #endif
+    }
+}
+
 // MARK: - Receivers that never answer
 
 extension WebhookTransportLifecycleTests {
