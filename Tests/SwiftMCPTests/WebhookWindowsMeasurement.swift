@@ -63,7 +63,15 @@ struct WebhookWindowsMeasurement {
         defer { try? output.close() }
         let process = Process()
         process.executableURL = Bundle.main.executableURL
-        process.arguments = ["--testing-library", "swift-testing", "--filter", "WebhookWindowsMeasurement"]
+        // Swift Build loads a test bundle through swiftpm-testing-helper on macOS.
+        // Relaunching that helper without its bundle path silently runs no tests.
+        let arguments = CommandLine.arguments
+        if let index = arguments.firstIndex(of: "--test-bundle-path"), index + 1 < arguments.count {
+            process.arguments = ["--test-bundle-path", arguments[index + 1],
+                                 "--filter", "WebhookWindowsMeasurement"]
+        } else {
+            process.arguments = ["--testing-library", "swift-testing", "--filter", "WebhookWindowsMeasurement"]
+        }
         process.environment = environment.merging([Self.sentinel: "baseline"]) { _, new in new }
         process.standardOutput = output
         process.standardError = output
@@ -92,9 +100,9 @@ struct WebhookWindowsMeasurement {
     }
 
     private func workload() async throws {
-        report("started origins=7 rounds=60 senders=10 timeout=1 headOnly=5 boundedBody=5 TLS=false")
         let servers = try (0..<7).map { _ in try KeepAliveTestServer(ignoresClose: true) }
         defer { servers.forEach { $0.stop() } }
+        report("started origins=7 rounds=60 senders=10 timeout=1 headOnly=5 boundedBody=5 TLS=false")
         let transport = URLSessionWebhookTransport()
         let counts = HTTPTransportBox(Counts())
         for round in 0..<60 {
