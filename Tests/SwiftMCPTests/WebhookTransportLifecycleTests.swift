@@ -294,6 +294,13 @@ extension WebhookTransportLifecycleTests {
         defer { servers.forEach { $0.stop() } }
         let transport = URLSessionWebhookTransport()
         let lostReplies = HTTPTransportBox(0)
+        #if os(Windows)
+        // Each lost reply costs the whole limit.
+        let timeout: TimeInterval = 5
+        #else
+        // Longer than a CI machine may stand still, since any timeout fails the test here.
+        let timeout: TimeInterval = 30
+        #endif
 
         try await withThrowingTaskGroup(of: Void.self) { group in
             for sender in 0..<10 {
@@ -304,7 +311,7 @@ extension WebhookTransportLifecycleTests {
                         do {
                             let response = try await transport.post(
                                 url: URL(string: "http://127.0.0.1:\(port)/hook")!, headers: [:],
-                                body: Data(body.utf8), timeout: 5, maxResponseBytes: 4096
+                                body: Data(body.utf8), timeout: timeout, maxResponseBytes: 4096
                             )
                             #expect(response.statusCode == 200)
                             let answer = response.body.flatMap { String(bytes: $0, encoding: .utf8) }
