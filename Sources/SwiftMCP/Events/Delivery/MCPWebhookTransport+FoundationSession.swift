@@ -17,6 +17,12 @@ import SwiftCross
 /// libcurl 8.11+ (see ``SharedFoundationSessions``). Foundation also targets
 /// every session at a shared serial queue, so cancelling a DNS lookup can still
 /// delay other sessions until the lookup ends.
+///
+/// Keep each session serial until its task's completion callback. This preserves
+/// per-task routing, but does not establish safety from the Windows socket-close
+/// fault in curl 8.9.1: even a serial session can evict a connection while it is
+/// still watched when several receivers answer immediately. Webhooks remain an
+/// open part of #465; see docs/webhook-connection-measurement.md.
 internal enum WebhookFoundationSession {
     private struct Entry {
         let session: URLSession
