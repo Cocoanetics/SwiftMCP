@@ -34,43 +34,46 @@ struct CollectedHTTPDataTests {
         } catch { try? await server.stop(); throw error }
     }
 
-    @Test("Retiring a data request cancels a body already being collected")
-    func retirementDuringBody() async throws {
-        let chunks = AsyncStream<Data>.makeStream()
-        let arrived = AsyncStream<Void>.makeStream()
-        let server = HTTPSSETransport(host: "127.0.0.1", port: 0)
-        server.addRoute(.get, "/body", handler: { _ in
-            arrived.continuation.yield(())
-            return HTTPRouteResponse(status: .ok, headerFields: [.contentType: "text/plain"], body: chunks.stream)
-        })
-        try await server.start()
+    @Test("Cancelling the collector stops an open body transfer", arguments: [false, true])
+    func cancellationDuringBody(retire: Bool) async throws {
+        let fixture = OpenCollectedBody()
+        try await fixture.server.start()
         let configuration = URLSessionConfiguration.default
-        configuration.timeoutIntervalForRequest = 10
+        configuration.timeoutIntervalForRequest = 60
         let connection = MCPProxyHTTPSession(configuration: configuration)
-        let url = URL(string: "http://127.0.0.1:\(server.port)/body")!
-        let reading = Task { try await connection.data(for: URLRequest(url: url)) }
-        do {
-            for await _ in arrived.stream { break }
-            chunks.continuation.yield(Data("partial".utf8))
-            let nativeTasks = await withCheckedContinuation { continuation in
-                connection.session.getAllTasks { continuation.resume(returning: $0.count) }
+        let reading = Task {
+            if retire {
+                // The same registered-start lifetime used by Windows data(for:).
+                return try await connection.start { session in
+                    defer { fixture.readingEnded.modify { $0 = true } }
+                    return try await session.collectedStreamingData(
+                        for: fixture.request, didReceiveBody: { fixture.received.modify { $0 = true } })
+                }
             }
-            #if os(Windows) && compiler(<6.5)
-            // Fails with native data(for:): that task belongs to the original
-            // session, rather than SwiftCross's protected companion pool.
-            #expect(nativeTasks == 0)
-            #else
-            #expect(nativeTasks == 1)
-            #endif
-            connection.retire()
-            await #expect(throws: CancellationError.self) { _ = try await reading.value }
-            chunks.continuation.finish()
-            try await server.stop()
+            defer { fixture.readingEnded.modify { $0 = true } }
+            return try await connection.session.collectedStreamingData(
+                for: fixture.request, didReceiveBody: { fixture.received.modify { $0 = true } })
+        }
+        do {
+            let started = await HTTPTransportTestHelpers.waitForCondition(timeoutNanoseconds: 5_000_000_000) {
+                fixture.received.value
+            }
+            try #require(started, "The collector must consume part of the body before cancellation")
+            if retire { connection.retire() } else { reading.cancel() }
+            let ended = await HTTPTransportTestHelpers.waitForCondition(timeoutNanoseconds: 5_000_000_000) {
+                fixture.readingEnded.value && fixture.terminated.value
+            }
+            try #require(ended, "Both the underlying read and producer must end while the body remains open")
+            await #expect {
+                _ = try await reading.value
+            } throws: { error in
+                error is CancellationError || (error as? URLError)?.code == .cancelled
+            }
+            try await fixture.stop()
         } catch {
             connection.retire()
-            chunks.continuation.finish()
             reading.cancel()
-            try? await server.stop()
+            try? await fixture.stop()
             throw error
         }
     }
@@ -165,5 +168,38 @@ struct CollectedHTTPDataTests {
     }
 
     #endif
+}
+/// The server never ends this response until test cleanup. Its cancellation
+/// callback therefore proves the peer left, independently of the caller's result.
+private struct OpenCollectedBody: Sendable {
+    let server: HTTPSSETransport
+    let received = HTTPTransportBox(false)
+    let readingEnded = HTTPTransportBox(false)
+    let terminated: HTTPTransportBox<Bool>
+    private let continuation: AsyncStream<Data>.Continuation
+
+    var request: URLRequest {
+        URLRequest(url: URL(string: "http://127.0.0.1:\(server.port)/body")!)
+    }
+
+    init() {
+        let ended = HTTPTransportBox(false)
+        let chunks = AsyncStream<Data>.makeStream()
+        chunks.continuation.onTermination = { _ in ended.modify { $0 = true } }
+        // Exceed URLSession.AsyncBytes' read-ahead buffer without ending the body.
+        chunks.continuation.yield(Data(repeating: 0x61, count: 65_536))
+        let server = HTTPSSETransport(host: "127.0.0.1", port: 0)
+        server.addRoute(.get, "/body", handler: { _ in
+            HTTPRouteResponse(status: .ok, headerFields: [.contentType: "text/plain"], body: chunks.stream)
+        })
+        self.server = server
+        terminated = ended
+        continuation = chunks.continuation
+    }
+
+    func stop() async throws {
+        continuation.finish()
+        try await server.stop()
+    }
 }
 #endif

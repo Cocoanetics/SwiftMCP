@@ -18,12 +18,18 @@ extension URLSession {
 
     /// Kept separate so body collection and cancellation can be tested on the
     /// host too. Production callers select it only through `swiftMCPData`.
-    func collectedStreamingData(for request: URLRequest) async throws -> (Data, URLResponse) {
+    func collectedStreamingData(
+        for request: URLRequest,
+        didReceiveBody: (@Sendable () -> Void)? = nil
+    ) async throws -> (Data, URLResponse) {
         try Task.checkCancellation()
         let (bytes, response) = try await bytes(for: request)
         var body = Data()
         for try await byte in bytes {
             try Task.checkCancellation()
+            // The internal observer lets cancellation tests wait for actual
+            // consumption rather than merely the server accepting a request.
+            if body.isEmpty { didReceiveBody?() }
             body.append(byte)
         }
         try Task.checkCancellation()
