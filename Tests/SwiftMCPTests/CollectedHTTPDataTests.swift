@@ -34,8 +34,8 @@ struct CollectedHTTPDataTests {
         } catch { try? await server.stop(); throw error }
     }
 
-    @Test("Cancelling the collector stops an open body transfer", arguments: [false, true])
-    func cancellationDuringBody(retire: Bool) async throws {
+    @Test("Cancelling the collector stops an open body transfer", arguments: [false, true], [false, true])
+    func cancellationDuringBody(retire: Bool, delegated: Bool) async throws {
         let fixture = OpenCollectedBody()
         try await fixture.server.start()
         let configuration = URLSessionConfiguration.default
@@ -47,12 +47,14 @@ struct CollectedHTTPDataTests {
                 return try await connection.start { session in
                     defer { fixture.readingEnded.modify { $0 = true } }
                     return try await session.collectedStreamingData(
-                        for: fixture.request, didReceiveBody: { fixture.received.modify { $0 = true } })
+                        for: fixture.request, delegate: delegated ? NoRedirectDelegate() : nil,
+                        didReceiveBody: { fixture.received.modify { $0 = true } })
                 }
             }
             defer { fixture.readingEnded.modify { $0 = true } }
             return try await connection.session.collectedStreamingData(
-                for: fixture.request, didReceiveBody: { fixture.received.modify { $0 = true } })
+                for: fixture.request, delegate: delegated ? NoRedirectDelegate() : nil,
+                didReceiveBody: { fixture.received.modify { $0 = true } })
         }
         do {
             let started = await HTTPTransportTestHelpers.waitForCondition(timeoutNanoseconds: 5_000_000_000) {
@@ -78,12 +80,12 @@ struct CollectedHTTPDataTests {
         }
     }
 
-    @Test("Time-limited data collection preserves the session's redirect delegate")
-    func redirectDelegate() async throws {
+    @Test("Collected and time-limited data preserve redirect refusal", arguments: [false, true])
+    func redirectDelegate(collectDirectly: Bool) async throws {
         let followed = HTTPTransportBox(0)
         let server = HTTPSSETransport(host: "127.0.0.1", port: 0)
         server.addRoute(.get, "/redirect", handler: { _ in
-            HTTPRouteResponse<Data?>(status: .found, headerFields: [.location: "/target"], body: nil)
+            HTTPRouteResponse(status: .found, headerFields: [.location: "/target"], body: Data("redirect".utf8))
         })
         server.addRoute(.get, "/target", handler: { _ in
             followed.modify { $0 += 1 }
@@ -94,9 +96,82 @@ struct CollectedHTTPDataTests {
         defer { session.finishTasksAndInvalidate() }
         do {
             let url = URL(string: "http://127.0.0.1:\(server.port)/redirect")!
-            let (_, response) = try await session.data(for: URLRequest(url: url), timeLimit: 5)
-            #expect((response as? HTTPURLResponse)?.statusCode == 302)
+            let result: (Data, URLResponse)
+            if collectDirectly {
+                result = try await session.collectedStreamingData(
+                    for: URLRequest(url: url), delegate: session.delegate as? any URLSessionTaskDelegate)
+            } else {
+                result = try await session.data(for: URLRequest(url: url), timeLimit: 5)
+            }
+            #if canImport(FoundationNetworking) && !(os(Windows) && compiler(<6.5))
+            // FoundationNetworking's own data(for:) drops the body of a refused redirect.
+            let keepsBody = collectDirectly
+            #else
+            let keepsBody = true
+            #endif
+            if keepsBody { #expect(result.0 == Data("redirect".utf8)) }
+            #expect((result.1 as? HTTPURLResponse)?.statusCode == 302)
             #expect(followed.value == 0)
+            try await server.stop()
+        } catch { try? await server.stop(); throw error }
+    }
+
+    @Test("A challenged request returns the 401 and its body to forwarding")
+    func unauthorizedResponse() async throws {
+        let server = HTTPSSETransport(host: "127.0.0.1", port: 0)
+        server.addRoute(.get, "/challenge", handler: { _ in
+            HTTPRouteResponse(
+                status: .unauthorized, headerFields: [.wwwAuthenticate: "Basic realm=\"issuer\""],
+                body: Data("invalid_client".utf8))
+        })
+        try await server.start()
+        let session = URLSession(configuration: .ephemeral, delegate: NoRedirectDelegate(), delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+        do {
+            let url = URL(string: "http://127.0.0.1:\(server.port)/challenge")!
+            let (body, response) = try await session.collectedStreamingData(
+                for: URLRequest(url: url, timeoutInterval: 10),
+                delegate: session.delegate as? any URLSessionTaskDelegate)
+            #expect((response as? HTTPURLResponse)?.statusCode == 401)
+            #expect(body == Data("invalid_client".utf8))
+            try await server.stop()
+        } catch { try? await server.stop(); throw error }
+    }
+
+    @Test("Forwarding's whole-response deadline cancels an unfinished redirect body")
+    func unfinishedRedirectDeadline() async throws {
+        let followed = HTTPTransportBox(0)
+        let sent = HTTPTransportBox(0)
+        let server = HTTPSSETransport(host: "127.0.0.1", port: 0)
+        server.addRoute(.get, "/redirect", handler: { _ in
+            let chunks = AsyncStream<Data>(unfolding: {
+                guard !Task.isCancelled else { return nil }
+                try? await Task.sleep(nanoseconds: 20_000_000)
+                guard !Task.isCancelled else { return nil }
+                sent.modify { $0 += 1 }
+                return Data("still redirecting".utf8)
+            })
+            return HTTPRouteResponse(status: .found, headerFields: [.location: "/target"], body: chunks)
+        })
+        server.addRoute(.get, "/target", handler: { _ in
+            followed.modify { $0 += 1 }
+            return HTTPRouteResponse<Data?>(status: .ok, body: nil)
+        })
+        try await server.start()
+        let session = URLSession(configuration: .ephemeral, delegate: NoRedirectDelegate(), delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+        do {
+            let url = URL(string: "http://127.0.0.1:\(server.port)/redirect")!
+            let start = ProcessInfo.processInfo.systemUptime
+            let error = await #expect(throws: URLError.self) {
+                _ = try await session.data(for: URLRequest(url: url), timeLimit: 0.5)
+            }
+            #expect(error?.code == .timedOut)
+            let elapsed = ProcessInfo.processInfo.systemUptime - start
+            #expect(elapsed >= 0.4 && elapsed < 5)
+            #expect(sent.value > 0)
+            #expect(followed.value == 0)
+            #expect(await HTTPTransportTestHelpers.waitForCondition { server.adapterConnectionCount == 0 })
             try await server.stop()
         } catch { try? await server.stop(); throw error }
     }
