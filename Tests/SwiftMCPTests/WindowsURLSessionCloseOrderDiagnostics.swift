@@ -11,20 +11,22 @@ import Foundation
 import FoundationNetworking
 import Testing
 
-/// Runs the workload in processes of its own and reports what became of them.
+/// Runs two existing tests in processes of their own, with and without the workload of the earlier
+/// measurement beside them, because both failed once while that ran.
 ///
-/// A crash of such a process is a measurement, not a failure of this test. The test fails only when
-/// the measurement is incomplete, so a passing run says nothing about a cure.
+/// Their failures there are measurements, not failures of this test: it fails only when the comparison
+/// is incomplete. The suite itself still runs both tests as always.
 @Suite("URLSession close order diagnostics")
 struct WindowsURLSessionCloseOrderDiagnostics {
     /// Names the setting in a child process. A process that has it only runs the workload.
     private static let childVariable = "SWIFTMCP_CLOSE_ORDER_SETTING"
-    private static let runsPerSetting = 30
+    private static let existingTests = "tricklingIssuer|undeliverableBroadcastIsCounted"
+    private static let runsPerCondition = 30
     private static let secondsPerProcess: TimeInterval = 60
     /// The job ends after 45 minutes, and about 25 are gone before this test.
     private static let secondsForAll: TimeInterval = 13 * 60
 
-    @Test("Thirty processes per setting, two at a time")
+    @Test("Two existing tests, thirty times with and without the earlier measurement as load")
     func measure() async throws {
         let environment = ProcessInfo.processInfo.environment
         if let name = environment[Self.childVariable] {
@@ -37,35 +39,40 @@ struct WindowsURLSessionCloseOrderDiagnostics {
         }
         report("system \(ProcessInfo.processInfo.operatingSystemVersionString)")
 
-        // The settings take turns, so a slow spell of the machine meets all of them.
-        let queue = (0..<Self.runsPerSetting).flatMap { _ in CloseOrderSetting.all }
+        // Blocks take turns. The first one is loaded, because the rest of the suite still runs then.
         let start = Date()
-        let results = try await withThrowingTaskGroup(of: [CloseOrderResult].self) { group in
-            for worker in 0..<2 {
-                group.addTask {
-                    var results: [CloseOrderResult] = []
-                    for index in stride(from: worker, to: queue.count, by: 2)
-                    where Date().timeIntervalSince(start) < Self.secondsForAll {
-                        let result = try await runChild(queue[index], environment: environment)
-                        // At once: another test may crash this process (#457) before the summary.
-                        report("process \(index) \(result.line)")
-                        for event in result.trace { report("process \(index)   \(event)") }
-                        results.append(result)
-                    }
-                    return results
-                }
+        var runs: [ExistingTestsRun] = []
+        for block in 0..<6 {
+            let isLoaded = block.isMultiple(of: 2)
+            let load = isLoaded ? (0..<2).map { worker in Task { await keepLoading(from: worker, environment) } } : []
+            for _ in 0..<Self.runsPerCondition / 3 where Date().timeIntervalSince(start) < Self.secondsForAll {
+                let process = try await launch(filter: Self.existingTests, environment: environment, limit: 150)
+                let run = ExistingTestsRun(isLoaded: isLoaded, process: process)
+                report("run \(runs.count) \(run.line)")
+                runs.append(run)
             }
-            return try await group.reduce(into: []) { $0 += $1 }
+            load.forEach { $0.cancel() }
+            for task in load { report("load processes in block \(block): \(await task.value)") }
         }
-
-        for setting in CloseOrderSetting.all {
-            let own = results.filter { $0.setting == setting.name }
-            report(CloseOrderResult.summary(of: own, setting: setting.name))
-            #expect(own.count == Self.runsPerSetting, "\(setting.name): too few processes")
-            let started = own.filter(\.didStart).count
-            #expect(started == own.count, "\(setting.name): a process never ran the workload")
+        for isLoaded in [true, false] {
+            let own = runs.filter { $0.isLoaded == isLoaded }
+            report(ExistingTestsRun.summary(of: own, isLoaded: isLoaded))
+            #expect(own.count == Self.runsPerCondition, "Too few runs, loaded: \(isLoaded)")
         }
         report("took \(Int(Date().timeIntervalSince(start))) s")
+    }
+
+    /// Starts one process of the earlier measurement after the other until the task is cancelled.
+    private func keepLoading(from first: Int, _ environment: [String: String]) async -> Int {
+        var count = 0
+        while !Task.isCancelled {
+            let setting = CloseOrderSetting.all[(first + 2 * count) % CloseOrderSetting.all.count]
+            // Not cancelled itself, so the process is always waited for.
+            let run = Task.detached { try await runChild(setting, environment: environment) }
+            guard (try? await run.value) != nil else { break }
+            count += 1
+        }
+        return count
     }
 
     /// Runs the workload and ends the process.
@@ -87,6 +94,22 @@ struct WindowsURLSessionCloseOrderDiagnostics {
         _ setting: CloseOrderSetting,
         environment: [String: String]
     ) async throws -> CloseOrderResult {
+        let run = try await launch(
+            filter: "\(Self.self)",
+            environment: environment.merging([Self.childVariable: setting.name]) { _, new in new },
+            limit: Self.secondsPerProcess
+        )
+        return CloseOrderResult(
+            setting: setting.name, status: run.status, timedOut: run.timedOut, output: run.output
+        )
+    }
+
+    /// Runs the tests that match `filter` in a process of their own.
+    private func launch(
+        filter: String,
+        environment: [String: String],
+        limit: TimeInterval
+    ) async throws -> ProcessRun {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).txt")
         _ = FileManager.default.createFile(atPath: file.path, contents: nil)
         defer { try? FileManager.default.removeItem(at: file) }
@@ -94,30 +117,81 @@ struct WindowsURLSessionCloseOrderDiagnostics {
 
         let process = Process()
         process.executableURL = Bundle.main.executableURL
-        process.arguments = ["--testing-library", "swift-testing", "--filter", "\(Self.self)"]
+        process.arguments = ["--testing-library", "swift-testing", "--filter", filter]
         // The exit code tells a crash; a crash report takes seconds and has no symbols here.
-        process.environment = environment.merging([
-            Self.childVariable: setting.name, "SWIFT_BACKTRACE": "enable=no"
-        ]) { _, new in new }
+        process.environment = environment.merging(["SWIFT_BACKTRACE": "enable=no"]) { _, new in new }
         process.standardOutput = output
         process.standardError = output
         try process.run()
         let start = Date()
         var timedOut = false
         while process.isRunning {
-            if !timedOut, Date().timeIntervalSince(start) > Self.secondsPerProcess {
+            if !timedOut, Date().timeIntervalSince(start) > limit {
                 timedOut = true
                 process.terminate()
             }
             try await Task.sleep(nanoseconds: 50_000_000)
         }
         try output.close()
-        return CloseOrderResult(
-            setting: setting.name,
+        return ProcessRun(
             status: process.terminationStatus,
             timedOut: timedOut,
-            output: String(bytes: try Data(contentsOf: file), encoding: .utf8) ?? ""
+            output: String(bytes: try Data(contentsOf: file), encoding: .utf8) ?? "",
+            seconds: Date().timeIntervalSince(start)
         )
+    }
+}
+
+/// How a process ended, and what it wrote.
+struct ProcessRun: Sendable {
+    let status: Int32
+    let timedOut: Bool
+    let output: String
+    let seconds: TimeInterval
+}
+
+/// One process that ran the two existing tests, unchanged.
+struct ExistingTestsRun: Sendable {
+    let isLoaded: Bool
+    let process: ProcessRun
+
+    private var lines: [Substring] { process.output.split(whereSeparator: \.isNewline) }
+
+    /// "passed 0.5", "failed 31.0", or "no result".
+    private func outcome(of name: String) -> String {
+        let end = lines.first {
+            $0.contains(name) && !$0.contains("Suite")
+                && ($0.contains(" passed after ") || $0.contains(" failed after "))
+        }
+        guard let end, let range = end.range(of: " after ") else { return "no result" }
+        let time = end[range.upperBound...].prefix { $0 != " " }
+        return (end.contains(" passed after ") ? "passed " : "failed ") + time
+    }
+
+    private var trickling: String { outcome(of: "trickles its document is cut off") }
+    private var undeliverable: String { outcome(of: "Undeliverable broadcasts are counted") }
+    /// The places that recorded an issue, such as `File.swift:58:13`.
+    private var issues: [String] {
+        lines.compactMap { line in
+            line.range(of: "recorded an issue at ").map { String(line[$0.upperBound...].prefix { $0 != " " }) }
+        }
+    }
+
+    var line: String {
+        "\(isLoaded ? "loaded" : "alone"): tricklingIssuer \(trickling)"
+            + ", undeliverableBroadcastIsCounted \(undeliverable)"
+            + ", exit \(process.timedOut ? "timeout" : String(UInt32(bitPattern: process.status), radix: 16))"
+            + ", \(Int(process.seconds)) s, issues [\(issues.joined(separator: " "))]"
+    }
+
+    static func summary(of runs: [ExistingTestsRun], isLoaded: Bool) -> String {
+        func counts(_ outcome: (ExistingTestsRun) -> String) -> String {
+            let outcomes = runs.map(outcome)
+            return "failed \(outcomes.filter { $0.hasPrefix("failed") }.count)"
+                + ", without result \(outcomes.filter { $0 == "no result" }.count) of \(runs.count)"
+        }
+        return "\(isLoaded ? "loaded" : "alone"): tricklingIssuer \(counts(\.trickling))"
+            + "; undeliverableBroadcastIsCounted \(counts(\.undeliverable))"
     }
 }
 
