@@ -6,12 +6,16 @@ extension URLSession {
     /// places are occupied; an open event stream must never queue a POST.
     func swiftMCPData(for request: URLRequest) async throws -> (Data, URLResponse) {
         #if os(Windows) && compiler(<6.5)
-        // SwiftCross cannot carry this session's delegate to its companions.
-        // In particular, replacing NoRedirectDelegate would follow redirects
-        // that forwarding deliberately refuses. Keep that contract intact.
         if delegate == nil {
             return try await collectedStreamingData(for: request)
         }
+        #if Server
+        // Forwarding needs only redirect refusal. Do not opt arbitrary session
+        // delegates into an API that does not forward authentication or data callbacks.
+        if let redirectDelegate = delegate as? NoRedirectDelegate {
+            return try await collectedStreamingData(for: request, delegate: redirectDelegate)
+        }
+        #endif
         #endif
         return try await data(for: request)
     }
@@ -20,10 +24,12 @@ extension URLSession {
     /// host too. Production callers select it only through `swiftMCPData`.
     func collectedStreamingData(
         for request: URLRequest,
+        delegate: (any URLSessionTaskDelegate)? = nil,
         didReceiveBody: (@Sendable () -> Void)? = nil
     ) async throws -> (Data, URLResponse) {
         try Task.checkCancellation()
-        let (bytes, response) = try await bytes(for: request)
+        let (bytes, response) = try await bytes(for: request, delegate: delegate)
+        defer { bytes.task.cancel() }
         var body = Data()
         for try await byte in bytes {
             try Task.checkCancellation()
