@@ -106,6 +106,12 @@ The return type of an MCP tool must conform to both `Sendable` and `Codable`. Th
 - Custom types that conform to both protocols
 - `Void` (for functions that don't return a value)
 
+These rules are for tools. The result of a function annotated with ``MCPResource`` does not
+have to be `Codable`: `String` and `Data` are sent as they are, ``MCPResourceContent`` is passed
+on, other `Encodable` types become JSON, and anything else its description. It has to be
+`Sendable` in a module that uses the Swift 6 language mode. The Swift 5 mode accepts other
+types, but ``MCPResourceProviding/callResourceTyped(_:arguments:)`` throws for them.
+
 ## Default Values
 
 Parameters can have default values:
