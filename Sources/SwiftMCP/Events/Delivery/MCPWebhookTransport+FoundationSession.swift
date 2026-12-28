@@ -18,11 +18,11 @@ import SwiftCross
 /// every session at a shared serial queue, so cancelling a DNS lookup can still
 /// delay other sessions until the lookup ends.
 ///
-/// Don't let a session run several requests at once: on Windows with Swift older
-/// than 6.5 that can end the process. There curl 8.9.1 may close the connection of
-/// a request that has just finished while Dispatch still watches its socket, if
-/// others in the session finish at the same moment. With one request at a time it
-/// only closes connections that nothing watches any more (#465).
+/// Keep each session serial until its task's completion callback. This preserves
+/// per-task routing, but does not establish safety from the Windows socket-close
+/// fault in curl 8.9.1: even a serial session can evict a connection while it is
+/// still watched when several receivers answer immediately. Webhooks remain an
+/// open part of #465; see docs/webhook-connection-measurement.md.
 internal enum WebhookFoundationSession {
     private struct Entry {
         let session: URLSession

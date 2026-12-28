@@ -285,9 +285,9 @@ struct WebhookTransportLifecycleTests {
 // MARK: - Receivers that keep their connections
 
 extension WebhookTransportLifecycleTests {
-    /// curl keeps four connections in a session that runs one request, and closes
-    /// one for each further receiver. Closed too early, that ends the process on
-    /// Windows (#465).
+    /// Exercises serial sessions across several receivers, including connection
+    /// reuse when the receiver ignores our close header. A passing run does not
+    /// establish that the intermittent Windows socket-close fault is fixed (#465).
     @Test("Deliveries to more receivers than a session keeps connections for all get their own answer")
     func webhookManyReceiversKeepingConnections() async throws {
         let servers = try (0..<7).map { _ in try KeepAliveTestServer(ignoresClose: true) }
