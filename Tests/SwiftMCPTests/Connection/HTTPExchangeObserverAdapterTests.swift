@@ -64,17 +64,39 @@ struct HTTPExchangeObserverAdapterTests {
         let observer = Observer(limit: 0)
         let started = HTTPTransportBox(false)
         let (held, release) = AsyncStream<Void>.makeStream()
+        // Closing the socket cancels the handler. Keep that cancellation from
+        // ending the stream wait and releasing the reply before the test does.
+        let replyReady = Task { for await _ in held {} }
+        defer { release.finish() }
         let routes: (HTTPSSETransport) -> Void = { transport in
-            transport.addRoute(.get, "/fixture-slow", handler: { _ in
+            transport.addRoute(.get, "/fixture-slow", streamingHandler: { [weak transport] _ in
                 started.value = true
-                for await _ in held {}
+                await replyReady.value
+                #expect(transport?.adapterConnectionCount == 0)
                 return .text("late")
             })
         }
         try await withServer(observer, routes: routes) { transport, client in
-            try await client.send("GET /fixture-slow HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n", port: transport.port)
-            #expect(await HTTPTransportTestHelpers.waitForCondition { started.value })
+            // Unblock the handler before withServer tries to join it on error.
+            defer { release.finish() }
+            // Leave the request body unfinished so NIO keeps reading while
+            // the route holds its buffered reply. After a complete request,
+            // its pipelining handler suppresses reads until a reply starts,
+            // which can hide the reset on Darwin.
+            try await client.send(
+                "GET /fixture-slow HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 1\r\n\r\n",
+                port: transport.port
+            )
+            try #require(await HTTPTransportTestHelpers.waitForCondition {
+                transport.adapterConnectionCount == 1 && started.value
+            })
             try await client.reset()
+            // reset() only waits for the client socket. The server must see
+            // closure before it is allowed to produce the buffered reply.
+            try #require(await HTTPTransportTestHelpers.waitForCondition {
+                transport.adapterConnectionCount == 0
+            })
+            #expect(observer.exchanges.isEmpty)
             release.finish()
 
             let exchange = try #require(try await observer.wait(for: 1).first)

@@ -87,7 +87,8 @@ try {
     $env:SWIFTMCP_WEBHOOK_TLS = $folder
     Write-Host 'Webhook HTTPS phase: start isolated Swift test (four-minute limit)'
     $runner = Start-Process -FilePath $swift -NoNewWindow -PassThru -ArgumentList @(
-        'test', '--build-system', 'swiftbuild', '--skip-build', '--filter', 'WebhookHTTPSRetirementTests'
+        'test', '--disable-xctest', '--disable-index-store', '--build-system', 'swiftbuild',
+        '--skip-build', '--filter', 'WebhookHTTPSRetirementTests'
     )
     @{ id = $runner.Id; started = $runner.StartTime.ToUniversalTime().Ticks } |
         ConvertTo-Json | Set-Content $processFile

@@ -105,3 +105,15 @@ and cleanup. The entire isolated workflow step has a six-minute hard timeout,
 including pre-test setup; the independent always() cleanup step has two minutes.
 These changes affect only a disposable GitHub-hosted Windows job, never an
 operator's trust store. TLS certificate verification remains enabled.
+
+### Completed Windows evidence before the workflow merge
+
+The Windows job [162537771736](https://github.com/Cocoanetics/SwiftMCP/actions/runs/52531960419/job/162537771736)
+passed on head `4fa29cfa54028528e04e3bfdbd960b9dcc49ed1c`. The isolated HTTPS
+suite passed in 9.285 seconds and emitted the required marker:
+`connections=216, evicted=200, retained=16`. Both exact-thumbprint trust removal
+and independent cleanup completed. This is retirement/functional evidence,
+not a measured crash-rate comparison or a claim of universal TLS safety.
+The workflow merged from #502 retains the Studio opt-in routing, Swift Testing
+framework guard, disabled index stores and XCTest discovery; the isolated HTTPS
+launcher uses those same flags. The combined head must pass CI again.
