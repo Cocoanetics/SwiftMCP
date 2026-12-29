@@ -53,6 +53,27 @@ def configured_mirrors(package):
     return {entry["original"]: entry["mirror"] for entry in entries}
 
 
+def set_excluded(package, excluded):
+    """Keep what only makes sense on this machine out of the package's Git, or stop doing so.
+
+    A committed mirror would send every other checkout to a path it doesn't have.
+    """
+    inside = subprocess.run(["git", "rev-parse", "--show-prefix"], cwd=package, capture_output=True, text=True)
+    if inside.returncode != 0:
+        return
+    prefix = "".join("\\" + character if character in "\\*?[" else character for character in inside.stdout.strip())
+    lines = [f"/{prefix}.swiftpm/configuration/mirrors.json", f"/{prefix}.swiftpm/patched/"]
+
+    file = package / output("git", "rev-parse", "--git-path", "info/exclude", cwd=package)
+    existing = file.read_text(encoding="utf-8").splitlines() if file.exists() else []
+    kept = [line for line in existing if line not in lines]
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text("".join(line + "\n" for line in kept + (lines if excluded else [])), encoding="utf-8")
+
+    if excluded and output("git", "ls-files", ".swiftpm/configuration/mirrors.json", cwd=package):
+        print("warning: mirrors.json is tracked by Git. Don't commit the swift-nio mirror in it.", file=sys.stderr)
+
+
 def install(package):
     mirror = mirror_path(package)
     configured = configured_mirrors(package)
@@ -60,6 +81,7 @@ def install(package):
         if configured.get(original, str(mirror)) != str(mirror):
             sys.exit(f"{original} already has another mirror: {configured[original]}")
 
+    set_excluded(package, True)
     mirror.mkdir(parents=True, exist_ok=True)
     run("git", "init", "--quiet", "--bare", mirror)
     run("git", "fetch", "--quiet", "--depth", "1", "--no-tags", SOURCE, REVISION, cwd=mirror)
@@ -118,6 +140,7 @@ def remove(package):
 
     if mirror.parent.exists():
         shutil.rmtree(mirror.parent, onerror=make_writable)
+    set_excluded(package, False)
     run("swift", "package", "--package-path", package, "resolve")
 
 

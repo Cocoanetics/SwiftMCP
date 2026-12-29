@@ -50,6 +50,10 @@ commit in `Package.resolved` and in the checkout. `--verify` repeats only that c
   resolution fails instead of using an unpatched one.
 - Don't commit the `Package.resolved` it leaves. SwiftPM can't read that pin on a
   machine without the mirror.
+- Never commit `.swiftpm/configuration/mirrors.json` or `.swiftpm/patched/` either:
+  the mirror is a path on this machine, so no other checkout could resolve swift-nio.
+  The script lists both in the repository's `.git/info/exclude`. If the app already
+  tracks a `mirrors.json`, that has no effect, and the script prints a warning.
 - `stopUnderConnectionChurn` is skipped on Windows unless
   `SWIFTMCP_PATCHED_SWIFT_NIO` is `1`. Set it only after `--verify` has passed. CI
   does both.
