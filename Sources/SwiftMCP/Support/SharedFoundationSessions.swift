@@ -67,7 +67,7 @@ enum SharedFoundationSessions {
     /// to one host do not block other requests to it.
     ///
     /// Callers must hold the returned session for the process lifetime and
-    /// never invalidate or release it, except for the Windows Swift 6.4 webhook
+    /// never invalidate or release it, except for the Windows Swift 6.1–6.4 webhook
     /// pool, whose curl version predates the pooled-TLS teardown fault.
     static func makeIsolatedSession(
         delegate: (any URLSessionDelegate)? = nil, delegateQueue: OperationQueue? = nil

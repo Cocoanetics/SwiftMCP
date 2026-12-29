@@ -56,7 +56,22 @@ internal final class WebhookOriginSessionPool<Resource: Sendable>: @unchecked Se
     private let invalidate: @Sendable (Resource) -> Void
     private var entries: [UUID: Entry] = [:]
     private var retiredCount = 0
-    private var waitingCount = 0
+    private final class Waiter: @unchecked Sendable {
+        let id = UUID()
+        let origin: WebhookOrigin
+        let deadline: WebhookAdmissionDeadline
+        var continuation: CheckedContinuation<Resource, Error>?
+        var cancelled = false
+        var finished = false
+        var retiring = false
+        var timer: Task<Void, Never>?
+
+        init(origin: WebhookOrigin, deadline: WebhookAdmissionDeadline) {
+            self.origin = origin
+            self.deadline = deadline
+        }
+    }
+    private var waiters: [Waiter] = []
     private var idleOrder: UInt64 = 0
 
     init(capacity: Int = 64, make: @escaping @Sendable (UUID) -> Resource,
@@ -67,42 +82,90 @@ internal final class WebhookOriginSessionPool<Resource: Sendable>: @unchecked Se
         self.invalidate = invalidate
     }
 
-    /// Admission only: no URLSession task or POST exists while waiting. A
-    /// bounded sleep avoids retaining continuations or starting background work;
-    /// both cancellation and the caller's original deadline end the wait.
+    /// Reserve capacity in arrival order before any request is prepared or sent.
     func acquire(for origin: WebhookOrigin, before deadline: WebhookAdmissionDeadline) async throws -> Resource {
-        var waiting = false
-        defer {
-            if waiting { lock.withLock { waitingCount -= 1 } }
-        }
-        while true {
-            try Task.checkCancellation()
-            guard !deadline.hasExpired else { throw URLError(.timedOut) }
-            do {
-                return try acquire(for: origin)
-            } catch let error as URLError where error.code == .resourceUnavailable {
-                if !waiting {
-                    lock.withLock { waitingCount += 1 }
-                    waiting = true
+        let waiter = Waiter(origin: origin, deadline: deadline)
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                lock.withLock {
+                    waiter.continuation = continuation
+                    waiters.append(waiter)
+                    waiter.timer = Task {
+                        do { try await Task.sleep(nanoseconds: deadline.remainingNanoseconds) } catch { return }
+                        self.cancel(waiter, error: MCPWebhookAdmissionError.capacityUnavailable)
+                    }
                 }
-                try await Task.sleep(nanoseconds: min(5_000_000, deadline.remainingNanoseconds))
+                pump()
+            }
+        } onCancel: {
+            self.cancel(waiter, error: CancellationError())
+        }
+    }
+
+    private func cancel(_ waiter: Waiter, error: Error) {
+        let continuation = lock.withLock { () -> CheckedContinuation<Resource, Error>? in
+            guard !waiter.finished else { return nil }
+            waiter.cancelled = true
+            guard let continuation = waiter.continuation else { return nil }
+            waiter.finished = true
+            waiter.timer?.cancel()
+            waiters.removeAll { $0.id == waiter.id }
+            return continuation
+        }
+        continuation?.resume(throwing: error)
+        pump()
+    }
+
+    private func pump() {
+        var completions: [(CheckedContinuation<Resource, Error>, Result<Resource, Error>)] = []
+        var retirements: [Resource] = []
+        lock.withLock {
+            while let waiter = waiters.first {
+                guard let continuation = waiter.continuation else { break }
+                let result: Result<Resource, Error>
+                if waiter.cancelled {
+                    result = .failure(CancellationError())
+                } else if waiter.deadline.hasExpired {
+                    result = .failure(MCPWebhookAdmissionError.capacityUnavailable)
+                } else if let resource = takeAvailable(for: waiter.origin) {
+                    result = .success(resource)
+                } else {
+                    // Reserve the retiring slot for the head waiter. New arrivals
+                    // cannot reuse it or evict more sessions while it closes.
+                    if !waiter.retiring, let id = oldestIdleID {
+                        entries[id]?.retiring = true
+                        waiter.retiring = true
+                        if let resource = entries[id]?.resource { retirements.append(resource) }
+                    }
+                    break
+                }
+                waiters.removeFirst()
+                waiter.finished = true
+                waiter.timer?.cancel()
+                completions.append((continuation, result))
             }
         }
+        for resource in retirements { invalidate(resource) }
+        for (continuation, result) in completions { continuation.resume(with: result) }
+    }
+
+    /// Called only with the lock held. Allocation and reuse cannot bypass FIFO.
+    private func takeAvailable(for origin: WebhookOrigin) -> Resource? {
+        if let id = entries.first(where: { $0.value.origin == origin && !$0.value.busy && !$0.value.retiring })?.key {
+            entries[id]?.busy = true
+            return entries[id]?.resource
+        }
+        guard entries.count < capacity else { return nil }
+        let id = UUID()
+        let resource = make(id)
+        entries[id] = Entry(origin: origin, resource: resource)
+        return resource
     }
 
     func acquire(for origin: WebhookOrigin) throws -> Resource {
         let (resource, retired): (Resource?, Resource?) = lock.withLock {
-            let reusable = entries.first { $0.value.origin == origin && !$0.value.busy && !$0.value.retiring }
-            if let id = reusable?.key {
-                entries[id]!.busy = true
-                return (entries[id]!.resource, nil)
-            }
-            if entries.count < capacity {
-                let id = UUID()
-                let resource = make(id)
-                entries[id] = Entry(origin: origin, resource: resource)
-                return (resource, nil)
-            }
+            guard waiters.isEmpty else { return (nil, nil) }
+            if let resource = takeAvailable(for: origin) { return (resource, nil) }
             if let id = oldestIdleID {
                 entries[id]!.retiring = true
                 return (nil, entries[id]!.resource)
@@ -125,7 +188,7 @@ internal final class WebhookOriginSessionPool<Resource: Sendable>: @unchecked Se
             entries[id]?.idleOrder = idleOrder
             // Keep a small idle working set, leaving headroom for concurrent
             // deliveries. Retirement is driven by completions, without timers.
-            if entries.values.filter({ !$0.busy && !$0.retiring }).count > min(16, capacity / 2),
+            if waiters.isEmpty, entries.values.filter({ !$0.busy && !$0.retiring }).count > min(16, capacity / 2),
                let oldest = oldestIdleID {
                 entries[oldest]?.retiring = true
                 return entries[oldest]?.resource
@@ -133,6 +196,7 @@ internal final class WebhookOriginSessionPool<Resource: Sendable>: @unchecked Se
             return nil
         }
         if let retired { invalidate(retired) }
+        pump()
     }
 
     /// Access only while holding `lock`. Keep recently used origins available.
@@ -147,9 +211,10 @@ internal final class WebhookOriginSessionPool<Resource: Sendable>: @unchecked Se
             entries.removeValue(forKey: id)
             retiredCount += 1
         }
+        pump()
     }
 
-    var admissionWaiterCount: Int { lock.withLock { waitingCount } }
+    var admissionWaiterCount: Int { lock.withLock { waiters.count } }
     var retirementCount: Int { lock.withLock { retiredCount } }
     var liveCount: Int { lock.withLock { entries.count } }
     var inFlightCount: Int { lock.withLock { entries.values.filter(\.busy).count } }

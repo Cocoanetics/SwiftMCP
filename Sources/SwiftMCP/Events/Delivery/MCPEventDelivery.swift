@@ -29,7 +29,7 @@ public enum MCPEventDeliveryStatus: String, Codable, Sendable, Equatable {
     case delivered
     /// The receiver refused the delivery and it was not retried (for example 410, 413 or another 4xx).
     case rejected
-    /// The URL was blocked, or every attempt failed transiently.
+    /// The URL was blocked, local admission was unavailable, or all attempts failed transiently.
     case failed
 }
 
@@ -198,6 +198,12 @@ enum MCPEventDeliveryEngine {
             }
 
             var retryAfter: TimeInterval?
+            let transport: any MCPWebhookTransport
+            do {
+                transport = try await configuration.transport.admitted(url: url, timeout: configuration.timeout)
+            } catch is MCPWebhookAdmissionError {
+                return outcome(.failed, attempt - 1, nil, "local session capacity unavailable")
+            }
             do {
                 // Re-vetted on every attempt: DNS answers can change between retries.
                 _ = try await configuration.urlPolicy.validate(current.url, resolver: configuration.resolver)
@@ -224,7 +230,7 @@ enum MCPEventDeliveryEngine {
 
             do {
                 try Task.checkCancellation()
-                let response = try await configuration.transport.post(
+                let response = try await transport.post(
                     url: url, headers: headers, body: body, timeout: configuration.timeout
                 )
                 lastStatus = response.statusCode
@@ -240,6 +246,8 @@ enum MCPEventDeliveryEngine {
                     return result
                 case .retry: retryAfter = response.retryAfter
                 }
+            } catch is MCPWebhookAdmissionError {
+                return outcome(.failed, attempt - 1, nil, "local session capacity unavailable")
             } catch is CancellationError {
                 throw CancellationError()
             } catch {

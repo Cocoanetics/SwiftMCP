@@ -10,7 +10,7 @@
 import Foundation
 import SwiftCross
 
-/// Serial webhook sessions. Windows Swift 6.4 uses origin-bound, bounded sessions
+/// Serial webhook sessions. Windows Swift 6.1–6.4 uses origin-bound, bounded sessions
 /// with callback-ordered retirement (#494). Other FoundationNetworking platforms
 /// retain the historical process-lifetime pool because newer curl versions have
 /// a separate pooled-TLS teardown fault; see `SharedFoundationSessions`.
@@ -50,9 +50,9 @@ internal enum WebhookFoundationSession {
 
     private static let pool = Pool()
 
-    // Swift 6.4 Windows ships the affected curl 8.9.1. Do not extend this
+    // Swift 6.1–6.4 Windows ships the affected curl 8.9.1. Do not extend this
     // selector to toolchains with the separate pooled-TLS teardown fault.
-    #if os(Windows) && compiler(>=6.4) && compiler(<6.5)
+    #if os(Windows) && compiler(<6.5)
     static let originPool: WebhookOriginSessionPool<OriginSession> = .init(make: { id in
         let queue = OperationQueue()
         queue.maxConcurrentOperationCount = 1
@@ -62,12 +62,22 @@ internal enum WebhookFoundationSession {
             queue.addOperation { originPool.didInvalidate(id) }
         })
         let session = SharedFoundationSessions.makeIsolatedSession(delegate: router, delegateQueue: queue)
-        return OriginSession(session: session, router: router)
+        return OriginSession(id: id, session: session, router: router)
     }, invalidate: { entry in
         entry.session.finishTasksAndInvalidate()
     })
 
+    static func reserve(
+        for url: URL, before deadline: WebhookAdmissionDeadline
+    ) async throws -> WebhookFoundationLease {
+        let entry = try await originPool.acquire(for: WebhookOrigin(url), before: deadline)
+        return WebhookFoundationLease(session: entry.session, router: entry.router, deadline: deadline) {
+            originPool.release(entry.id)
+        }
+    }
+
     struct OriginSession: Sendable {
+        let id: UUID
         let session: URLSession
         let router: WebhookSessionRouter
     }
@@ -76,7 +86,7 @@ internal enum WebhookFoundationSession {
     static func acquire(
         for url: URL, before deadline: WebhookAdmissionDeadline
     ) async throws -> (URLSession, WebhookSessionRouter) {
-        #if os(Windows) && compiler(>=6.4) && compiler(<6.5)
+        #if os(Windows) && compiler(<6.5)
         let entry = try await originPool.acquire(for: WebhookOrigin(url), before: deadline)
         return (entry.session, entry.router)
         #else
@@ -86,7 +96,7 @@ internal enum WebhookFoundationSession {
 
     /// Includes cancelled tasks until Foundation reports completion.
     static var inFlightCount: Int {
-        #if os(Windows) && compiler(>=6.4) && compiler(<6.5)
+        #if os(Windows) && compiler(<6.5)
         originPool.inFlightCount
         #else
         pool.inFlightCount
@@ -155,4 +165,33 @@ internal final class WebhookSessionRouter: NSObject, URLSessionDataDelegate, @un
         completionHandler(nil)
     }
 }
+/// Owns an unused reservation until a task takes it or preparation aborts.
+internal final class WebhookFoundationLease: @unchecked Sendable {
+    let deadline: WebhookAdmissionDeadline
+    private let session: URLSession
+    private let router: WebhookSessionRouter
+    private let release: @Sendable () -> Void
+    private let lock = NSLock()
+    private var consumed = false
+
+    init(session: URLSession, router: WebhookSessionRouter, deadline: WebhookAdmissionDeadline,
+         release: @escaping @Sendable () -> Void) {
+        self.session = session
+        self.router = router
+        self.deadline = deadline
+        self.release = release
+    }
+
+    func take() throws -> (URLSession, WebhookSessionRouter) {
+        try Task.checkCancellation()
+        return try lock.withLock {
+            guard !consumed, !deadline.hasExpired else { throw MCPWebhookAdmissionError.capacityUnavailable }
+            consumed = true
+            return (session, router)
+        }
+    }
+
+    deinit { if !consumed { release() } }
+}
+
 #endif
