@@ -32,7 +32,7 @@ internal enum WebhookFoundationSession {
                     return (entries[index].session, entries[index].router)
                 }
                 let index = entries.count
-                let router = WebhookSessionRouter { self.release(index) }
+                let router = WebhookSessionRouter(didComplete: { self.release(index) })
                 let session = SharedFoundationSessions.makeIsolatedSession(delegate: router)
                 entries.append(Entry(session: session, router: router, busy: true))
                 return (session, router)
