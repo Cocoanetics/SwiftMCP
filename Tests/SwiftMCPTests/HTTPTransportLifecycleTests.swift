@@ -19,10 +19,11 @@ import SwiftCross
 @Suite("HTTP transport lifecycle", .serialized)
 struct HTTPTransportLifecycleTests {
 
-    /// Whether swift-nio's selector has the fault of #468. Only its Windows backend does.
+    /// Whether swift-nio's selector can have the fault of #468: only on Windows, and not in a build
+    /// verified to use the patched commit (docs/windows-swift-nio.md), which the variable states.
     private static var selectorPollsClosedSockets: Bool {
         #if os(Windows)
-        true
+        ProcessInfo.processInfo.environment["SWIFTMCP_PATCHED_SWIFT_NIO"] != "1"
         #else
         false
         #endif
@@ -90,10 +91,11 @@ struct HTTPTransportLifecycleTests {
     /// no closing summary, so Android runs a lighter churn; Linux and macOS keep
     /// the full one. The time limit turns a hang into a reported failure.
     ///
-    /// Skipped on Windows (#468): swift-nio's `SelectorWSAPoll` can pass a socket it has
-    /// already closed to `WSAPoll`, which then fails with 10038 (`WSAENOTSOCK`). That ends the
-    /// event loop, and an assertion in `SelectableEventLoop.run()` takes the whole test process
-    /// down. Remove the skip once a swift-nio release fixes this (apple/swift-nio#3706).
+    /// Skipped on Windows without the patched swift-nio that CI uses (#468, #474): the released
+    /// `SelectorWSAPoll` can pass a socket it has already closed to `WSAPoll`, which then fails
+    /// with 10038 (`WSAENOTSOCK`). That ends the event loop, and an assertion in
+    /// `SelectableEventLoop.run()` takes the whole test process down. Remove the skip once a
+    /// swift-nio release fixes this (apple/swift-nio#3706).
     @Test(
         "stop() under connection churn neither crashes nor accepts late connections",
         .disabled(

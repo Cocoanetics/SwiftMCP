@@ -66,6 +66,8 @@ Disabling `Server` drops swift-nio (and swift-crypto/swift-certificates) entirel
 )
 ```
 
+> On Windows, released swift-nio versions up to 2.106.1 can crash a process that runs the `Server` transports. [A patched swift-nio for Windows](docs/windows-swift-nio.md) describes the opt-in workaround.
+
 > AppIntents bridging (`@MCPAppIntentTool`, AppShortcuts discovery) is not a trait: it is already gated by `#if canImport(AppIntents)`, so it is automatically excluded on platforms without AppIntents (Linux, Windows, Android).
 
 ## Usage
