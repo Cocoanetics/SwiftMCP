@@ -12,6 +12,7 @@ env:
 
 # The suite uses Swift Testing only. Disable XCTest support on test builds and
 # runs: SwiftBuild's unused XCTest discovery otherwise requires an index store.
+# The Windows job checks for new XCTest sources on every PR, on all platforms.
 jobs:
 
   build-macos:
@@ -111,6 +112,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v6
+      - name: Guard Swift Testing-only CI configuration
+        run: python scripts/check-ci-test-framework.py
       - name: Setup Swift
         uses: SwiftyLab/setup-swift@latest
         with:
