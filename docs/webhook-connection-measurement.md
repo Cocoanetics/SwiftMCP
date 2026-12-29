@@ -209,7 +209,7 @@ not establish a lost reply (#471). Zero crashes does not establish safety or
 contradict the curl-only early-close result. The log's `warning:` matches were
 verbose manifest compiler-command echoes, with no source diagnostic identified.
 
-The current diagnostic now runs the planned fallback: **eight origins,
+The current diagnostic runs the planned fallback: **eight origins,
 bounded-body responses only, 90 independent Windows processes**, still 60 rounds
 of ten concurrent POSTs (600 requests per process), immediate replies, no retries,
 a 4096-byte response limit, one-second request deadlines, and 45-second process
@@ -219,12 +219,46 @@ runs one child as a smoke check. The child sentinel identifies this setting as
 response mode and sample size; neither revision contains a mitigation, so this
 is not a before/after mitigation comparison. Dependency pins are unchanged.
 
-Fallback Windows results remain pending. A truncated job or fewer than 90
-completed processes must be reported as incomplete, never as 0/90 crashes.
+### Windows fallback result
+
+The [fallback Windows job](https://github.com/Cocoanetics/SwiftMCP/actions/runs/52408088817/job/162140272081)
+completed the measurement at PR head **7c25a32c53da3b64f93178fe2ea403ebae16f446**,
+tested as merge ref **5e77586284c2f3c0950f073e21120fddd8c98dc8**. Swift **6.4.2**,
+SwiftCross **1.5.0** and image **windows-2025-vs2026 / 20261213.340.1** match the
+baseline. The run's first attempt had stopped during package resolution, before
+building anything; the second resolved the same `Package.resolved`.
+[Retained log extracts](diagnostics/webhook-windows-fallback.txt) contain every
+per-process result, body-results report and timeout event, and the summary.
+
+| Fallback outcome | Count |
+| --- | ---: |
+| Independent processes / clean exits | 90 / 90 |
+| Explicit dispatch illegal-instruction signatures | 0 |
+| Process deadlines / incomplete body reports / other abnormal exits | 0 / 0 / 0 |
+| Requests attempted / recorded by receivers | 54,000 / 53,568 |
+| Successful responses | 53,568 |
+| Request -1001s / processes observing them | 432 / 8 |
+| Other request errors | 0 |
+| Connections opened | 40,630 |
+
+- **Crashes:** 0/90 still allows a rate of up to 3.3 % per process, and the
+  baseline's 0/30 up to 9.5 % (one-sided 95 %, independent processes).
+- **Timeouts:** 0.80 % of requests, separately from crashes (#471). In each of the
+  eight affected processes the receivers counted exactly as many requests as
+  succeeded, so the timed-out ones were never counted as received. The affected
+  processes ran close together (36, 37, 38, 42, 76, 77, 78, 82), beside the rest of
+  the suite. Machine load is possible, but not shown.
+- **Comparison:** the settings differ in origins, response mode and sample size,
+  so the difference in timeouts can't be put down to one of them.
+- **The job failed** on one check outside the measurement:
+  `unfinishedRedirectDeadline()` expected the server to have sent something within
+  its 0.5 s limit. This branch doesn't change that test. Its cause is not known.
+
 TLS, HTTP/2 and real HTTPS receivers remain unmeasured. No production candidate
-or retirement stress is included. Report both settings to the supervisor for a
-decision after the fallback result, before further work. This PR must not merge
-or close #465, and auto-merge stays off.
+or retirement stress is included. With no crash in 120 processes, a mitigation
+would be prevention; these figures can't show that it reduces crashes. Whether to
+build one is a maintainer decision. This PR must not merge or close #465, and
+auto-merge stays off.
 
 ## Reproduction
 
