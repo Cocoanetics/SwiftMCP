@@ -5,7 +5,7 @@ import WinSDK
 
 // WinSock2.h: FIONREAD = _IOR('f', 127, u_long). Swift cannot import this
 // sizeof-based macro. Windows u_long is 4 bytes, including on 64-bit Windows.
-private let lostReplyFIONREAD: CLong = 0x4004_667F
+let lostReplyFIONREAD: CLong = 0x4004_667F
 
 private typealias EventSelect = @convention(c) (SOCKET, HANDLE?, CLong) -> CInt
 private typealias CloseSocket = @convention(c) (SOCKET) -> CInt
@@ -81,6 +81,9 @@ final class LostReplySocketLog: @unchecked Sendable {
     private var began: [String: TimeInterval] = [:]
     private var probed: Set<String> = []
     private var unread: Set<String> = []
+    private let redelivery = LostReplyRedelivery()
+    /// Requests whose reply was already waiting when the socket was registered anew.
+    private var foundAtRegistration: Set<String> = []
 
     private init() {
         modules = ["dispatch.dll", "FoundationNetworking.dll", "libcurl.dll", "curl.dll"].compactMap(Module.init)
@@ -92,7 +95,8 @@ final class LostReplySocketLog: @unchecked Sendable {
         enumerate = unsafeBitCast(GetProcAddress(winsock, "WSAEnumNetworkEvents"), to: EnumEvents.self)
     }
 
-    static func install() -> Bool {
+    static func install(redelivers: Bool) -> Bool {
+        if redelivers { shared.redelivery.enable() }
         let select: EventSelect = { LostReplySocketLog.shared.select($0, $1, $2) }
         let close: CloseSocket = { LostReplySocketLog.shared.close($0) }
         let recv: SocketIO = { LostReplySocketLog.shared.recv($0, $1, $2, $3) }
@@ -136,12 +140,31 @@ final class LostReplySocketLog: @unchecked Sendable {
         let result = eventSelect(socket, event, wanted)
         let error = WSAGetLastError()
         note(socket, "WSAEventSelect return \(result) error \(error)")
+        if result == 0 { registered(socket, event, wanted) }
         WSASetLastError(error)
         return result
     }
 
+    private func registered(_ socket: SOCKET, _ event: HANDLE?, _ wanted: CLong) {
+        guard let bytes = redelivery.registered(socket, event, wanted) else { return }
+        lock.withLock {
+            if let identity = active[socket], !readReplies.contains(identity) {
+                foundAtRegistration.insert(identity)
+            }
+        }
+        note(socket, "new read registration finds \(bytes) bytes")
+    }
+
+    /// Read by `LostReplyResult`, which adds the numbers up.
+    func reportRegistrations() {
+        let later = lock.withLock { foundAtRegistration.intersection(readReplies).count }
+        lostReplyReport("REGISTRATIONS \(redelivery.counts) repliesReadLater \(later)")
+    }
+
     private func close(_ socket: SOCKET) -> CInt {
         note(socket, "closesocket begin")
+        // Before the call: afterwards the number may already belong to a new socket.
+        redelivery.closing(socket)
         let result = closeSocket(socket)
         let error = WSAGetLastError()
         note(socket, "closesocket return \(result) error \(error)")
@@ -155,6 +178,9 @@ final class LostReplySocketLog: @unchecked Sendable {
         let result = enumerate(socket, event, output)
         let error = WSAGetLastError()
         note(socket, "WSAEnumNetworkEvents return \(result) error \(error) mask \(output?.pointee.lNetworkEvents ?? 0)")
+        if result == 0, let output, redelivery.redeliver(socket, event, output) {
+            note(socket, "FD_READ redelivered")
+        }
         WSASetLastError(error)
         return result
     }
@@ -233,7 +259,9 @@ final class LostReplySocketLog: @unchecked Sendable {
                                        sent.contains(identity), readReplies.contains(identity)) }
         var classification = "unclassified"
         if lock.withLock({ unread.contains(identity) }), snapshot.2 {
-            classification = "unclassified: reply in socket, event delivery needs trace review"
+            classification = lock.withLock({ foundAtRegistration.contains(identity) })
+                ? "reply was waiting at a new read registration and stayed unread"
+                : "unclassified: reply in socket, event delivery needs trace review"
         }
         if snapshot.3 { classification = "read by curl import but not completed" }
         if snapshot.1 && !snapshot.2 { classification = "reply not fully sent at timeout" }

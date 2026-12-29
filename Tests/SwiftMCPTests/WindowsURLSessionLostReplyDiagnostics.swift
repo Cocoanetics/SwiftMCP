@@ -1,9 +1,11 @@
 //
 //  WindowsURLSessionLostReplyDiagnostics.swift
-//  SwiftMCP
 //
 //  Diagnosis for #471, not to be merged: how often does `URLSession` alone crash on
 //  Windows, or lose a reply, depending on how requests are spread over its sessions?
+//
+//  The control: do replies still get lost when a new read registration that finds a reply
+//  waiting is told so? Only that differs between the settings "hooks" and "redelivered".
 //
 
 #if Server
@@ -75,7 +77,7 @@ struct WindowsURLSessionLostReplyDiagnostics {
     /// Runs the workload and ends the process.
     private func runAsChild(_ setting: LostReplySetting) async -> Never {
         lostReplyReport("started \(setting.name)")
-        if setting.hooked, LostReplySocketLog.install() { lostReplyReport("instrumented") }
+        if LostReplySocketLog.install(redelivers: setting.redelivers) { lostReplyReport("instrumented") }
         LostReplyMonitor.start()
         let port = startLostReplyServer()
         let workload = LostReplyWorkload(setting: setting, port: port)
@@ -83,6 +85,7 @@ struct WindowsURLSessionLostReplyDiagnostics {
         _ = Unmanaged.passRetained(workload)
         let summary = await workload.run()
         LostReplyMonitor.report()
+        LostReplySocketLog.shared.reportRegistrations()
         lostReplyReport("finished \(summary)")
         // As in the earlier measurements: sockets of ended sessions are closed on other threads.
         try? await Task.sleep(nanoseconds: 500_000_000)
@@ -144,17 +147,18 @@ struct LostReplySetting: Sendable {
     /// Whether the thread invalidates its sessions after its last request. Otherwise they stay,
     /// valid, until the process ends, as SwiftMCP's own sessions do.
     let invalidates: Bool
-    let hooked: Bool
+    /// Whether a new read registration is told about a reply that is already waiting.
+    let redelivers: Bool
 
-    static let all: [Self] = [false, true].flatMap { hooked in
-        let suffix = hooked ? "hooks" : "plain"
+    static let all: [Self] = [false, true].flatMap { redelivers in
+        let suffix = redelivers ? "redelivered" : "hooks"
         return [
             Self(name: "limit4-\(suffix)", connectionsPerHost: 4,
-                 requestsPerSession: [10], invalidates: false, hooked: hooked),
+                 requestsPerSession: [10], invalidates: false, redelivers: redelivers),
             Self(name: "split442-\(suffix)", connectionsPerHost: 0,
-                 requestsPerSession: [4, 4, 2], invalidates: false, hooked: hooked),
+                 requestsPerSession: [4, 4, 2], invalidates: false, redelivers: redelivers),
             Self(name: "unlimited-\(suffix)", connectionsPerHost: 0,
-                 requestsPerSession: [10], invalidates: false, hooked: hooked)
+                 requestsPerSession: [10], invalidates: false, redelivers: redelivers)
         ]
     }
 }
@@ -173,7 +177,7 @@ struct LostReplyResult: Sendable {
     }
     var didStart: Bool {
         lines.contains { $0.hasPrefix("started") }
-            && (!setting.hasSuffix("hooks") || lines.contains("instrumented"))
+            && (setting.hasSuffix("plain") || lines.contains("instrumented"))
     }
     private var didFinish: Bool { lines.contains { $0.hasPrefix("finished") } }
     private var crashed: Bool { !timedOut && status != 0 }
@@ -182,7 +186,15 @@ struct LostReplyResult: Sendable {
     /// The latest events of the socket whose registration failed.
     var trace: [String] {
         lines.filter { $0.hasPrefix("TRACE") || $0.hasPrefix("LOST ") || $0.hasPrefix("MONITOR")
-            || $0.hasPrefix("hooked") }
+            || $0.hasPrefix("hooked") || $0.hasPrefix("REGISTRATIONS") }
+    }
+    /// Names and numbers of the REGISTRATIONS line. A process that crashed has none.
+    private var registrations: [String: Int] {
+        let line = lines.last { $0.hasPrefix("REGISTRATIONS ") } ?? ""
+        let words = line.split(separator: " ").dropFirst().map(String.init)
+        return Dictionary(uniqueKeysWithValues: stride(from: 0, to: words.count - 1, by: 2).compactMap { index in
+            Int(words[index + 1]).map { (words[index], $0) }
+        })
     }
     private var exit: String { timedOut ? "timeout" : String(UInt32(bitPattern: status), radix: 16) }
     private var answered: String {
@@ -205,6 +217,8 @@ struct LostReplyResult: Sendable {
         let classes = results.flatMap(\.lines).filter { $0.hasPrefix("LOST ") }
         let counts = Dictionary(grouping: classes, by: { $0.components(separatedBy: "class=").last?
             .components(separatedBy: " serverReceived=").first ?? "unclassified" }).mapValues(\.count)
+        let registrations = results.map(\.registrations).reduce(into: [:]) { $0.merge($1, uniquingKeysWith: +) }
+            .sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: ", ")
         return "\(setting): processes started \(count(\.didStart)), finished \(count(\.didFinish))"
             + ", crashed \(count(\.crashed))"
             + ", of these before the last answer \(count { $0.crashed && !$0.didFinish })"
@@ -212,6 +226,7 @@ struct LostReplyResult: Sendable {
             + ", timed out \(count(\.timedOut)), incomplete \(count { !$0.didFinish })"
             + ", lost replies \(results.reduce(0) { $0 + $1.lines.filter { $0.hasPrefix("LOST ") }.count })"
             + ", classifications \(counts)"
+            + ", registrations [\(registrations)]"
             + ", exits [\(results.map(\.exit).joined(separator: " "))]"
             + ", answered of 1600 [\(results.map(\.answered).joined(separator: " "))]"
     }
@@ -237,10 +252,26 @@ struct LostReplyAccountingTests {
         #expect(completed.trace.count == 1)
     }
 
-    @Test func missingHooksDoNotCountAsMeasurement() {
-        let result = LostReplyResult(setting: "limit4-hooks", status: 0, timedOut: false,
-                                     output: "LOSTREPLY started limit4-hooks")
+    @Test(arguments: LostReplySetting.all.map(\.name))
+    func missingHooksDoNotCountAsMeasurement(setting: String) {
+        let result = LostReplyResult(setting: setting, status: 0, timedOut: false,
+                                     output: "LOSTREPLY started \(setting)")
         #expect(!result.didStart)
+    }
+
+    @Test func addsUpRegistrationsOfFinishedProcesses() {
+        let outputs = [
+            "LOSTREPLY REGISTRATIONS withBytes 5 reportedByWinsock 1 redelivered 4 repliesReadLater 4",
+            "LOSTREPLY REGISTRATIONS withBytes 2 reportedByWinsock 0 redelivered 2 repliesReadLater 1",
+            "LOSTREPLY started limit4-redelivered"
+        ]
+        let results = outputs.map {
+            LostReplyResult(setting: "limit4-redelivered", status: 0, timedOut: false, output: $0)
+        }
+        let summary = LostReplyResult.summary(of: results, setting: "limit4-redelivered")
+        #expect(summary.contains(
+            "registrations [redelivered 6, repliesReadLater 5, reportedByWinsock 1, withBytes 7]"
+        ))
     }
 }
 
