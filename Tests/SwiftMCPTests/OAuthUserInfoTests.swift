@@ -25,6 +25,46 @@ struct OAuthUserInfoTests {
         }
     }
 
+    /// What the userinfo requests behind a test's authorizations did, for its failure messages.
+    /// Authorizations are numbered, so that no token gets into the description.
+    struct UserInfoTrace: Sendable, CustomStringConvertible {
+        let transport: HTTPSSETransport
+        let sessionID: UUID
+        let recorder: Recorder
+        private let observed = HTTPTransportBox<[UserInfoRequestDiagnostic]>([])
+        private let steps = HTTPTransportBox<[String]>([])
+
+        init(transport: HTTPSSETransport, sessionID: UUID, recorder: Recorder) {
+            self.transport = transport
+            self.sessionID = sessionID
+            self.recorder = recorder
+        }
+
+        var events: [UserInfoRequestDiagnostic] { observed.value }
+        var description: String { steps.value.joined(separator: "\n") }
+
+        func accepts(_ token: String) async -> Bool {
+            let eventsBefore = events.count
+            let receiptsBefore = await recorder.userInfoTokens.count
+            let start = ProcessInfo.processInfo.systemUptime
+            let accepted = await UserInfoRequestDiagnostic.$observer.withValue({ event in
+                observed.modify { $0.append(event) }
+            }, operation: {
+                await transport.accepts(token, sessionID: sessionID)
+            })
+            let elapsed = ProcessInfo.processInfo.systemUptime - start
+            let receipts = await recorder.userInfoTokens.count - receiptsBefore
+            let stepEvents = Array(events.dropFirst(eventsBefore))
+            steps.modify {
+                $0.append("""
+                    authorization \($0.count + 1): elapsed=\(elapsed)s, \
+                    fixture receipts=\(receipts), events=\(stepEvents)
+                    """)
+            }
+            return accepted
+        }
+    }
+
     /// A local issuer that records every `/userinfo` request, answers it with `status`, and
     /// introspects `<subject>-<n>` tokens as active for `<subject>`.
     static func withIssuer(
@@ -128,24 +168,29 @@ struct OAuthUserInfoTests {
             let transport = Self.transport(issuer: issuer, mode: .proxy)
             let sessionID = UUID()
             let session = await transport.sessionManager.session(id: sessionID)
+            let trace = UserInfoTrace(transport: transport, sessionID: sessionID, recorder: recorder)
 
             for _ in 0..<3 {
-                #expect(await transport.accepts("oauth-token", sessionID: sessionID))
+                #expect(await trace.accepts("oauth-token"), "\(trace)")
             }
-            #expect(await session.userInfo == nil)
-            #expect(await recorder.userInfoTokens.count == 1, "not again within a minute")
+            #expect(await session.userInfo == nil, "\(trace)")
+            #expect(await recorder.userInfoTokens.count == 1, "not again within a minute\n\(trace)")
 
             await session.letUserInfoRetryBeDue()
-            #expect(await transport.accepts("oauth-token", sessionID: sessionID))
-            #expect(await recorder.userInfoTokens.count == 2, "still no answer")
+            #expect(await trace.accepts("oauth-token"), "\(trace)")
+            #expect(await recorder.userInfoTokens.count == 2, "still no answer\n\(trace)")
 
             status.value = .ok
             await session.letUserInfoRetryBeDue()
             for token in laterTokens {
-                #expect(await transport.accepts(token, sessionID: sessionID))
-                #expect(await session.userID == "from-userinfo")
+                #expect(await trace.accepts(token), "\(trace)")
+                #expect(await session.userID == "from-userinfo", "\(trace)")
             }
-            #expect(await session.accessToken == "oauth-token-2")
+            #expect(await session.accessToken == "oauth-token-2", "\(trace)")
+            // The first request and the retry are refused, the next two answered: one for the
+            // missing user info and one for the refreshed token.
+            #expect(trace.events == [.httpStatus(503), .httpStatus(503),
+                                     .httpStatus(200), .decoded, .httpStatus(200), .decoded], "\(trace)")
         }
     }
 
