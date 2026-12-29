@@ -8,6 +8,8 @@
 
 #if Server && os(Windows)
 import Foundation
+import NIOCore
+import NIOPosix
 import Testing
 import WinSDK
 @testable import SwiftMCP
@@ -35,6 +37,36 @@ struct WindowsSocketInheritanceTests {
         #expect(child.isRunning)
         #expect(try connects(to: inheritable.port), "The child holds this listener")
         #expect(try !connects(to: kept.port))
+    }
+
+    /// Clearing the flag once swift-nio has the socket would be too late for this child.
+    @Test("A child process that starts right after the listener's socket is opened does not hold the port")
+    func childStartedBeforeBindDoesNotHoldPort() async throws {
+        let address = try SocketAddress(ipAddress: "127.0.0.1", port: 0)
+        let listener = try NIOHTTPServerAdapter.makePrivateSocket(for: address)
+        let child: WaitingChild
+        do {
+            child = try WaitingChild()
+        } catch {
+            closeSocket(listener)
+            throw error
+        }
+        defer { child.stop() }
+        try NIOHTTPServerAdapter.startListening(on: listener, at: address)
+
+        let group = MultiThreadedEventLoopGroup(numberOfThreads: 1)
+        do {
+            let channel = try await ServerBootstrap(group: group).withBoundSocket(listener).get()
+            let port = try #require(channel.localAddress?.port)
+            #expect(try connects(to: port), "The listener works")
+            try await channel.close()
+            #expect(child.isRunning)
+            #expect(try !connects(to: port))
+        } catch {
+            try? await group.shutdownGracefully()
+            throw error
+        }
+        try await group.shutdownGracefully()
     }
 
     @Test("stop() closes the port and the connections although a child process is running")

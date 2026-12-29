@@ -99,7 +99,7 @@ final class NIOHTTPServerAdapter: @unchecked Sendable {
             .childChannelOption(ChannelOptions.maxMessagesPerRead, value: 16)
             .childChannelOption(ChannelOptions.allowRemoteHalfClosure, value: true)
 
-        bootstrap = Self.withPrivateListener(Self.withKeepAlive(bootstrap))
+        bootstrap = Self.withKeepAlive(bootstrap)
         #if !os(Windows)
         // So a restarted server can bind its port while connections of the
         // last one are still in TIME_WAIT. Winsock's SO_REUSEADDR means
@@ -168,7 +168,9 @@ final class NIOHTTPServerAdapter: @unchecked Sendable {
         var attemptsLeft = engine.configuredPort == 0 ? Self.ephemeralPortAttempts : 1
         while true {
             attemptsLeft -= 1
-            let channel = try await bootstrap.bind(host: engine.configuredHost, port: engine.configuredPort).get()
+            let channel = try await Self.bindListener(
+                with: bootstrap, host: engine.configuredHost, port: engine.configuredPort
+            )
             self.channel = channel
             let port = channel.localAddress?.port ?? engine.configuredPort
             primaryHostBound?(port)
@@ -189,7 +191,7 @@ final class NIOHTTPServerAdapter: @unchecked Sendable {
     private func bindAdditionalHosts(with bootstrap: ServerBootstrap, port: Int) async throws {
         for host in engine.additionalHosts {
             do {
-                additionalChannels.append(try await bootstrap.bind(host: host, port: port).get())
+                additionalChannels.append(try await Self.bindListener(with: bootstrap, host: host, port: port))
             } catch let ioError as IOError {
                 throw AdditionalHostFailure(host: host, port: port, error: ioError)
             }
