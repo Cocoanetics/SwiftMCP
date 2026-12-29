@@ -131,6 +131,22 @@ struct UserInfoSafeReadTests {
         #expect(state.count == (duringAttempt ? 1 : 0))
     }
 
+    @Test("A response arriving after abandonment cannot deliver a partial body")
+    func lateHeaders() {
+        let progress = UserInfoSafeRead.Progress()
+        #expect(progress.abandonIfWaiting())
+        #expect(!progress.markResponse())
+        #expect(!progress.hasResponse)
+    }
+
+    @Test("Headers arriving before the stall timer prevent abandonment")
+    func headersWin() {
+        let progress = UserInfoSafeRead.Progress()
+        #expect(progress.markResponse())
+        #expect(!progress.abandonIfWaiting())
+        #expect(progress.hasResponse)
+    }
+
     @Test("Each attempt has a distinct pool identity and no shared credentials or cache")
     func isolatedConfiguration() throws {
         let first = UserInfoSafeRead.makeConfiguration()

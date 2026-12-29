@@ -9,7 +9,27 @@ internal enum UserInfoSafeRead {
     final class Progress: @unchecked Sendable {
         private let lock = NSLock()
         private var received = false
-        func markResponse() { lock.withLock { received = true } }
+        private var abandoned = false
+
+        @discardableResult
+        func markResponse() -> Bool {
+            lock.withLock {
+                guard !abandoned else { return false }
+                received = true
+                return true
+            }
+        }
+
+        /// The timer and header delivery compete under one lock. After the
+        /// timer wins, a late response must not start delivering a partial body.
+        func abandonIfWaiting() -> Bool {
+            lock.withLock {
+                guard !received else { return false }
+                abandoned = true
+                return true
+            }
+        }
+
         var hasResponse: Bool { lock.withLock { received } }
     }
 
@@ -93,8 +113,8 @@ internal enum UserInfoSafeRead {
                 guard ProcessInfo.processInfo.systemUptime < window.deadline else { throw URLError(.timedOut) }
                 // Refuse redirects: recovery must not replay a different endpoint.
                 let (bytes, response) = try await session.bytes(for: request, delegate: NoRedirectDelegate())
-                progress.markResponse()
                 defer { bytes.task.cancel() }
+                guard progress.markResponse() else { throw CancellationError() }
                 var body = Data()
                 for try await byte in bytes {
                     try Task.checkCancellation()
@@ -106,7 +126,7 @@ internal enum UserInfoSafeRead {
         }
         let timer = Task {
             try await wait(until: window.stallDeadline)
-            if progress.hasResponse { try await wait(until: window.deadline) }
+            if !progress.abandonIfWaiting() { try await wait(until: window.deadline) }
             continuation.finish(throwing: Failure.stalled)
         }
         defer { transfer.cancel(); timer.cancel() }
