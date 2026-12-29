@@ -47,11 +47,17 @@ New-Item -ItemType Directory $folder | Out-Null
 try {
     # Resolve before changing trust; the Swift child must not rely on Windows
     # environment-key casing or Foundation executable-permission heuristics.
-    $env:SWIFTMCP_WEBHOOK_PYTHON = (Get-Command python.exe -CommandType Application).Source
-    if (-not [System.IO.Path]::IsPathFullyQualified($env:SWIFTMCP_WEBHOOK_PYTHON)) {
-        throw 'Fixture Python path is not absolute'
+    # Get-Command can return multiple applications (including WindowsApps).
+    # Select one CommandInfo before reading Source or PowerShell joins paths.
+    $python = Get-Command python.exe -CommandType Application | Select-Object -First 1
+    $env:SWIFTMCP_WEBHOOK_PYTHON = $python.Source
+    if (-not [System.IO.Path]::IsPathFullyQualified($env:SWIFTMCP_WEBHOOK_PYTHON) -or
+        -not (Test-Path -LiteralPath $env:SWIFTMCP_WEBHOOK_PYTHON -PathType Leaf)) {
+        throw 'Fixture Python must be one existing absolute executable path'
     }
     Write-Host ('Webhook HTTPS phase: Python resolved to ' + $env:SWIFTMCP_WEBHOOK_PYTHON)
+    & $env:SWIFTMCP_WEBHOOK_PYTHON --version
+    if ($LASTEXITCODE -ne 0) { throw 'Fixture Python executable probe failed' }
     # Fresh non-CA leaf/key, valid for one day, outside the source tree. No
     # committed signing key and no reusable trust shared between jobs.
     Write-Host 'Webhook HTTPS phase: generate ephemeral loopback certificate'
