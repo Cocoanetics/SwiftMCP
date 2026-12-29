@@ -76,7 +76,7 @@ let package = Package(
 	dependencies: [
 		.package(url: "https://github.com/apple/swift-log.git", from: "1.11.0"),
 		.package(url: "https://github.com/apple/swift-argument-parser.git", from: "1.2.0"),
-		.package(url: "https://github.com/apple/swift-nio.git", from: "2.0.0"),
+		.package(url: "https://github.com/apple/swift-nio.git", from: "2.95.0"),
 		// Apple's version-independent HTTP currency types (HTTPRequest.Method,
 		// HTTPResponse.Status, HTTPFields). Zero-dependency and Foundation-free,
 		// so it lives in the *core* target (not behind `Server`) and is shared by

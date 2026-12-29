@@ -168,6 +168,14 @@ struct HTTPTransportLifecycleTests {
         }
     }
 
+    /// Regression for #491: a free port can become the client's own, which looks like a listener.
+    @Test("A socket connected to itself does not count as a listener")
+    func selfConnectionIsNoListener() throws {
+        let (socket, port) = try bindLoopbackSocket()
+        defer { closeSocket(socket) }
+        #expect(!connectToLoopback(socket, port: port))
+    }
+
     #if os(Windows)
     /// Windows repeats a refused attempt for two seconds, which made the churn test above hold the
     /// gate for half a minute (#457). The best of three, because the machine can be busy.
@@ -190,7 +198,13 @@ struct HTTPTransportLifecycleTests {
     /// leave the listener bound and the event loops running, with nothing left
     /// to stop them. Review of #219 caught the wait briefly becoming
     /// cancellable when it moved off the listener's close future.
-    @Test("Cancelling run() does not end it before the listener is closed")
+    ///
+    /// Exclusive like the churn test: another test's server could otherwise get the port right after
+    /// `stop()` and answer the last connection attempt (#491).
+    @Test(
+        "Cancelling run() does not end it before the listener is closed",
+        .loopbackExclusive, .timeLimit(.minutes(1))
+    )
     func cancellingRunKeepsWaitingForTheListener() async throws {
         let transport = HTTPSSETransport(server: Calculator(), host: "127.0.0.1", port: 0)
         let finished = HTTPTransportBox(false)

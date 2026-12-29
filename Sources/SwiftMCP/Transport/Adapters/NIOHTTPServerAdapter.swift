@@ -84,6 +84,7 @@ final class NIOHTTPServerAdapter: @unchecked Sendable {
         var bootstrap = ServerBootstrap(group: group)
             .serverChannelOption(ChannelOptions.backlog, value: 256)
             .childChannelInitializer { channel in
+                Self.keepSocketFromChildProcesses(channel)
                 // The listener's close completes on its own loop while a
                 // connection it accepted just before may still be queued for
                 // setup on another; the registry refuses it once the shutdown
@@ -167,7 +168,9 @@ final class NIOHTTPServerAdapter: @unchecked Sendable {
         var attemptsLeft = engine.configuredPort == 0 ? Self.ephemeralPortAttempts : 1
         while true {
             attemptsLeft -= 1
-            let channel = try await bootstrap.bind(host: engine.configuredHost, port: engine.configuredPort).get()
+            let channel = try await Self.bindListener(
+                with: bootstrap, host: engine.configuredHost, port: engine.configuredPort
+            )
             self.channel = channel
             let port = channel.localAddress?.port ?? engine.configuredPort
             primaryHostBound?(port)
@@ -188,7 +191,7 @@ final class NIOHTTPServerAdapter: @unchecked Sendable {
     private func bindAdditionalHosts(with bootstrap: ServerBootstrap, port: Int) async throws {
         for host in engine.additionalHosts {
             do {
-                additionalChannels.append(try await bootstrap.bind(host: host, port: port).get())
+                additionalChannels.append(try await Self.bindListener(with: bootstrap, host: host, port: port))
             } catch let ioError as IOError {
                 throw AdditionalHostFailure(host: host, port: port, error: ioError)
             }
