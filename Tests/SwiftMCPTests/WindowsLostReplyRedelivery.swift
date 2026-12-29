@@ -15,8 +15,8 @@ private let lostReplyFDRead: CLong = 1
 final class LostReplyRedelivery: @unchecked Sendable {
     private let lock = NSLock()
     private var isEnabled = false
-    /// Sockets whose current registration includes FD_READ.
-    private var readRegistered: Set<SOCKET> = []
+    /// The event handle of each socket whose current registration includes FD_READ.
+    private var readRegistered: [SOCKET: HANDLE] = [:]
     /// New read registrations that found bytes and have had no FD_READ since, by event handle.
     private var waiting: [SOCKET: HANDLE] = [:]
     private var registrationsWithBytes = 0
@@ -35,15 +35,18 @@ final class LostReplyRedelivery: @unchecked Sendable {
 
     /// After a successful WSAEventSelect. Returns how many bytes a new read registration found, if any.
     ///
-    /// A registration that already included FD_READ is left alone: its source may have fired.
+    /// Another event handle means another Dispatch muxnote, so a new reader, even without a
+    /// removal in between. The same handle with FD_READ again is left alone: its source may have fired.
     func registered(_ socket: SOCKET, _ event: HANDLE?, _ wanted: CLong) -> u_long? {
         let isNewReader = lock.withLock {
-            guard wanted & lostReplyFDRead != 0 else {
+            guard wanted & lostReplyFDRead != 0, let event else {
                 waiting.removeValue(forKey: socket)
-                readRegistered.remove(socket)
+                readRegistered.removeValue(forKey: socket)
                 return false
             }
-            return readRegistered.insert(socket).inserted
+            guard readRegistered.updateValue(event, forKey: socket) != event else { return false }
+            waiting.removeValue(forKey: socket)
+            return true
         }
         guard isNewReader, let event else { return nil }
         let bytes = unreadBytes(socket)
@@ -77,7 +80,7 @@ final class LostReplyRedelivery: @unchecked Sendable {
     /// Before closesocket: afterwards the number may already belong to a new socket.
     func closing(_ socket: SOCKET) {
         lock.withLock {
-            readRegistered.remove(socket)
+            readRegistered.removeValue(forKey: socket)
             waiting.removeValue(forKey: socket)
         }
     }
