@@ -102,9 +102,7 @@ struct WebhookHTTPSRetirementTests {
             Self.events(at: events).filter { $0.event == "response" && $0.token == token }.count == 2
         }
         let eventData = (try? Data(contentsOf: events)) ?? Data()
-        let decoded = Self.events(at: events)
-        try #require(recorded, "Fixture events: bytes=\(eventData.count), decoded=\(decoded.count), " +
-                     "LF=\(eventData.filter { $0 == 10 }.count), CR=\(eventData.filter { $0 == 13 }.count)")
+        try #require(recorded, WebhookFixtureEvents.diagnostic(eventData))
         let responses = Self.events(at: events).filter { $0.event == "response" && $0.token == token }
         try #require(responses.count == 2)
         let connection = try #require(responses.first?.connection)

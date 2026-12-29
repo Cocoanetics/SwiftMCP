@@ -1,5 +1,6 @@
 #if Server
 import Foundation
+import Testing
 
 struct WebhookFixtureEvent: Decodable {
     let event: String
@@ -14,6 +15,14 @@ enum WebhookFixtureEvents {
         data.split(separator: 0x0A, omittingEmptySubsequences: false).dropLast().compactMap {
             try? JSONDecoder().decode(WebhookFixtureEvent.self, from: Data($0))
         }
+    }
+
+    /// Keep diagnostic formatting compiled on every test platform too.
+    static func diagnostic(_ data: Data) -> Comment {
+        let count = decode(data).count
+        let lfCount = data.filter { $0 == 10 }.count
+        let crCount = data.filter { $0 == 13 }.count
+        return "Fixture events: bytes=\(data.count), decoded=\(count), LF=\(lfCount), CR=\(crCount)"
     }
 }
 #endif
