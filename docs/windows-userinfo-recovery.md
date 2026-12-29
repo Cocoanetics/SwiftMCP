@@ -13,8 +13,8 @@ Per operator decision 3311B9D8-278F-4FCA-A73F-CDF448B2420C, automatic recovery i
 disabled. Each call performs exactly one isolated, cancellable read through the
 original validation deadline. `.infinity` starts no deadline timer. A response
 that completes after half the budget still has the full original budget; a silent
-connection or an unfinished body times out without replay. Redirects are refused
-and their buffered bodies are returned if complete within the deadline. Tools,
+connection or an unfinished body times out without replay. Redirects follow the proposed request as on the ordinary user-info path; the
+entire chain shares the original deadline and the isolated configuration. Tools,
 forwarded OAuth requests, POSTs, token exchange, webhooks and streams are outside
 this helper. No credentials or response data are logged.
 
@@ -22,7 +22,7 @@ this helper. No credentials or response data are logged.
 
 Foundation 6.4.2 buffers a redirect's body before invoking the redirect delegate
 on Windows and Linux. It suppresses redirect header and body delivery callbacks,
-so neither a pending `bytes(for:delegate:)` nor `NoRedirectDelegate` can establish
+so neither a pending `bytes(for:delegate:)` nor a redirect delegate can establish
 that no response headers have arrived. The earlier redirect-callback progress
 guard did not protect this interval. A task's public response and byte counts do
 not provide a reliable header signal for every response either.

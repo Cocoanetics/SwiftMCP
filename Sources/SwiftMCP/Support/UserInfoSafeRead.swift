@@ -63,8 +63,9 @@ internal enum UserInfoSafeRead {
             do {
                 try Task.checkCancellation()
                 guard ProcessInfo.processInfo.systemUptime < deadline else { throw URLError(.timedOut) }
-                // Refuse redirects without speculating about hidden header progress.
-                let (bytes, response) = try await session.bytes(for: request, delegate: NoRedirectDelegate())
+                // Follow the proposed redirect as the ordinary user-info read does.
+                // SwiftCross copies this call's isolated configuration to each hop.
+                let (bytes, response) = try await session.bytes(for: request, delegate: RedirectDelegate())
                 defer { bytes.task.cancel() }
                 var body = Data()
                 for try await byte in bytes {
@@ -84,6 +85,16 @@ internal enum UserInfoSafeRead {
         var iterator = events.makeAsyncIterator()
         guard let result = try await iterator.next() else { throw CancellationError() }
         return result
+    }
+
+    private final class RedirectDelegate: NSObject, URLSessionTaskDelegate, Sendable {
+        func urlSession(
+            _ session: URLSession, task: URLSessionTask,
+            willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+            completionHandler: @escaping (URLRequest?) -> Void
+        ) {
+            completionHandler(request)
+        }
     }
 
     private static func wait(until deadline: TimeInterval) async throws {

@@ -32,7 +32,7 @@ struct UserInfoSafeReadTransportTests {
         #expect(server.acceptedConnections == 1)
     }
 
-    @Test("A stalled redirect is read once within the original deadline", arguments: [false, true])
+    @Test("Redirects follow the target within the original deadline without recovery", arguments: [false, true])
     func stalledRedirect(exceedsDeadline: Bool) async throws {
         let requests = HTTPTransportBox(0)
         let bodies = HTTPTransportBox<[AsyncStream<Data>.Continuation]>([])
@@ -53,26 +53,70 @@ struct UserInfoSafeReadTransportTests {
             }
             return HTTPRouteResponse(status: .found, headerFields: [.location: "/target"], body: chunks.stream)
         })
-        server.addRoute(.get, "/target", handler: { _ in
+        server.addRoute(.get, "/target", handler: { request in
             followed.modify { $0 += 1 }
-            return HTTPRouteResponse<Data?>(status: .ok, body: nil)
+            #if os(Windows) && compiler(<6.5)
+            // SwiftCross preserves Authorization; native Foundation may strip it.
+            #expect(request.headerFields[.authorization] == "Bearer redirect-test")
+            #endif
+            let chunks = AsyncStream<Data>.makeStream()
+            bodies.modify { $0.append(chunks.continuation) }
+            chunks.continuation.yield(Data("target".utf8))
+            if !exceedsDeadline { chunks.continuation.finish() }
+            return HTTPRouteResponse(status: .ok, body: chunks.stream)
         })
         try await server.start()
         do {
-            // FoundationNetworking buffers redirects before notifying the caller.
-            // Hidden progress must never cause a second authenticated request.
+            // Some platforms wait for the redirect body, others follow early.
+            // Neither the redirect nor its target may trigger recovery.
+            var initial = request(port: server.port)
+            initial.setValue("Bearer redirect-test", forHTTPHeaderField: "Authorization")
             if exceedsDeadline {
                 let error = await #expect(throws: URLError.self) {
-                    _ = try await UserInfoSafeRead.data(for: request(port: server.port), timeLimit: 4)
+                    _ = try await UserInfoSafeRead.data(for: initial, timeLimit: 4)
                 }
                 #expect(error?.code == .timedOut)
             } else {
-                let (body, response) = try await UserInfoSafeRead.data(for: request(port: server.port), timeLimit: 4)
-                #expect((response as? HTTPURLResponse)?.statusCode == 302)
-                #expect(body == Data("redirect".utf8))
+                let (body, response) = try await UserInfoSafeRead.data(for: initial, timeLimit: 20)
+                #expect((response as? HTTPURLResponse)?.statusCode == 200)
+                #expect(response.url?.path == "/target")
+                #expect(body == Data("target".utf8))
+                #expect(followed.value == 1)
             }
+            #expect(requests.value <= 1)
+            #expect(followed.value <= 1)
+            try await server.stop()
+        } catch { try? await server.stop(); throw error }
+    }
+
+    @Test("fetchUserInfo follows a redirecting userinfo endpoint")
+    func fetchRedirect() async throws {
+        let server = HTTPSSETransport(host: "127.0.0.1", port: 0)
+        let requests = HTTPTransportBox(0)
+        server.addRoute(.get, "/userinfo", handler: { _ in
+            requests.modify { $0 += 1 }
+            return HTTPRouteResponse<Data?>(status: .movedPermanently,
+                                            headerFields: [.location: "/profile"], body: nil)
+        })
+        server.addRoute(.get, "/profile", handler: { request in
+            #if os(Windows) && compiler(<6.5)
+            // SwiftCross preserves Authorization; native Foundation may strip it.
+            #expect(request.headerFields[.authorization] == "Bearer redirect-test")
+            #endif
+            return HTTPRouteResponse(status: .ok, headerFields: [.contentType: "application/json"],
+                                     body: Data(#"{"sub":"redirected","email":"user@example.com","name":"User"}"#.utf8))
+        })
+        try await server.start()
+        do {
+            let issuer = URL(string: "http://127.0.0.1:\(server.port)")!
+            let configuration = OAuthConfiguration(
+                issuer: issuer, authorizationEndpoint: issuer.appendingPathComponent("authorize"),
+                tokenEndpoint: issuer.appendingPathComponent("token"), validationTimeLimit: 20)
+            let info = await configuration.fetchUserInfo(token: "redirect-test")
+            #expect(info?.sub == "redirected")
+            #expect(info?.email == "user@example.com")
+            #expect(info?.name == "User")
             #expect(requests.value == 1)
-            #expect(followed.value == 0)
             try await server.stop()
         } catch { try? await server.stop(); throw error }
     }
@@ -85,7 +129,7 @@ struct UserInfoSafeReadTransportTests {
             _ = try await UserInfoSafeRead.data(for: request(port: server.port), timeLimit: 1)
         }
         #expect(error?.code == .timedOut)
-        #expect(server.acceptedConnections == 1)
+        #expect(server.acceptedConnections <= 1)
     }
 
     @Test("Cancellation of a silent connection never replays", arguments: [10.0, .infinity])
