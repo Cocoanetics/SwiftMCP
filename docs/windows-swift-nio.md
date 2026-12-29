@@ -6,6 +6,9 @@ On Windows, swift-nio 2.106.1 can pass a socket it has already closed to
 [apple/swift-nio#3706](https://github.com/apple/swift-nio/pull/3706). Other
 platforms use other selectors and don't have the fault.
 
+Only builds with the `Server` trait are affected. Client-only and core builds have no
+swift-nio in their graph and need none of this.
+
 Until a release has the fix, a Windows build can use this reviewed commit:
 
 | | |

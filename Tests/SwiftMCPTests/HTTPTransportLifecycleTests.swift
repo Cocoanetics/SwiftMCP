@@ -19,9 +19,8 @@ import SwiftCross
 @Suite("HTTP transport lifecycle", .serialized)
 struct HTTPTransportLifecycleTests {
 
-    /// Whether swift-nio's selector can have the fault of #468. Only its Windows backend does,
-    /// unless the build uses the patched commit (docs/windows-swift-nio.md). A test can't see which
-    /// swift-nio it was built with, so whoever verified that says so with the variable.
+    /// Whether swift-nio's selector can have the fault of #468: only on Windows, and not in a build
+    /// verified to use the patched commit (docs/windows-swift-nio.md), which the variable states.
     private static var selectorPollsClosedSockets: Bool {
         #if os(Windows)
         ProcessInfo.processInfo.environment["SWIFTMCP_PATCHED_SWIFT_NIO"] != "1"
