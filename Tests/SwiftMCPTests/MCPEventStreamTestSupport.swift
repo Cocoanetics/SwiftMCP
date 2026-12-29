@@ -189,11 +189,22 @@ enum EventStreamTestWire {
         }
     }
 
-    /// Waits, yielding, until `condition` holds; no wall clock involved.
-    static func eventually(_ condition: () async -> Bool) async -> Bool {
-        for _ in 0..<100_000 {
+    /// Waits until `condition` holds, for at most `timeout`; a cancelled wait ends at once.
+    ///
+    /// A bound in time, not in turns: 100,000 turns can be over in 30 ms, before a client's
+    /// disconnect has crossed the socket to a busy server (#486).
+    static func eventually(
+        within timeout: Duration = .seconds(20),
+        _ condition: () async -> Bool
+    ) async -> Bool {
+        let deadline = ContinuousClock.now + timeout
+        while ContinuousClock.now < deadline {
             if await condition() { return true }
-            await Task.yield()
+            do {
+                try await Task.sleep(for: .milliseconds(2))
+            } catch {
+                break
+            }
         }
         return await condition()
     }

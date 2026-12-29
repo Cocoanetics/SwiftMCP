@@ -54,5 +54,21 @@ struct MCPEventStreamTestSupportTests {
         }
         #expect(await EventStreamTestWire.eventually { await tally.ended == 2 })
     }
+
+    @Test("Waiting for a condition outlasts a slow peer, and still reports one that never holds")
+    func eventuallyIsBoundedByTime() async {
+        let start = ContinuousClock.now
+        #expect(await EventStreamTestWire.eventually { ContinuousClock.now - start > .seconds(1) })
+        #expect(await !EventStreamTestWire.eventually(within: .milliseconds(50)) { false })
+    }
+
+    @Test("Waiting for a condition ends when cancelled")
+    func eventuallyEndsWhenCancelled() async {
+        let start = ContinuousClock.now
+        let wait = Task { await EventStreamTestWire.eventually(within: .seconds(50)) { false } }
+        wait.cancel()
+        #expect(await !wait.value)
+        #expect(ContinuousClock.now - start < .seconds(40))
+    }
 }
 #endif
