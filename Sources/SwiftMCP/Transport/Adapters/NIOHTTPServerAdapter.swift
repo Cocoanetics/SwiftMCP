@@ -84,6 +84,7 @@ final class NIOHTTPServerAdapter: @unchecked Sendable {
         var bootstrap = ServerBootstrap(group: group)
             .serverChannelOption(ChannelOptions.backlog, value: 256)
             .childChannelInitializer { channel in
+                Self.keepSocketFromChildProcesses(channel)
                 // The listener's close completes on its own loop while a
                 // connection it accepted just before may still be queued for
                 // setup on another; the registry refuses it once the shutdown
@@ -98,7 +99,7 @@ final class NIOHTTPServerAdapter: @unchecked Sendable {
             .childChannelOption(ChannelOptions.maxMessagesPerRead, value: 16)
             .childChannelOption(ChannelOptions.allowRemoteHalfClosure, value: true)
 
-        bootstrap = Self.withKeepAlive(bootstrap)
+        bootstrap = Self.withPrivateListener(Self.withKeepAlive(bootstrap))
         #if !os(Windows)
         // So a restarted server can bind its port while connections of the
         // last one are still in TIME_WAIT. Winsock's SO_REUSEADDR means
