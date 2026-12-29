@@ -32,6 +32,11 @@ struct UserInfoSafeReadTransportTests {
         #expect(server.acceptedConnections == 1)
     }
 
+    #if canImport(Darwin) || (os(Windows) && compiler(<6.5))
+    // Production selects recovery only on affected Windows builds. Darwin also
+    // delivers redirect callbacks before the body completes, so it can exercise
+    // this regression locally. FoundationNetworking on Linux buffers redirects
+    // before notifying the caller and cannot model that early progress signal.
     @Test("Redirect headers forbid recovery while the body stalls", arguments: [false, true])
     func stalledRedirect(exceedsDeadline: Bool) async throws {
         let requests = HTTPTransportBox(0)
@@ -62,14 +67,10 @@ struct UserInfoSafeReadTransportTests {
             // A refused redirect is buffered by SwiftCross on affected Windows
             // builds. Native Foundation may return it without waiting for its body.
             if exceedsDeadline {
-                #if canImport(Darwin) || (os(Windows) && compiler(<6.5))
                 let error = await #expect(throws: URLError.self) {
                     _ = try await UserInfoSafeRead.data(for: request(port: server.port), timeLimit: 4)
                 }
                 #expect(error?.code == .timedOut)
-                #else
-                _ = try await UserInfoSafeRead.data(for: request(port: server.port), timeLimit: 4)
-                #endif
             } else {
                 let (body, response) = try await UserInfoSafeRead.data(for: request(port: server.port), timeLimit: 4)
                 #expect((response as? HTTPURLResponse)?.statusCode == 302)
@@ -84,6 +85,8 @@ struct UserInfoSafeReadTransportTests {
             try await server.stop()
         } catch { try? await server.stop(); throw error }
     }
+
+    #endif
 
     @Test("Cancellation of a silent connection does not start recovery")
     func cancelSilentConnection() async throws {
