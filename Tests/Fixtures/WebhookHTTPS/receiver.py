@@ -22,7 +22,7 @@ event_lock = threading.Lock()
 
 
 def record(event, connection, token=""):
-    with event_lock, events.open("a") as output:
+    with event_lock, events.open("a", encoding="utf-8", newline="\n") as output:
         output.write(json.dumps(dict(event=event, connection=connection, token=token)) + "\n")
 
 context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)

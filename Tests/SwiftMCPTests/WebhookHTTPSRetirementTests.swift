@@ -6,12 +6,6 @@ import Testing
 
 @Suite("Windows webhook HTTPS retirement", .tags(.unit), .loopbackExclusive, .timeLimit(.minutes(3)))
 struct WebhookHTTPSRetirementTests {
-    private struct Event: Decodable {
-        let event: String
-        let connection: String
-        let token: String
-    }
-
     private final class Fixture {
         let process = Process()
         let ready = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -49,11 +43,9 @@ struct WebhookHTTPSRetirementTests {
     }
 
     /// Ignore only an unfinished final JSONL record while the fixture is writing.
-    private static func events(at url: URL) -> [Event] {
-        guard let data = try? Data(contentsOf: url), let text = String(data: data, encoding: .utf8) else { return [] }
-        return text.components(separatedBy: "\n").dropLast().compactMap {
-            try? JSONDecoder().decode(Event.self, from: Data($0.utf8))
-        }
+    private static func events(at url: URL) -> [WebhookFixtureEvent] {
+        guard let data = try? Data(contentsOf: url) else { return [] }
+        return WebhookFixtureEvents.decode(data)
     }
 
     @Test("Retire retained TLS connections before testing head/body cancellation separately")
@@ -106,9 +98,13 @@ struct WebhookHTTPSRetirementTests {
                 WebhookFoundationSession.inFlightCount == 0
             })
         }
-        try #require(await HTTPTransportTestHelpers.waitForCondition {
+        let recorded = await HTTPTransportTestHelpers.waitForCondition {
             Self.events(at: events).filter { $0.event == "response" && $0.token == token }.count == 2
-        })
+        }
+        let eventData = (try? Data(contentsOf: events)) ?? Data()
+        let decoded = Self.events(at: events)
+        try #require(recorded, "Fixture events: bytes=\(eventData.count), decoded=\(decoded.count), " +
+                     "LF=\(eventData.filter { $0 == 10 }.count), CR=\(eventData.filter { $0 == 13 }.count)")
         let responses = Self.events(at: events).filter { $0.event == "response" && $0.token == token }
         try #require(responses.count == 2)
         let connection = try #require(responses.first?.connection)
