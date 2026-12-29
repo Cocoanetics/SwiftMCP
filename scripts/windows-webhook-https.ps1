@@ -6,7 +6,16 @@ if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hoste
 }
 $folder = Join-Path $env:RUNNER_TEMP 'swiftmcp-webhook-tls'
 $thumbFile = Join-Path $folder 'thumbprint.txt'
+$processFile = Join-Path $folder 'process.json'
 function Clear-FixtureTrust {
+    if (Test-Path $processFile) {
+        $identity = Get-Content -Raw $processFile | ConvertFrom-Json
+        $owned = Get-Process -Id $identity.id -ErrorAction SilentlyContinue
+        if ($owned -and $owned.ProcessName -eq 'swift' -and
+            $owned.StartTime.ToUniversalTime().Ticks -eq $identity.started) {
+            & taskkill /PID $owned.Id /T /F | Out-Null
+        }
+    }
     if (Test-Path $thumbFile) {
         $thumb = (Get-Content -Raw $thumbFile).Trim()
         if ($thumb -notmatch '^[A-Fa-f0-9]{40}$') { throw 'Invalid fixture thumbprint' }
@@ -38,8 +47,13 @@ try {
     try { $store.Add($cert) } finally { $store.Close() }
     $env:SSL_CERT_FILE = $certPath
     $env:SWIFTMCP_WEBHOOK_TLS = $folder
-    swift test --build-system swiftbuild --skip-build --filter WebhookHTTPSRetirementTests
-    if ($LASTEXITCODE -ne 0) { throw 'Windows pooled HTTPS retirement tests failed' }
+    $runner = Start-Process -FilePath (Get-Command swift).Source -NoNewWindow -PassThru -ArgumentList @(
+        'test', '--build-system', 'swiftbuild', '--skip-build', '--filter', 'WebhookHTTPSRetirementTests'
+    )
+    @{ id = $runner.Id; started = $runner.StartTime.ToUniversalTime().Ticks } |
+        ConvertTo-Json | Set-Content $processFile
+    if (-not $runner.WaitForExit(240000)) { throw 'Windows HTTPS test exceeded its four-minute process limit' }
+    if ($runner.ExitCode -ne 0) { throw 'Windows pooled HTTPS retirement tests failed' }
     $proof = Join-Path $folder 'completed.txt'
     if (-not (Test-Path $proof)) { throw 'Windows HTTPS test did not execute to completion' }
     Write-Host ('Windows pooled HTTPS evidence: ' + (Get-Content -Raw $proof))

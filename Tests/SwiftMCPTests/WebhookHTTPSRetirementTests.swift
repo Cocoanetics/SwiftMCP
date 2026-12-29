@@ -14,9 +14,9 @@ struct WebhookHTTPSRetirementTests {
 
     private final class Fixture {
         let process = Process()
-        let input = Pipe()
         let ready = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         var events: URL { ready.appendingPathExtension("events") }
+        var stopSignal: URL { ready.appendingPathExtension("stop") }
 
         init() throws {
             let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
@@ -26,15 +26,25 @@ struct WebhookHTTPSRetirementTests {
                 .components(separatedBy: ";").map { URL(fileURLWithPath: $0).appendingPathComponent("python.exe") }
                 .first { FileManager.default.isExecutableFile(atPath: $0.path) })
             process.arguments = [root.appendingPathComponent("receiver.py").path, ready.path, trust]
-            process.standardInput = input
+            process.standardInput = FileHandle.nullDevice
             process.standardOutput = FileHandle.nullDevice
             try process.run()
         }
 
+        func stop() throws {
+            if process.isRunning {
+                try Data().write(to: stopSignal)
+                process.waitUntilExit() // Python's independent watchdog bounds this wait.
+            }
+            try #require(process.terminationStatus == 0)
+        }
+
         deinit {
-            try? input.fileHandleForWriting.close()
-            if process.isRunning { process.waitUntilExit() }
-            for path in [ready, events] { try? FileManager.default.removeItem(at: path) }
+            if process.isRunning {
+                try? Data().write(to: stopSignal)
+                process.waitUntilExit()
+            }
+            for path in [ready, events, stopSignal] { try? FileManager.default.removeItem(at: path) }
         }
     }
 
@@ -78,6 +88,7 @@ struct WebhookHTTPSRetirementTests {
         let closed = Set(Self.events(at: eventFile).filter { $0.event == "closed" }.map(\.connection))
         #expect(closed.isDisjoint(with: connections.suffix(16)))
         try await checkCancellationAndDeadline(port: ports[0])
+        try fixture.stop()
         let folder = try #require(ProcessInfo.processInfo.environment["SWIFTMCP_WEBHOOK_TLS"])
         let proof = "connections=\(connections.count), evicted=\(expectedClosed.count), retained=16"
         try Data(proof.utf8).write(to: URL(fileURLWithPath: folder).appendingPathComponent("completed.txt"))

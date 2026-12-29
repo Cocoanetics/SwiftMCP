@@ -85,3 +85,13 @@ Admission regressions exercise busy and retiring saturation, callback-ordered
 capacity recovery, cancellation, deadline expiration and refusal to allocate
 after the deadline. The exclusive loopback gate also has a deterministic
 handoff regression: queued exclusive holders must enter one at a time.
+
+The shared admission deadline uses DispatchTime uptime and nanosecond sleeps,
+including test sources, preserving the iOS 15 minimum without Clock availability
+annotations. The Python fixture exits on an explicit stop file, independent of
+inherited stdin handles, and has an independent 120-second watchdog. The test
+writes its completion marker only after successful fixture shutdown. The Windows
+launcher enforces a four-minute process deadline and records the owned Swift
+process identity so finally/always cleanup can terminate its process tree before
+removing trust and private fixture files. A successful zero-test invocation or
+watchdog exit cannot produce accepted completion evidence.

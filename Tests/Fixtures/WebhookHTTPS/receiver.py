@@ -4,12 +4,18 @@ Loads a fresh job-local certificate/key; no signing material lives in the repo.
 """
 import http.server
 import json
+import os
 import pathlib
 import ssl
 import sys
 import threading
 import uuid
 
+# Independent of stdin inheritance and server/handler progress.
+lifetime = min(120, max(1, int(sys.argv[3]))) if len(sys.argv) > 3 else 120
+watchdog = threading.Timer(lifetime, lambda: os._exit(124))
+watchdog.daemon = True
+watchdog.start()
 root = pathlib.Path(sys.argv[2])
 events = pathlib.Path(sys.argv[1] + ".events")
 event_lock = threading.Lock()
@@ -66,5 +72,9 @@ for _ in range(72):
 ready = pathlib.Path(sys.argv[1])
 ready.with_suffix(".tmp").write_text(json.dumps([s.server_port for s in servers]))
 ready.with_suffix(".tmp").replace(ready)
-# stdin EOF terminates the fixture, including its daemon threads.
-sys.stdin.buffer.read()
+# The owner writes this signal even on test failure. A watchdog also bounds
+# lifetime if the owner dies without cleanup or a handler becomes stuck.
+stop = pathlib.Path(sys.argv[1] + ".stop")
+while not stop.exists():
+    threading.Event().wait(0.05)
+watchdog.cancel()
