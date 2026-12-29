@@ -1,10 +1,12 @@
-#if Server && os(Windows) && compiler(>=6.4) && compiler(<6.5)
+#if Server && os(Windows) && compiler(<6.5)
 import Foundation
 import SwiftCross
 import Testing
 @testable import SwiftMCP
 
-@Suite("Windows webhook HTTPS retirement", .tags(.unit), .loopbackExclusive, .timeLimit(.minutes(3)))
+@Suite("Windows webhook HTTPS retirement", .tags(.unit), .loopbackExclusive, .timeLimit(.minutes(3)),
+       .enabled(if: ProcessInfo.processInfo.environment["SWIFTMCP_WEBHOOK_TLS"] != nil,
+                "Run by scripts/windows-webhook-https.ps1"))
 struct WebhookHTTPSRetirementTests {
     private final class Fixture {
         let process = Process()
@@ -84,6 +86,71 @@ struct WebhookHTTPSRetirementTests {
         let folder = try #require(ProcessInfo.processInfo.environment["SWIFTMCP_WEBHOOK_TLS"])
         let proof = "connections=\(connections.count), evicted=\(expectedClosed.count), retained=16"
         try Data(proof.utf8).write(to: URL(fileURLWithPath: folder).appendingPathComponent("completed.txt"))
+    }
+
+    @Test("Real 64-session pressure admits 96 head-only POSTs once and cancels unsent waiters")
+    func realSessionPressure() async throws {
+        let fixture = try Fixture()
+        defer { withExtendedLifetime(fixture) {} }
+        let folder = try #require(ProcessInfo.processInfo.environment["SWIFTMCP_WEBHOOK_TLS"])
+        let release = URL(fileURLWithPath: folder).appendingPathComponent("pressure.release")
+        try? FileManager.default.removeItem(at: release)
+        defer { try? Data().write(to: release) }
+        let ready = fixture.ready
+        try #require(await HTTPTransportTestHelpers.waitForCondition {
+            FileManager.default.fileExists(atPath: ready.path)
+        })
+        let ports = try JSONDecoder().decode([Int].self, from: Data(contentsOf: ready))
+        let pool = WebhookFoundationSession.originPool
+        let eventFile = fixture.events
+        let send: @Sendable (String, Int, TimeInterval) async throws -> MCPWebhookResponse = { token, number, timeout in
+            try await URLSessionWebhookTransport().post(
+                url: URL(string: "https://127.0.0.1:\(ports[number % 24])/held")!,
+                headers: [:], body: Data(token.utf8), timeout: timeout
+            )
+        }
+        let monitoring = Task {
+            while !Task.isCancelled {
+                #expect(pool.liveCount <= 64)
+                try? await Task.sleep(nanoseconds: 1_000_000)
+            }
+        }
+        defer { monitoring.cancel() }
+        let initialRetirements = pool.retirementCount
+        let first = (0..<64).map { number in Task { try await send("pressure-\(number)", number, 30) } }
+        defer { first.forEach { $0.cancel() } }
+        try #require(await HTTPTransportTestHelpers.waitForCondition {
+            Self.events(at: eventFile).filter { $0.event == "arrived" }.count == 64
+        })
+        #expect(pool.liveCount == 64)
+        #expect(pool.inFlightCount == 64)
+        try await cancelledPressureWaiters(send: send)
+        let next = (64..<96).map { number in Task { try await send("pressure-\(number)", number, 30) } }
+        defer { next.forEach { $0.cancel() } }
+        try #require(await HTTPTransportTestHelpers.waitForCondition { pool.admissionWaiterCount == 32 })
+        try Data().write(to: release)
+        for operation in first + next { #expect(try await operation.value.statusCode == 200) }
+        #expect(await HTTPTransportTestHelpers.waitForCondition { pool.inFlightCount == 0 })
+        #expect(await HTTPTransportTestHelpers.waitForCondition { pool.retirementCount > initialRetirements })
+        let arrivals = Self.events(at: eventFile).filter { $0.event == "arrived" }.map(\.token)
+        #expect(arrivals.count == 96)
+        #expect(Set(arrivals) == Set((0..<96).map { "pressure-\($0)" }))
+        try fixture.stop()
+        try Data("requests=96, peak=64, cancelled=unsent, expired=unsent".utf8)
+            .write(to: URL(fileURLWithPath: folder).appendingPathComponent("pressure-completed.txt"))
+    }
+
+    private func cancelledPressureWaiters(
+        send: @escaping @Sendable (String, Int, TimeInterval) async throws -> MCPWebhookResponse
+    ) async throws {
+        let pool = WebhookFoundationSession.originPool
+        let waiting = Task { try await send("cancelled", 0, 10) }
+        defer { waiting.cancel() }
+        try #require(await HTTPTransportTestHelpers.waitForCondition { pool.admissionWaiterCount == 1 })
+        waiting.cancel()
+        await #expect(throws: CancellationError.self) { try await waiting.value }
+        await #expect(throws: MCPWebhookAdmissionError.self) { try await send("expired", 0, 0.05) }
+        #expect(pool.admissionWaiterCount == 0)
     }
 
     private func retainedEcho(port: Int, token: String, events: URL) async throws -> String {

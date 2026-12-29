@@ -44,6 +44,10 @@ class Receiver(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        record("arrived", self.connection_id, body.decode("utf-8"))
+        if self.path == "/held":
+            while not (root / "pressure.release").exists():
+                threading.Event().wait(0.01)
         if self.path == "/silent":
             threading.Event().wait(10)
             self.close_connection = True

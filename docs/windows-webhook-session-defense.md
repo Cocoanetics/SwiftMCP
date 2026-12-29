@@ -1,6 +1,6 @@
 # Windows webhook origin sessions (#494)
 
-Windows Swift 6.4 builds bind each serial webhook URLSession to a normalized
+Windows Swift 6.1–6.4 builds bind each serial webhook URLSession to a normalized
 scheme, host and effective port. Paths, credentials, query strings and webhook
 secrets are not pool keys. Cookies, credential storage, caches, redirects,
 head-only delivery, bounded callback responses and the existing wall-clock
@@ -8,18 +8,22 @@ cancellation path remain unchanged. MCPWebhookTransport stays replaceable.
 There are no dependencies or changes to the Server trait boundary, MCP calls,
 #471's lost-reply handling or #474's server selector.
 
-At most 64 sessions are live, including busy and retiring sessions. Saturated
-admission waits cancellably for capacity within the original request deadline,
-before creating a URLSession task or sending any POST. A short bounded sleep
-checks capacity without spawning background work or retaining continuations.
-An idle session can retire to make room, but its slot stays occupied until the
-invalidation callback has returned. Expiration reports URLError.timedOut and
-cancellation reports CancellationError. This only retries local admission;
-it never retries a task or replays a POST. Once admitted, the response timer
-uses the same absolute deadline, so waiting never adds another timeout window.
-Normal completions retain at most 16 idle sessions, retiring the least recently
-used idle sessions to leave concurrency headroom. Busy sessions never retire.
-Origin binding is permanent; a replacement is a new session.
+At most 64 sessions are live, including busy and retiring sessions. Admission
+uses a FIFO continuation queue: no newly arriving request can bypass an older
+waiter or steal a slot whose retirement it requested. Cancellation and the
+original deadline remove waiters, without polling or replaying requests.
+A local deadline expiry throws MCPWebhookAdmissionError.capacityUnavailable,
+not a receiver timeout. Deliveries report only requests actually attempted and
+do not record a receiver failure or disable a subscription for local capacity.
+Callback verification reports local_capacity when no request could be admitted.
+
+The engine reserves capacity through MCPWebhookTransport.admitted before its
+final URL validation, activity recheck and signing. Custom transports retain
+their default behavior through the protocol's default implementation. An unused
+reservation returns its slot on release; once a task starts, only its final
+callback releases it. Preparation and response collection share the original
+deadline. Normal completions retain at most 16 idle sessions, retiring the least
+recently used idle sessions to leave concurrency headroom.
 
 The delegate queue is explicitly serial. Release is enqueued behind the final
 task callback, including cancellations, head-only and bounded-body completion.
@@ -28,8 +32,8 @@ session occupies its slot until an operation behind didBecomeInvalid removes
 it. A caller returning early does not free capacity. This is completion-driven
 idle retirement; there is no background timer or age-based expiration.
 
-The selector is deliberately limited to Windows Swift >=6.4 and <6.5, the
-repository's affected curl 8.9.1 toolchain line. Apple and other platforms keep
+The selector is deliberately limited to Windows Swift <6.5, the
+affected curl 8.9.1 toolchain lines. Apple and other platforms keep
 their existing transport behavior. Do not extend the selector by compiler
 version alone: newer curl versions have a separate pooled-TLS teardown abort
 (swift-corelibs-foundation #5203). The process-lifetime sessions elsewhere
@@ -117,3 +121,13 @@ not a measured crash-rate comparison or a claim of universal TLS safety.
 The workflow merged from #502 retains the Studio opt-in routing, Swift Testing
 framework guard, disabled index stores and XCTest discovery; the isolated HTTPS
 launcher uses those same flags. The combined head must pass CI again.
+
+The opt-in Windows HTTPS suite additionally fills the real pool with 64 held
+POSTs across 24 origins, verifies a cancelled and an expired waiter send nothing,
+then queues 32 more head-only POSTs. It checks all 96 unique arrivals, no replay,
+the 64 live-session bound, final callback drainage and retirement after head
+cancellation. A separate pressure-completed.txt marker is required by CI.
+Ordinary Windows swift test runs skip this suite unless the fixture environment
+is present. CI still requires both completion markers. The toolchain selector
+now covers Swift 6.1–6.4, matching SwiftCross's curl 8.9.1 matrix; CI evidence
+currently covers 6.4.2, not separate runs on 6.1–6.3.

@@ -98,6 +98,9 @@ try {
     $proof = Join-Path $folder 'completed.txt'
     if (-not (Test-Path $proof)) { throw 'Windows HTTPS test did not execute to completion' }
     Write-Host ('Windows pooled HTTPS evidence: ' + (Get-Content -Raw $proof))
+    $pressureProof = Join-Path $folder 'pressure-completed.txt'
+    if (-not (Test-Path $pressureProof)) { throw 'Windows real-session pressure test did not complete' }
+    Write-Host ('Windows webhook pressure evidence: ' + (Get-Content -Raw $pressureProof))
 } finally {
     Remove-Item Env:SSL_CERT_FILE -ErrorAction SilentlyContinue
     Remove-Item Env:SWIFTMCP_WEBHOOK_TLS -ErrorAction SilentlyContinue
