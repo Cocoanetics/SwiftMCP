@@ -3,7 +3,7 @@ import SwiftCross
 import Testing
 @testable import SwiftMCP
 
-@Suite("Userinfo recovery transport", .loopbackShared, .timeLimit(.minutes(1)))
+@Suite("Isolated userinfo transport", .loopbackShared, .timeLimit(.minutes(1)))
 struct UserInfoSafeReadTransportTests {
     private func request(port: Int) -> URLRequest {
         var request = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/userinfo")!)
@@ -32,12 +32,7 @@ struct UserInfoSafeReadTransportTests {
         #expect(server.acceptedConnections == 1)
     }
 
-    #if canImport(Darwin) || (os(Windows) && compiler(<6.5))
-    // Production selects recovery only on affected Windows builds. Darwin also
-    // delivers redirect callbacks before the body completes, so it can exercise
-    // this regression locally. FoundationNetworking on Linux buffers redirects
-    // before notifying the caller and cannot model that early progress signal.
-    @Test("Redirect headers forbid recovery while the body stalls", arguments: [false, true])
+    @Test("A stalled redirect is read once within the original deadline", arguments: [false, true])
     func stalledRedirect(exceedsDeadline: Bool) async throws {
         let requests = HTTPTransportBox(0)
         let bodies = HTTPTransportBox<[AsyncStream<Data>.Continuation]>([])
@@ -64,8 +59,8 @@ struct UserInfoSafeReadTransportTests {
         })
         try await server.start()
         do {
-            // A refused redirect is buffered by SwiftCross on affected Windows
-            // builds. Native Foundation may return it without waiting for its body.
+            // FoundationNetworking buffers redirects before notifying the caller.
+            // Hidden progress must never cause a second authenticated request.
             if exceedsDeadline {
                 let error = await #expect(throws: URLError.self) {
                     _ = try await UserInfoSafeRead.data(for: request(port: server.port), timeLimit: 4)
@@ -74,11 +69,7 @@ struct UserInfoSafeReadTransportTests {
             } else {
                 let (body, response) = try await UserInfoSafeRead.data(for: request(port: server.port), timeLimit: 4)
                 #expect((response as? HTTPURLResponse)?.statusCode == 302)
-                #if os(Windows) && compiler(<6.5)
                 #expect(body == Data("redirect".utf8))
-                #else
-                _ = body
-                #endif
             }
             #expect(requests.value == 1)
             #expect(followed.value == 0)
@@ -86,20 +77,39 @@ struct UserInfoSafeReadTransportTests {
         } catch { try? await server.stop(); throw error }
     }
 
-    #endif
+    @Test("A silent read expires once at the original deadline")
+    func silentDeadline() async throws {
+        let server = try KeepAliveTestServer(neverAnswers: true)
+        defer { server.stop() }
+        let error = await #expect(throws: URLError.self) {
+            _ = try await UserInfoSafeRead.data(for: request(port: server.port), timeLimit: 1)
+        }
+        #expect(error?.code == .timedOut)
+        #expect(server.acceptedConnections == 1)
+    }
 
-    @Test("Cancellation of a silent connection does not start recovery")
-    func cancelSilentConnection() async throws {
+    @Test("Cancellation of a silent connection never replays", arguments: [10.0, .infinity])
+    func cancelSilentConnection(limit: TimeInterval) async throws {
         let server = try KeepAliveTestServer(neverAnswers: true)
         defer { server.stop() }
         let request = request(port: server.port)
-        let work = Task { try await UserInfoSafeRead.data(for: request, timeLimit: 10) }
+        let work = Task { try await UserInfoSafeRead.data(for: request, timeLimit: limit) }
         defer { work.cancel() }
         let connected = await HTTPTransportTestHelpers.waitForCondition { server.acceptedConnections == 1 }
         try #require(connected)
         work.cancel()
         await #expect(throws: CancellationError.self) { _ = try await work.value }
         #expect(server.acceptedConnections == 1)
+
+        // The cancelled companion may still be retiring. A later call must
+        // establish its own connection instead of leasing that companion.
+        let next = Task { try await UserInfoSafeRead.data(for: request, timeLimit: limit) }
+        defer { next.cancel() }
+        let isolated = await HTTPTransportTestHelpers.waitForCondition { server.acceptedConnections == 2 }
+        try #require(isolated)
+        next.cancel()
+        await #expect(throws: CancellationError.self) { _ = try await next.value }
+        #expect(server.acceptedConnections == 2)
     }
 }
 #endif
