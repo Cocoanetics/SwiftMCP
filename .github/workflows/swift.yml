@@ -88,7 +88,8 @@ jobs:
   #    the client, these steps fail.
   #
   # 2. The full, default-traits package builds, and the whole suite runs,
-  #    server tests included (#429).
+  #    server tests included (#429). It uses a patched swift-nio until a release
+  #    has the fix for the crash of #468; see docs/windows-swift-nio.md.
   build-windows:
     runs-on: windows-latest
     timeout-minutes: 45
@@ -133,14 +134,22 @@ jobs:
         run: swift build --build-system swiftbuild --target SwiftMCP --traits Client
       - name: Test — non-server suite (Client + OpenAPI, no swift-nio)
         run: swift test --build-system swiftbuild --traits "Client,OpenAPI"
+      # Both steps fail if swift-nio resolves to anything but the patched commit.
+      # The second one checks what the build used, before the tests rely on it.
+      - name: Use the swift-nio with the WSAPoll fix
+        run: python scripts/use-patched-swift-nio.py
       - name: Build — full (default traits, with swift-nio)
         run: swift build --build-system swiftbuild --build-tests -v
+      - name: Verify the swift-nio that was built
+        run: python scripts/use-patched-swift-nio.py --verify
       # At most 32 test cases at a time, as on Android. Swift Testing would start all
       # of them at once: more than 1,100, most with a server of their own. On this
       # machine's four cores some requests to them then got no answer for a minute.
       - name: Test — full (default traits)
         env:
           SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH: "32"
+          # Verified above, so stopUnderConnectionChurn can run.
+          SWIFTMCP_PATCHED_SWIFT_NIO: "1"
         run: swift test --build-system swiftbuild -v --skip-build --skip WebhookHTTPSRetirementTests
       - name: Test — isolated Windows pooled HTTPS retirement
         timeout-minutes: 6
