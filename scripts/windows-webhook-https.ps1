@@ -45,6 +45,13 @@ if ($Cleanup) { Clear-FixtureTrust; exit 0 }
 if (Test-Path $folder) { throw 'Fixture directory already exists' }
 New-Item -ItemType Directory $folder | Out-Null
 try {
+    # Resolve before changing trust; the Swift child must not rely on Windows
+    # environment-key casing or Foundation executable-permission heuristics.
+    $env:SWIFTMCP_WEBHOOK_PYTHON = (Get-Command python.exe -CommandType Application).Source
+    if (-not [System.IO.Path]::IsPathFullyQualified($env:SWIFTMCP_WEBHOOK_PYTHON)) {
+        throw 'Fixture Python path is not absolute'
+    }
+    Write-Host ('Webhook HTTPS phase: Python resolved to ' + $env:SWIFTMCP_WEBHOOK_PYTHON)
     # Fresh non-CA leaf/key, valid for one day, outside the source tree. No
     # committed signing key and no reusable trust shared between jobs.
     Write-Host 'Webhook HTTPS phase: generate ephemeral loopback certificate'
@@ -82,5 +89,6 @@ try {
 } finally {
     Remove-Item Env:SSL_CERT_FILE -ErrorAction SilentlyContinue
     Remove-Item Env:SWIFTMCP_WEBHOOK_TLS -ErrorAction SilentlyContinue
+    Remove-Item Env:SWIFTMCP_WEBHOOK_PYTHON -ErrorAction SilentlyContinue
     Clear-FixtureTrust
 }

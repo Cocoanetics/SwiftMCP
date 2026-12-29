@@ -22,9 +22,9 @@ struct WebhookHTTPSRetirementTests {
             let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
                 .appendingPathComponent("Fixtures/WebhookHTTPS")
             let trust = try #require(ProcessInfo.processInfo.environment["SWIFTMCP_WEBHOOK_TLS"])
-            process.executableURL = try #require(ProcessInfo.processInfo.environment["PATH"]?
-                .components(separatedBy: ";").map { URL(fileURLWithPath: $0).appendingPathComponent("python.exe") }
-                .first { FileManager.default.isExecutableFile(atPath: $0.path) })
+            let python = try #require(ProcessInfo.processInfo.environment["SWIFTMCP_WEBHOOK_PYTHON"])
+            try #require(!python.isEmpty && FileManager.default.fileExists(atPath: python))
+            process.executableURL = URL(fileURLWithPath: python)
             process.arguments = [root.appendingPathComponent("receiver.py").path, ready.path, trust]
             process.standardInput = FileHandle.nullDevice
             process.standardOutput = FileHandle.nullDevice
