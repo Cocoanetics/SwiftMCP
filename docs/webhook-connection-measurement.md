@@ -209,7 +209,7 @@ not establish a lost reply (#471). Zero crashes does not establish safety or
 contradict the curl-only early-close result. The log's `warning:` matches were
 verbose manifest compiler-command echoes, with no source diagnostic identified.
 
-The current diagnostic runs the planned fallback: **eight origins,
+At `7c25a32` the diagnostic ran the planned fallback: **eight origins,
 bounded-body responses only, 90 independent Windows processes**, still 60 rounds
 of ten concurrent POSTs (600 requests per process), immediate replies, no retries,
 a 4096-byte response limit, one-second request deadlines, and 45-second process
@@ -254,11 +254,40 @@ per-process result, body-results report and timeout event, and the summary.
   `unfinishedRedirectDeadline()` expected the server to have sent something within
   its 0.5 s limit. This branch doesn't change that test. Its cause is not known.
 
-TLS, HTTP/2 and real HTTPS receivers remain unmeasured. No production candidate
-or retirement stress is included. With no crash in 120 processes, a mitigation
-would be prevention; these figures can't show that it reduces crashes. Whether to
-build one is a maintainer decision. This PR must not merge or close #465, and
+Both samples are plain HTTP. No production candidate or retirement stress is
+included. With no crash in 120 processes, a mitigation would be prevention; these
+figures can't show that it reduces crashes. On 29 December 2026 the maintainer
+decided to **measure HTTPS first**. This PR must not merge or close #465, and
 auto-merge stays off.
+
+### HTTPS measurement (no result yet)
+
+The diagnostic now repeats both workloads over HTTPS, with the unchanged transport:
+90 processes with eight receivers and bounded bodies, then 30 with seven receivers
+and mixed responses. Request count, order and all time limits stay the same.
+
+- **TLS on the client:** Swift 6.4.2 builds curl for Windows with Schannel and
+  without HTTP/2 (`utils/build.ps1`), so HTTP/2 can't occur there.
+- **Receivers:** [webhook-tls-receivers.py](diagnostics/webhook-tls-receivers.py),
+  one Python process per measured process. swift-nio-ssl has no Windows support.
+  They answer immediately, frame requests completely, keep surplus bytes and
+  ignore `Connection: close`, like the plain ones. They also count handshakes,
+  failed handshakes, resumed sessions and TLS versions.
+- **Trust:** a throwaway CA, made for each run, whose certificate for 127.0.0.1
+  names a revocation list served on loopback, because Schannel checks revocation.
+  The CA is added to the machine's trusted roots only on GitHub-hosted Windows
+  runners, and removed afterwards. Certificate checks are not switched off.
+- **Gate:** one request through the real transport must succeed first. Otherwise
+  the test fails without a measurement.
+- **Budget:** 14 minutes for both settings, because the job ends after 45. A
+  setting that runs out of time fails the test and counts as incomplete.
+- **Difference to the plain samples:** the receivers run in a process of their own
+  instead of the measured one, besides TLS itself. So a different result can't be
+  put down to TLS alone.
+- **macOS** runs one plain-HTTP process per setting as a smoke check, because it
+  doesn't trust the CA. The Windows trust path is first exercised in CI.
+
+Loopback receivers don't cover real certificates, networks or public servers.
 
 ## Reproduction
 
