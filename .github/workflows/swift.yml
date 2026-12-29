@@ -143,9 +143,11 @@ jobs:
           SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH: "32"
         run: swift test --build-system swiftbuild -v --skip-build --skip WebhookHTTPSRetirementTests
       - name: Test — isolated Windows pooled HTTPS retirement
+        timeout-minutes: 6
         shell: pwsh
         run: ./scripts/windows-webhook-https.ps1
       - name: Remove ephemeral webhook trust after failure or cancellation
+        timeout-minutes: 2
         if: always() && runner.environment == 'github-hosted'
         shell: pwsh
         run: ./scripts/windows-webhook-https.ps1 -Cleanup

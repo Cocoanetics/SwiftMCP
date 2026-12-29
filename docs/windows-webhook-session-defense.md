@@ -59,7 +59,7 @@ whose retirement is being measured.
 No certificates or keys are committed. The dedicated launcher rejects every
 runner except disposable GitHub-hosted runners before mutating trust. It creates
 a random one-day, non-CA loopback certificate/key under RUNNER_TEMP, records its
-thumbprint before adding current-user trust, and exports SSL_CERT_FILE only to
+thumbprint before adding disposable-machine trust, and exports SSL_CERT_FILE only to
 the dedicated test process and its fixture child. Cleanup runs both in finally
 and in a separate always() workflow step on failure/cancellation; disposable
 host teardown covers forced job termination where no further step can run.
@@ -95,3 +95,13 @@ launcher enforces a four-minute process deadline and records the owned Swift
 process identity so finally/always cleanup can terminate its process tree before
 removing trust and private fixture files. A successful zero-test invocation or
 watchdog exit cannot produce accepted completion evidence.
+
+Trust import uses the hosted-only, noninteractive certutil machine-store path
+previously exercised by #482. It never uses the current-user X509Store.Add path
+that can display an interactive confirmation. Import/removal commands have a
+30-second process bound and remove only the recorded thumbprint. Phase messages
+distinguish certificate generation, trust import, test launch, marker validation
+and cleanup. The entire isolated workflow step has a six-minute hard timeout,
+including pre-test setup; the independent always() cleanup step has two minutes.
+These changes affect only a disposable GitHub-hosted Windows job, never an
+operator's trust store. TLS certificate verification remains enabled.
