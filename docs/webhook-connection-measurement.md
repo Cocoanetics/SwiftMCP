@@ -260,7 +260,7 @@ figures can't show that it reduces crashes. On 29 December 2026 the maintainer
 decided to **measure HTTPS first**. This PR must not merge or close #465, and
 auto-merge stays off.
 
-### HTTPS measurement (no result yet)
+### HTTPS measurement
 
 The diagnostic now repeats both workloads over HTTPS, with the unchanged transport:
 90 processes with eight receivers and bounded bodies, then 30 with seven receivers
@@ -285,9 +285,53 @@ and mixed responses. Request count, order and all time limits stay the same.
   instead of the measured one, besides TLS itself. So a different result can't be
   put down to TLS alone.
 - **macOS** runs one plain-HTTP process per setting as a smoke check, because it
-  doesn't trust the CA. The Windows trust path is first exercised in CI.
+  doesn't trust the CA. The Windows trust gate passed in the job below.
 
 Loopback receivers don't cover real certificates, networks or public servers.
+
+### Completed HTTPS result and disposition
+
+The [HTTPS Windows job](https://github.com/Cocoanetics/SwiftMCP/actions/runs/52422802131/job/162162704277)
+tested head **e58a7765604370aa61d0dd785559f9216a288f08**, Actions merge ref
+**34648321f6aa1554bc26b4c4b817cee7c10959a5**, on image **win25-vs2026 /
+20261213.340.1**. The unchanged transport completed **120 clean processes and
+72,000 successful requests**, with every request recorded by its receiver.
+[Retained log extracts](diagnostics/webhook-windows-https.txt) include all 120
+body reports and process outcomes, both summaries, and trust/authority results.
+
+| HTTPS outcome | Eight origins, bounded | Seven origins, mixed |
+| --- | ---: | ---: |
+| Independent processes / clean exits | 90 / 90 | 30 / 30 |
+| Dispatch traps | 0 | 0 |
+| Process deadlines / incomplete reports / other abnormal exits | 0 / 0 / 0 | 0 / 0 / 0 |
+| Successful responses / attempts / receiver requests | 54,000 / 54,000 / 54,000 | 18,000 / 18,000 / 18,000 |
+| Request timeouts (-1001) / other request errors | 0 / 0 | 0 / 0 |
+| Handshakes / TLS 1.3 handshakes | 41,545 / 41,545 | 12,676 / 12,676 |
+| Handshake errors / resumed sessions / TLS 1.2 handshakes | 0 / 0 / 0 | 0 / 0 / 0 |
+
+The trust gate separately completed one request, with one TLS 1.3 handshake, and
+the authority recorded one revocation-list fetch. Certificate checks stayed on.
+The measured workload totals above exclude the trust request. The overall job
+was red because an unchanged HTTP event-stream test failed while waiting for
+cleanup (`MCPEventsRoundTripTests.swift:283`); **#486** owns that failure. No
+ordinary test was skipped or changed to obtain this measurement.
+
+Observed crash and request-timeout rates are zero in these HTTPS samples. This
+does not establish universal safety or a mitigation's benefit. TLS 1.2, session
+resumption, HTTP/2, public certificates, real networks, arbitrary receivers and
+session-retirement stress remain unmeasured. HTTP and HTTPS also differ in
+receiver process placement, so their results cannot isolate the effect of TLS.
+
+The answered supervisor decision is **upstream report text for maintainer review**.
+The [draft retained here](windows-foundationnetworking-upstream-report.md), also
+[posted on #465](https://github.com/Cocoanetics/SwiftMCP/issues/465#issuecomment-8170884043),
+separates historical crash samples and the instrumented socket trace from these
+negative webhook results. Its Foundation-only reduction has local macOS smoke
+checks, but has not been compiled or run on Windows; no historical crash rate is
+attributed to it. A maintainer decides about posting upstream. No upstream post,
+production mitigation or merge has been made; **#465 stays open and #482 remains
+non-merging with auto-merge off**. Lost replies remain separate in #471. No new
+scope decision is requested.
 
 ## Reproduction
 

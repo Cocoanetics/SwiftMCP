@@ -1,0 +1,495 @@
+Source: https://github.com/Cocoanetics/SwiftMCP/actions/runs/52422802131/job/162162704277
+PR head: e58a7765604370aa61d0dd785559f9216a288f08
+Search: W465 (BODY_RESULTS|SUMMARY|process=|trust|authority|environment)
+All 248 matching log lines, with original line numbers. No truncation reported.
+The separate ordinary-test failure is tracked in #486.
+
+19472: 2026-12-29T01:38:33.8530435Z W465 environment GITHUB_SHA=34648321f6aa1554bc26b4c4b817cee7c10959a5
+19473: 2026-12-29T01:38:33.8564947Z W465 environment ImageOS=win25-vs2026
+19474: 2026-12-29T01:38:33.8567239Z W465 environment ImageVersion=20261213.340.1
+19475: 2026-12-29T01:38:33.8568585Z W465 environment GITHUB_RUN_ID=52422802131
+--
+19477: 2026-12-29T01:38:33.8575024Z W465 trust status=200 receiver: STATS requests=1 opened=1 active=1 handshakes=1 handshakeErrors=0 resumed=0 tls12=0 tls13=1
+--
+19550: 2026-12-29T01:38:33.8633684Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=467 active=40 handshakes=467 handshakeErrors=0 resumed=0 tls12=0 tls13=467
+--
+19559: 2026-12-29T01:38:33.8640158Z W465 process=0 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+19632: 2026-12-29T01:38:33.8689138Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=460 active=40 handshakes=460 handshakeErrors=0 resumed=0 tls12=0 tls13=460
+--
+19641: 2026-12-29T01:38:33.8694791Z W465 process=1 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+19714: 2026-12-29T01:38:33.8743102Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=464 active=40 handshakes=464 handshakeErrors=0 resumed=0 tls12=0 tls13=464
+--
+19723: 2026-12-29T01:38:33.8748748Z W465 process=2 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+19796: 2026-12-29T01:38:33.8790037Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=461 active=40 handshakes=461 handshakeErrors=0 resumed=0 tls12=0 tls13=461
+--
+19805: 2026-12-29T01:38:33.8795092Z W465 process=3 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+19878: 2026-12-29T01:38:33.8840610Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=454 active=40 handshakes=454 handshakeErrors=0 resumed=0 tls12=0 tls13=454
+--
+19887: 2026-12-29T01:38:33.8846392Z W465 process=4 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+19960: 2026-12-29T01:38:33.8894045Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=444 active=40 handshakes=444 handshakeErrors=0 resumed=0 tls12=0 tls13=444
+--
+19969: 2026-12-29T01:38:33.8899587Z W465 process=5 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+20042: 2026-12-29T01:38:33.8999271Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=445 active=40 handshakes=445 handshakeErrors=0 resumed=0 tls12=0 tls13=445
+--
+20051: 2026-12-29T01:38:33.9004918Z W465 process=6 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+20124: 2026-12-29T01:38:33.9046026Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=453 active=40 handshakes=453 handshakeErrors=0 resumed=0 tls12=0 tls13=453
+--
+20133: 2026-12-29T01:38:33.9051593Z W465 process=7 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+20206: 2026-12-29T01:38:33.9093161Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=435 active=40 handshakes=435 handshakeErrors=0 resumed=0 tls12=0 tls13=435
+--
+20215: 2026-12-29T01:38:33.9098151Z W465 process=8 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+20288: 2026-12-29T01:38:33.9138206Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=446 active=40 handshakes=446 handshakeErrors=0 resumed=0 tls12=0 tls13=446
+--
+20297: 2026-12-29T01:38:33.9143268Z W465 process=9 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+20370: 2026-12-29T01:38:33.9183501Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=474 active=40 handshakes=474 handshakeErrors=0 resumed=0 tls12=0 tls13=474
+--
+20379: 2026-12-29T01:38:33.9188549Z W465 process=10 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+20452: 2026-12-29T01:38:33.9229037Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=447 active=40 handshakes=447 handshakeErrors=0 resumed=0 tls12=0 tls13=447
+--
+20461: 2026-12-29T01:38:33.9234008Z W465 process=11 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+20534: 2026-12-29T01:38:33.9274509Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=475 active=40 handshakes=475 handshakeErrors=0 resumed=0 tls12=0 tls13=475
+--
+20543: 2026-12-29T01:38:33.9279918Z W465 process=12 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+20616: 2026-12-29T01:38:33.9320763Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=451 active=40 handshakes=451 handshakeErrors=0 resumed=0 tls12=0 tls13=451
+--
+20625: 2026-12-29T01:38:33.9322967Z W465 process=13 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+20698: 2026-12-29T01:38:33.9339414Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=471 active=40 handshakes=471 handshakeErrors=0 resumed=0 tls12=0 tls13=471
+--
+20707: 2026-12-29T01:38:33.9341513Z W465 process=14 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+20780: 2026-12-29T01:38:33.9355351Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=468 active=40 handshakes=468 handshakeErrors=0 resumed=0 tls12=0 tls13=468
+--
+20789: 2026-12-29T01:38:33.9357151Z W465 process=15 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+20862: 2026-12-29T01:38:33.9378167Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=480 active=40 handshakes=480 handshakeErrors=0 resumed=0 tls12=0 tls13=480
+--
+20871: 2026-12-29T01:38:33.9379451Z W465 process=16 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+20944: 2026-12-29T01:38:33.9389204Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=470 active=40 handshakes=470 handshakeErrors=0 resumed=0 tls12=0 tls13=470
+--
+20953: 2026-12-29T01:38:33.9390514Z W465 process=17 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+21026: 2026-12-29T01:38:33.9399987Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=477 active=40 handshakes=477 handshakeErrors=0 resumed=0 tls12=0 tls13=477
+--
+21035: 2026-12-29T01:38:33.9401373Z W465 process=18 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+21108: 2026-12-29T01:38:33.9410140Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=478 active=40 handshakes=478 handshakeErrors=0 resumed=0 tls12=0 tls13=478
+--
+21117: 2026-12-29T01:38:33.9411320Z W465 process=19 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+21190: 2026-12-29T01:38:33.9420613Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=478 active=40 handshakes=478 handshakeErrors=0 resumed=0 tls12=0 tls13=478
+--
+21199: 2026-12-29T01:38:33.9421868Z W465 process=20 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+21272: 2026-12-29T01:38:33.9430558Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=459 active=40 handshakes=459 handshakeErrors=0 resumed=0 tls12=0 tls13=459
+--
+21281: 2026-12-29T01:38:33.9431719Z W465 process=21 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+21354: 2026-12-29T01:38:33.9442345Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=481 active=40 handshakes=481 handshakeErrors=0 resumed=0 tls12=0 tls13=481
+--
+21363: 2026-12-29T01:38:33.9443672Z W465 process=22 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+21436: 2026-12-29T01:38:33.9452403Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=475 active=40 handshakes=475 handshakeErrors=0 resumed=0 tls12=0 tls13=475
+--
+21445: 2026-12-29T01:38:33.9453693Z W465 process=23 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+21518: 2026-12-29T01:38:33.9463023Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=478 active=40 handshakes=478 handshakeErrors=0 resumed=0 tls12=0 tls13=478
+--
+21527: 2026-12-29T01:38:33.9464226Z W465 process=24 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+21600: 2026-12-29T01:38:33.9472950Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=471 active=40 handshakes=471 handshakeErrors=0 resumed=0 tls12=0 tls13=471
+--
+21609: 2026-12-29T01:38:33.9474180Z W465 process=25 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+21682: 2026-12-29T01:38:33.9483282Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=446 active=40 handshakes=446 handshakeErrors=0 resumed=0 tls12=0 tls13=446
+--
+21691: 2026-12-29T01:38:33.9484468Z W465 process=26 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+21764: 2026-12-29T01:38:33.9493233Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=453 active=40 handshakes=453 handshakeErrors=0 resumed=0 tls12=0 tls13=453
+--
+21773: 2026-12-29T01:38:33.9494403Z W465 process=27 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+21846: 2026-12-29T01:38:33.9503986Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=464 active=40 handshakes=464 handshakeErrors=0 resumed=0 tls12=0 tls13=464
+--
+21855: 2026-12-29T01:38:33.9505306Z W465 process=28 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+21928: 2026-12-29T01:38:33.9514085Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=454 active=40 handshakes=454 handshakeErrors=0 resumed=0 tls12=0 tls13=454
+--
+21937: 2026-12-29T01:38:33.9515291Z W465 process=29 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+22010: 2026-12-29T01:38:33.9524534Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=464 active=40 handshakes=464 handshakeErrors=0 resumed=0 tls12=0 tls13=464
+--
+22019: 2026-12-29T01:38:33.9525780Z W465 process=30 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+22092: 2026-12-29T01:38:33.9534477Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=470 active=40 handshakes=470 handshakeErrors=0 resumed=0 tls12=0 tls13=470
+--
+22101: 2026-12-29T01:38:33.9535631Z W465 process=31 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+22174: 2026-12-29T01:38:33.9545313Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=439 active=40 handshakes=439 handshakeErrors=0 resumed=0 tls12=0 tls13=439
+--
+22183: 2026-12-29T01:38:33.9546514Z W465 process=32 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+22256: 2026-12-29T01:38:33.9580454Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=435 active=40 handshakes=435 handshakeErrors=0 resumed=0 tls12=0 tls13=435
+--
+22265: 2026-12-29T01:38:33.9582787Z W465 process=33 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+22338: 2026-12-29T01:38:33.9592274Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=457 active=40 handshakes=457 handshakeErrors=0 resumed=0 tls12=0 tls13=457
+--
+22347: 2026-12-29T01:38:33.9593635Z W465 process=34 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+22420: 2026-12-29T01:38:33.9603629Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=449 active=40 handshakes=449 handshakeErrors=0 resumed=0 tls12=0 tls13=449
+--
+22429: 2026-12-29T01:38:33.9604886Z W465 process=35 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+22502: 2026-12-29T01:38:33.9613561Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=460 active=40 handshakes=460 handshakeErrors=0 resumed=0 tls12=0 tls13=460
+--
+22511: 2026-12-29T01:38:33.9614984Z W465 process=36 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+22584: 2026-12-29T01:38:33.9624042Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=465 active=40 handshakes=465 handshakeErrors=0 resumed=0 tls12=0 tls13=465
+--
+22593: 2026-12-29T01:38:33.9625246Z W465 process=37 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+22666: 2026-12-29T01:38:33.9634480Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=462 active=40 handshakes=462 handshakeErrors=0 resumed=0 tls12=0 tls13=462
+--
+22675: 2026-12-29T01:38:33.9635795Z W465 process=38 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+22748: 2026-12-29T01:38:33.9645186Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=443 active=40 handshakes=443 handshakeErrors=0 resumed=0 tls12=0 tls13=443
+--
+22757: 2026-12-29T01:38:33.9646490Z W465 process=39 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+22830: 2026-12-29T01:38:33.9655485Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=474 active=40 handshakes=474 handshakeErrors=0 resumed=0 tls12=0 tls13=474
+--
+22839: 2026-12-29T01:38:33.9656665Z W465 process=40 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+22912: 2026-12-29T01:38:33.9665632Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=450 active=40 handshakes=450 handshakeErrors=0 resumed=0 tls12=0 tls13=450
+--
+22921: 2026-12-29T01:38:33.9666818Z W465 process=41 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+22994: 2026-12-29T01:38:33.9675734Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=471 active=40 handshakes=471 handshakeErrors=0 resumed=0 tls12=0 tls13=471
+--
+23003: 2026-12-29T01:38:33.9676971Z W465 process=42 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+23076: 2026-12-29T01:38:33.9685871Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=451 active=40 handshakes=451 handshakeErrors=0 resumed=0 tls12=0 tls13=451
+--
+23085: 2026-12-29T01:38:33.9687034Z W465 process=43 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+23158: 2026-12-29T01:38:33.9696721Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=468 active=40 handshakes=468 handshakeErrors=0 resumed=0 tls12=0 tls13=468
+--
+23167: 2026-12-29T01:38:33.9698073Z W465 process=44 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+23240: 2026-12-29T01:38:33.9706941Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=466 active=40 handshakes=466 handshakeErrors=0 resumed=0 tls12=0 tls13=466
+--
+23249: 2026-12-29T01:38:33.9708130Z W465 process=45 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+23322: 2026-12-29T01:38:33.9720306Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=453 active=40 handshakes=453 handshakeErrors=0 resumed=0 tls12=0 tls13=453
+--
+23331: 2026-12-29T01:38:33.9721736Z W465 process=46 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+23404: 2026-12-29T01:38:33.9733539Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=474 active=40 handshakes=474 handshakeErrors=0 resumed=0 tls12=0 tls13=474
+--
+23413: 2026-12-29T01:38:33.9735400Z W465 process=47 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+23486: 2026-12-29T01:38:33.9747540Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=479 active=40 handshakes=479 handshakeErrors=0 resumed=0 tls12=0 tls13=479
+--
+23495: 2026-12-29T01:38:33.9749209Z W465 process=48 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+23568: 2026-12-29T01:38:33.9762824Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=462 active=40 handshakes=462 handshakeErrors=0 resumed=0 tls12=0 tls13=462
+--
+23577: 2026-12-29T01:38:33.9764372Z W465 process=49 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+23650: 2026-12-29T01:38:33.9791514Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=445 active=40 handshakes=445 handshakeErrors=0 resumed=0 tls12=0 tls13=445
+--
+23659: 2026-12-29T01:38:33.9794162Z W465 process=50 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+23732: 2026-12-29T01:38:33.9918424Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=450 active=40 handshakes=450 handshakeErrors=0 resumed=0 tls12=0 tls13=450
+--
+23741: 2026-12-29T01:38:33.9919738Z W465 process=51 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+23814: 2026-12-29T01:38:33.9929333Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=468 active=40 handshakes=468 handshakeErrors=0 resumed=0 tls12=0 tls13=468
+--
+23823: 2026-12-29T01:38:33.9931271Z W465 process=52 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+23896: 2026-12-29T01:38:33.9946992Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=463 active=40 handshakes=463 handshakeErrors=0 resumed=0 tls12=0 tls13=463
+--
+23905: 2026-12-29T01:38:33.9948850Z W465 process=53 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+23978: 2026-12-29T01:38:33.9959459Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=476 active=40 handshakes=476 handshakeErrors=0 resumed=0 tls12=0 tls13=476
+--
+23987: 2026-12-29T01:38:33.9960722Z W465 process=54 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+24060: 2026-12-29T01:38:33.9969423Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=440 active=40 handshakes=440 handshakeErrors=0 resumed=0 tls12=0 tls13=440
+--
+24069: 2026-12-29T01:38:33.9970713Z W465 process=55 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+24142: 2026-12-29T01:38:33.9980000Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=467 active=40 handshakes=467 handshakeErrors=0 resumed=0 tls12=0 tls13=467
+--
+24151: 2026-12-29T01:38:33.9981196Z W465 process=56 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+24224: 2026-12-29T01:38:33.9990067Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=454 active=40 handshakes=454 handshakeErrors=0 resumed=0 tls12=0 tls13=454
+--
+24233: 2026-12-29T01:38:33.9991356Z W465 process=57 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+24306: 2026-12-29T01:38:34.0000950Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=458 active=40 handshakes=458 handshakeErrors=0 resumed=0 tls12=0 tls13=458
+--
+24315: 2026-12-29T01:38:34.0002189Z W465 process=58 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+24388: 2026-12-29T01:38:34.0011574Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=450 active=40 handshakes=450 handshakeErrors=0 resumed=0 tls12=0 tls13=450
+--
+24397: 2026-12-29T01:38:34.0013204Z W465 process=59 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+24470: 2026-12-29T01:38:34.0021954Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=446 active=40 handshakes=446 handshakeErrors=0 resumed=0 tls12=0 tls13=446
+--
+24479: 2026-12-29T01:38:34.0023232Z W465 process=60 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+24552: 2026-12-29T01:38:34.0032062Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=463 active=40 handshakes=463 handshakeErrors=0 resumed=0 tls12=0 tls13=463
+--
+24561: 2026-12-29T01:38:34.0033595Z W465 process=61 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+24634: 2026-12-29T01:38:34.0042462Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=475 active=40 handshakes=475 handshakeErrors=0 resumed=0 tls12=0 tls13=475
+--
+24643: 2026-12-29T01:38:34.0043764Z W465 process=62 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+24716: 2026-12-29T01:38:34.0052591Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=461 active=40 handshakes=461 handshakeErrors=0 resumed=0 tls12=0 tls13=461
+--
+24725: 2026-12-29T01:38:34.0054208Z W465 process=63 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+24798: 2026-12-29T01:38:34.0063721Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=464 active=40 handshakes=464 handshakeErrors=0 resumed=0 tls12=0 tls13=464
+--
+24807: 2026-12-29T01:38:34.0064942Z W465 process=64 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+24880: 2026-12-29T01:38:34.0074644Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=471 active=40 handshakes=471 handshakeErrors=0 resumed=0 tls12=0 tls13=471
+--
+24889: 2026-12-29T01:38:34.0075927Z W465 process=65 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+24962: 2026-12-29T01:38:34.0084736Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=487 active=40 handshakes=487 handshakeErrors=0 resumed=0 tls12=0 tls13=487
+--
+24971: 2026-12-29T01:38:34.0085907Z W465 process=66 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+25044: 2026-12-29T01:38:34.0099341Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=463 active=40 handshakes=463 handshakeErrors=0 resumed=0 tls12=0 tls13=463
+--
+25053: 2026-12-29T01:38:34.0100670Z W465 process=67 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+25126: 2026-12-29T01:38:34.0109444Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=466 active=40 handshakes=466 handshakeErrors=0 resumed=0 tls12=0 tls13=466
+--
+25135: 2026-12-29T01:38:34.0110773Z W465 process=68 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+25208: 2026-12-29T01:38:34.0120115Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=474 active=40 handshakes=474 handshakeErrors=0 resumed=0 tls12=0 tls13=474
+--
+25217: 2026-12-29T01:38:34.0121313Z W465 process=69 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+25290: 2026-12-29T01:38:34.0130069Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=452 active=40 handshakes=452 handshakeErrors=0 resumed=0 tls12=0 tls13=452
+--
+25299: 2026-12-29T01:38:34.0131577Z W465 process=70 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+25372: 2026-12-29T01:38:34.0140377Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=458 active=40 handshakes=458 handshakeErrors=0 resumed=0 tls12=0 tls13=458
+--
+25381: 2026-12-29T01:38:34.0141546Z W465 process=71 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+25454: 2026-12-29T01:38:34.0150630Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=465 active=40 handshakes=465 handshakeErrors=0 resumed=0 tls12=0 tls13=465
+--
+25463: 2026-12-29T01:38:34.0152341Z W465 process=72 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+25536: 2026-12-29T01:38:34.0161802Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=471 active=40 handshakes=471 handshakeErrors=0 resumed=0 tls12=0 tls13=471
+--
+25545: 2026-12-29T01:38:34.0163293Z W465 process=73 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+25618: 2026-12-29T01:38:34.0172611Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=448 active=40 handshakes=448 handshakeErrors=0 resumed=0 tls12=0 tls13=448
+--
+25627: 2026-12-29T01:38:34.0173940Z W465 process=74 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+25700: 2026-12-29T01:38:34.0183363Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=462 active=40 handshakes=462 handshakeErrors=0 resumed=0 tls12=0 tls13=462
+--
+25709: 2026-12-29T01:38:34.0184675Z W465 process=75 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+25782: 2026-12-29T01:38:34.0194047Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=469 active=40 handshakes=469 handshakeErrors=0 resumed=0 tls12=0 tls13=469
+--
+25791: 2026-12-29T01:38:34.0195283Z W465 process=76 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+25864: 2026-12-29T01:38:34.0204212Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=448 active=40 handshakes=448 handshakeErrors=0 resumed=0 tls12=0 tls13=448
+--
+25873: 2026-12-29T01:38:34.0205437Z W465 process=77 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+25946: 2026-12-29T01:38:34.0214971Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=471 active=40 handshakes=471 handshakeErrors=0 resumed=0 tls12=0 tls13=471
+--
+25955: 2026-12-29T01:38:34.0216327Z W465 process=78 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+26028: 2026-12-29T01:38:34.0225510Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=472 active=40 handshakes=472 handshakeErrors=0 resumed=0 tls12=0 tls13=472
+--
+26037: 2026-12-29T01:38:34.0226768Z W465 process=79 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+26110: 2026-12-29T01:38:34.0236428Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=456 active=40 handshakes=456 handshakeErrors=0 resumed=0 tls12=0 tls13=456
+--
+26119: 2026-12-29T01:38:34.0237680Z W465 process=80 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+26192: 2026-12-29T01:38:34.0248914Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=478 active=40 handshakes=478 handshakeErrors=0 resumed=0 tls12=0 tls13=478
+--
+26201: 2026-12-29T01:38:34.0251526Z W465 process=81 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+26274: 2026-12-29T01:38:34.0267910Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=457 active=40 handshakes=457 handshakeErrors=0 resumed=0 tls12=0 tls13=457
+--
+26283: 2026-12-29T01:38:34.0270086Z W465 process=82 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+26356: 2026-12-29T01:38:34.0286537Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=466 active=40 handshakes=466 handshakeErrors=0 resumed=0 tls12=0 tls13=466
+--
+26365: 2026-12-29T01:38:34.0288735Z W465 process=83 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+26438: 2026-12-29T01:38:34.0311709Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=462 active=40 handshakes=462 handshakeErrors=0 resumed=0 tls12=0 tls13=462
+--
+26447: 2026-12-29T01:38:34.0313617Z W465 process=84 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+26520: 2026-12-29T01:38:34.0324424Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=444 active=40 handshakes=444 handshakeErrors=0 resumed=0 tls12=0 tls13=444
+--
+26529: 2026-12-29T01:38:34.0325803Z W465 process=85 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+26602: 2026-12-29T01:38:34.0335467Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=466 active=40 handshakes=466 handshakeErrors=0 resumed=0 tls12=0 tls13=466
+--
+26611: 2026-12-29T01:38:34.0336732Z W465 process=86 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+26684: 2026-12-29T01:38:34.0345411Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=460 active=40 handshakes=460 handshakeErrors=0 resumed=0 tls12=0 tls13=460
+--
+26693: 2026-12-29T01:38:34.0346645Z W465 process=87 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+26766: 2026-12-29T01:38:34.0355929Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=478 active=40 handshakes=478 handshakeErrors=0 resumed=0 tls12=0 tls13=478
+--
+26775: 2026-12-29T01:38:34.0357181Z W465 process=88 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+26848: 2026-12-29T01:38:34.0366085Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=450 active=40 handshakes=450 handshakeErrors=0 resumed=0 tls12=0 tls13=450
+--
+26857: 2026-12-29T01:38:34.0367299Z W465 process=89 setting=eight-bounded exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+26858: 2026-12-29T01:38:34.0367669Z W465 SUMMARY setting=eight-bounded planned=90 processes=90 clean=90 dispatchTraps=0 deadlines=0 incomplete=0 otherAbnormal=0
+--
+26931: 2026-12-29T01:38:34.0377237Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=437 active=40 handshakes=437 handshakeErrors=0 resumed=0 tls12=0 tls13=437
+--
+26940: 2026-12-29T01:38:34.0378425Z W465 process=0 setting=seven-mixed exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+27013: 2026-12-29T01:38:34.0387761Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=429 active=40 handshakes=429 handshakeErrors=0 resumed=0 tls12=0 tls13=429
+--
+27022: 2026-12-29T01:38:34.0389000Z W465 process=1 setting=seven-mixed exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+27095: 2026-12-29T01:38:34.0399274Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=434 active=41 handshakes=434 handshakeErrors=0 resumed=0 tls12=0 tls13=434
+--
+27104: 2026-12-29T01:38:34.0400668Z W465 process=2 setting=seven-mixed exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+27177: 2026-12-29T01:38:34.0410784Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=461 active=41 handshakes=461 handshakeErrors=0 resumed=0 tls12=0 tls13=461
+--
+27186: 2026-12-29T01:38:34.0412002Z W465 process=3 setting=seven-mixed exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+27259: 2026-12-29T01:38:34.0421600Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=422 active=41 handshakes=422 handshakeErrors=0 resumed=0 tls12=0 tls13=422
+--
+27268: 2026-12-29T01:38:34.0423150Z W465 process=4 setting=seven-mixed exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+27341: 2026-12-29T01:38:34.0432932Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=370 active=41 handshakes=370 handshakeErrors=0 resumed=0 tls12=0 tls13=370
+--
+27350: 2026-12-29T01:38:34.0434182Z W465 process=5 setting=seven-mixed exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+27423: 2026-12-29T01:38:34.0443157Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=386 active=40 handshakes=386 handshakeErrors=0 resumed=0 tls12=0 tls13=386
+--
+27432: 2026-12-29T01:38:34.0444335Z W465 process=6 setting=seven-mixed exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+27505: 2026-12-29T01:38:34.0453787Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=412 active=40 handshakes=412 handshakeErrors=0 resumed=0 tls12=0 tls13=412
+--
+27514: 2026-12-29T01:38:34.0455052Z W465 process=7 setting=seven-mixed exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+27587: 2026-12-29T01:38:34.0464168Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=433 active=40 handshakes=433 handshakeErrors=0 resumed=0 tls12=0 tls13=433
+--
+27596: 2026-12-29T01:38:34.0465323Z W465 process=8 setting=seven-mixed exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+27669: 2026-12-29T01:38:34.0474630Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=437 active=41 handshakes=437 handshakeErrors=0 resumed=0 tls12=0 tls13=437
+--
+27678: 2026-12-29T01:38:34.0475868Z W465 process=9 setting=seven-mixed exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+27751: 2026-12-29T01:38:34.0485230Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=412 active=40 handshakes=412 handshakeErrors=0 resumed=0 tls12=0 tls13=412
+--
+27760: 2026-12-29T01:38:34.0486798Z W465 process=10 setting=seven-mixed exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+27833: 2026-12-29T01:38:34.0499026Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=438 active=40 handshakes=438 handshakeErrors=0 resumed=0 tls12=0 tls13=438
+--
+27842: 2026-12-29T01:38:34.0500254Z W465 process=11 setting=seven-mixed exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+27915: 2026-12-29T01:38:34.0513558Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=405 active=41 handshakes=405 handshakeErrors=0 resumed=0 tls12=0 tls13=405
+--
+27924: 2026-12-29T01:38:34.0515026Z W465 process=12 setting=seven-mixed exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+27997: 2026-12-29T01:38:34.0524035Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=417 active=40 handshakes=417 handshakeErrors=0 resumed=0 tls12=0 tls13=417
+--
+28006: 2026-12-29T01:38:34.0525252Z W465 process=13 setting=seven-mixed exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+28079: 2026-12-29T01:38:34.0539827Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=433 active=40 handshakes=433 handshakeErrors=0 resumed=0 tls12=0 tls13=433
+--
+28088: 2026-12-29T01:38:34.0542191Z W465 process=14 setting=seven-mixed exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+28161: 2026-12-29T01:38:34.0551995Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=410 active=40 handshakes=410 handshakeErrors=0 resumed=0 tls12=0 tls13=410
+--
+28170: 2026-12-29T01:38:34.0553317Z W465 process=15 setting=seven-mixed exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+28243: 2026-12-29T01:38:34.0562115Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=394 active=41 handshakes=394 handshakeErrors=0 resumed=0 tls12=0 tls13=394
+--
+28252: 2026-12-29T01:38:34.0563294Z W465 process=16 setting=seven-mixed exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+28325: 2026-12-29T01:38:34.0572493Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=429 active=40 handshakes=429 handshakeErrors=0 resumed=0 tls12=0 tls13=429
+--
+28334: 2026-12-29T01:38:34.0573747Z W465 process=17 setting=seven-mixed exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+28407: 2026-12-29T01:38:34.0582871Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=426 active=40 handshakes=426 handshakeErrors=0 resumed=0 tls12=0 tls13=426
+--
+28416: 2026-12-29T01:38:34.0584056Z W465 process=18 setting=seven-mixed exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+28489: 2026-12-29T01:38:34.0594031Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=413 active=41 handshakes=413 handshakeErrors=0 resumed=0 tls12=0 tls13=413
+--
+28498: 2026-12-29T01:38:34.0595241Z W465 process=19 setting=seven-mixed exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+28571: 2026-12-29T01:38:34.0604044Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=423 active=40 handshakes=423 handshakeErrors=0 resumed=0 tls12=0 tls13=423
+--
+28580: 2026-12-29T01:38:34.0605335Z W465 process=20 setting=seven-mixed exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+28653: 2026-12-29T01:38:34.0614616Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=439 active=40 handshakes=439 handshakeErrors=0 resumed=0 tls12=0 tls13=439
+--
+28662: 2026-12-29T01:38:34.0615890Z W465 process=21 setting=seven-mixed exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+28735: 2026-12-29T01:38:34.0625299Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=430 active=41 handshakes=430 handshakeErrors=0 resumed=0 tls12=0 tls13=430
+--
+28744: 2026-12-29T01:38:34.0626543Z W465 process=22 setting=seven-mixed exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+28817: 2026-12-29T01:38:34.0636107Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=452 active=40 handshakes=452 handshakeErrors=0 resumed=0 tls12=0 tls13=452
+--
+28826: 2026-12-29T01:38:34.0637325Z W465 process=23 setting=seven-mixed exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+28899: 2026-12-29T01:38:34.0647173Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=399 active=40 handshakes=399 handshakeErrors=0 resumed=0 tls12=0 tls13=399
+--
+28908: 2026-12-29T01:38:34.0648844Z W465 process=24 setting=seven-mixed exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+28981: 2026-12-29T01:38:34.0658088Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=400 active=40 handshakes=400 handshakeErrors=0 resumed=0 tls12=0 tls13=400
+--
+28990: 2026-12-29T01:38:34.0659401Z W465 process=25 setting=seven-mixed exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+29063: 2026-12-29T01:38:34.0668778Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=427 active=40 handshakes=427 handshakeErrors=0 resumed=0 tls12=0 tls13=427
+--
+29072: 2026-12-29T01:38:34.0669997Z W465 process=26 setting=seven-mixed exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+29145: 2026-12-29T01:38:34.0678874Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=449 active=40 handshakes=449 handshakeErrors=0 resumed=0 tls12=0 tls13=449
+--
+29154: 2026-12-29T01:38:34.0680045Z W465 process=27 setting=seven-mixed exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+29227: 2026-12-29T01:38:34.0692831Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=447 active=40 handshakes=447 handshakeErrors=0 resumed=0 tls12=0 tls13=447
+--
+29236: 2026-12-29T01:38:34.0694080Z W465 process=28 setting=seven-mixed exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+--
+29309: 2026-12-29T01:38:34.0702971Z W465 BODY_RESULTS attempted=600 success=600 timeout=0 other=0 receivers: STATS requests=600 opened=412 active=41 handshakes=412 handshakeErrors=0 resumed=0 tls12=0 tls13=412
+--
+29318: 2026-12-29T01:38:34.0704259Z W465 process=29 setting=seven-mixed exit=0 reason=0 deadline=false dispatchTrap=false complete=true
+29319: 2026-12-29T01:38:34.0704622Z W465 SUMMARY setting=seven-mixed planned=30 processes=30 clean=30 dispatchTraps=0 deadlines=0 incomplete=0 otherAbnormal=0
+29320: 2026-12-29T01:38:34.0704741Z W465 authority STATS revocationListFetches=1
