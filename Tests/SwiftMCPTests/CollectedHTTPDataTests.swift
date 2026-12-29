@@ -138,12 +138,18 @@ struct CollectedHTTPDataTests {
         } catch { try? await server.stop(); throw error }
     }
 
-    @Test("Forwarding's whole-response deadline cancels an unfinished redirect body")
-    func unfinishedRedirectDeadline() async throws {
+    @Test("Forwarding's whole-response deadline cancels an unfinished redirect body",
+          arguments: [UInt64(0), 750_000_000])
+    func unfinishedRedirectDeadline(responseDelay: UInt64) async throws {
         let followed = HTTPTransportBox(0)
         let sent = HTTPTransportBox(0)
         let server = HTTPSSETransport(host: "127.0.0.1", port: 0)
+        server.addRoute(.get, "/ready", handler: { _ in
+            HTTPRouteResponse(status: .ok, headerFields: [.connection: "close"], body: Data("ready".utf8))
+        })
         server.addRoute(.get, "/redirect", handler: { _ in
+            // Model a fixture that takes longer than the old 0.5s deadline to respond.
+            try await Task.sleep(nanoseconds: responseDelay)
             let chunks = AsyncStream<Data>(unfolding: {
                 guard !Task.isCancelled else { return nil }
                 try? await Task.sleep(nanoseconds: 20_000_000)
@@ -161,15 +167,27 @@ struct CollectedHTTPDataTests {
         let session = URLSession(configuration: .ephemeral, delegate: NoRedirectDelegate(), delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }
         do {
-            let url = URL(string: "http://127.0.0.1:\(server.port)/redirect")!
+            let base = "http://127.0.0.1:\(server.port)"
+            // start() binds the listener; a complete request also checks the session and
+            // route machinery before the shorter, whole-response deadline is measured.
+            let readyURL = URL(string: base + "/ready")!
+            let (readyBody, readyResponse) = try await session.data(for: URLRequest(url: readyURL), timeLimit: 10)
+            try #require((readyResponse as? HTTPURLResponse)?.statusCode == 200)
+            try #require(readyBody == Data("ready".utf8))
+            let readyClosed = await HTTPTransportTestHelpers.waitForCondition { server.adapterConnectionCount == 0 }
+            try #require(readyClosed, "The readiness connection must close before measuring cancellation")
+
+            let url = URL(string: base + "/redirect")!
+            // Allow scheduling headroom on loaded runners. The body keeps arriving every
+            // 20ms and never finishes, so this still tests a whole-response deadline.
             let start = ProcessInfo.processInfo.systemUptime
             let error = await #expect(throws: URLError.self) {
-                _ = try await session.data(for: URLRequest(url: url), timeLimit: 0.5)
+                _ = try await session.data(for: URLRequest(url: url), timeLimit: 5)
             }
             #expect(error?.code == .timedOut)
             let elapsed = ProcessInfo.processInfo.systemUptime - start
-            #expect(elapsed >= 0.4 && elapsed < 5)
-            #expect(sent.value > 0)
+            #expect(elapsed >= 4.5 && elapsed < 15)
+            #expect(sent.value > 1, "The deadline must interrupt a response that has already started streaming")
             #expect(followed.value == 0)
             #expect(await HTTPTransportTestHelpers.waitForCondition { server.adapterConnectionCount == 0 })
             try await server.stop()
