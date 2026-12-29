@@ -49,7 +49,11 @@ extension OAuthConfiguration {
 
         let data: Data, response: URLResponse
         do {
+            #if os(Windows) && compiler(<6.5)
+            (data, response) = try await UserInfoSafeRead.data(for: request, timeLimit: validationTimeLimit)
+            #else
             (data, response) = try await URLSession.shared.data(for: request, timeLimit: validationTimeLimit)
+            #endif
         } catch {
             if let error = error as? URLError {
                 UserInfoRequestDiagnostic.observer?(.transportError(error.code.rawValue))
