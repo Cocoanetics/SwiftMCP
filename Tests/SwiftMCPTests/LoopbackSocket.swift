@@ -82,12 +82,16 @@ func bindLoopbackSocket() throws -> (socket: LoopbackSocket, port: Int) {
     return (opened, port)
 }
 
-/// One blocking connect to 127.0.0.1:`port`; `true` when the handshake completed.
+/// One blocking connect to 127.0.0.1:`port`; `true` when a listener completed the handshake.
+///
+/// The system can pick `port` itself as the client's own port once no listener has it. TCP then
+/// connects the socket to itself, which is not a listener's answer.
 func connectToLoopback(_ socket: LoopbackSocket, port: Int) -> Bool {
     #if os(Windows)
     failFastWhenRefused(socket)
     #endif
-    return withLoopbackAddress(port: port) { connect(socket, $0, $1) } == 0
+    guard withLoopbackAddress(port: port, { connect(socket, $0, $1) }) == 0 else { return false }
+    return boundPort(of: socket) != port
 }
 
 /// Waits for the next connection; `nil` when `accept` failed.

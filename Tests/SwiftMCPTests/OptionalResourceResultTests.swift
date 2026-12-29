@@ -5,7 +5,7 @@ import Testing
 /// A server whose resources may have nothing to return for a URI.
 @MCPServer(name: "OptionalResourceServer", version: "1.0")
 actor OptionalResourceServer {
-    struct Conversation: Codable, Sendable {
+    struct Conversation: Codable, Sendable, Equatable {
         let id: String
     }
 
@@ -62,5 +62,19 @@ struct OptionalResourceResultTests {
         #expect(contents.count == 1)
         #expect(contents.first?.mimeType == "application/json")
         #expect(contents.first?.text == "null")
+    }
+
+    @Test("A typed call keeps the Optional, with a value and without")
+    func typedValue() async throws {
+        let server = OptionalResourceServer()
+
+        let known = try await server.callResourceTyped("conversation", arguments: ["sessionID": "known"])
+        #expect((known as? OptionalResourceServer.Conversation)?.id == "a")
+
+        let unknown = try await server.callResourceTyped("conversation", arguments: ["sessionID": "unknown"])
+        // The outer Optional is the cast, the inner one the result.
+        let cast = try #require(unknown as? OptionalResourceServer.Conversation?, "The cast failed")
+        #expect(cast == nil)
+        #expect(type(of: unknown) == OptionalResourceServer.Conversation?.self)
     }
 }

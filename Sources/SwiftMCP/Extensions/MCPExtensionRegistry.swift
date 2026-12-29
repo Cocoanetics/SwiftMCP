@@ -26,6 +26,9 @@ public struct MCPExtensionContribution<Server>: Sendable {
     public typealias ResourceDispatcher = @Sendable (
         String, Server, JSONDictionary, URL, String?
     ) async throws -> [MCPResourceContent]
+    /// Calls a resource function by name and returns its own result, not serialized.
+    /// The arguments already contain the default values.
+    public typealias TypedResourceDispatcher = @Sendable (String, Server, JSONDictionary) async throws -> any Sendable
     public typealias PromptDispatcher = @Sendable (String, Server, JSONDictionary) async throws -> [PromptMessage]
 
     public let toolMetadata: [MCPToolMetadata]
@@ -34,6 +37,11 @@ public struct MCPExtensionContribution<Server>: Sendable {
     public let resourceMetadata: [MCPResourceMetadata]
     public let resourceDispatcher: ResourceDispatcher?
 
+    /// Serves ``MCPResourceProviding/callResourceTyped(_:arguments:)`` for the resources of
+    /// this contribution. Without it that call throws
+    /// ``MCPTypedResourceError/dispatchUnavailable(resource:)`` for them.
+    public let typedResourceDispatcher: TypedResourceDispatcher?
+
     public let promptMetadata: [MCPPromptMetadata]
     public let promptDispatcher: PromptDispatcher?
 
@@ -41,6 +49,7 @@ public struct MCPExtensionContribution<Server>: Sendable {
     /// only needs their metadata.
     public let eventMetadata: [MCPEventMetadata]
 
+    /// Creates a contribution whose resources have no typed dispatcher.
     public init(
         toolMetadata: [MCPToolMetadata] = [],
         toolDispatcher: ToolDispatcher? = nil,
@@ -54,6 +63,28 @@ public struct MCPExtensionContribution<Server>: Sendable {
         self.toolDispatcher = toolDispatcher
         self.resourceMetadata = resourceMetadata
         self.resourceDispatcher = resourceDispatcher
+        self.typedResourceDispatcher = nil
+        self.promptMetadata = promptMetadata
+        self.promptDispatcher = promptDispatcher
+        self.eventMetadata = eventMetadata
+    }
+
+    /// Creates a contribution whose resources can also be called for their own result.
+    public init(
+        toolMetadata: [MCPToolMetadata] = [],
+        toolDispatcher: ToolDispatcher? = nil,
+        resourceMetadata: [MCPResourceMetadata] = [],
+        resourceDispatcher: ResourceDispatcher? = nil,
+        typedResourceDispatcher: @escaping TypedResourceDispatcher,
+        promptMetadata: [MCPPromptMetadata] = [],
+        promptDispatcher: PromptDispatcher? = nil,
+        eventMetadata: [MCPEventMetadata] = []
+    ) {
+        self.toolMetadata = toolMetadata
+        self.toolDispatcher = toolDispatcher
+        self.resourceMetadata = resourceMetadata
+        self.resourceDispatcher = resourceDispatcher
+        self.typedResourceDispatcher = typedResourceDispatcher
         self.promptMetadata = promptMetadata
         self.promptDispatcher = promptDispatcher
         self.eventMetadata = eventMetadata

@@ -1,5 +1,5 @@
 import Testing
-import Foundation
+import SwiftCross
 @testable import SwiftMCP
 
 @MCPServer(name: "OpenAPITestServer", version: "1.0")
@@ -14,6 +14,20 @@ final class OpenAPITestServer {
     @MCPResource("api://test/{id}")
     func testResource(id: Int) -> String {
         return "Resource: \(id)"
+    }
+}
+
+@MCPServer(name: "TypedHistoryServer", version: "1.0")
+final class TypedHistoryServer {
+    struct History: Codable, Sendable, Equatable {
+        let days: Int
+        let samples: [Double]
+    }
+
+    /// The samples of the last days.
+    @MCPResource("history://samples/{days}", name: "Sample history")
+    func history(days: Int = 2) -> History {
+        History(days: days, samples: Array(repeating: 0.5, count: days))
     }
 }
 
@@ -58,17 +72,43 @@ struct OpenAPIResourceTests {
         let result = try await server.callResourceAsFunction("testResource", arguments: ["id": 42])
 
         // Should return the resource content
-        #expect(result is String || result is [GenericResourceContent])
-
-        if let stringResult = result as? String {
-            #expect(stringResult == "Resource: 42")
-        } else if let resourceArray = result as? [GenericResourceContent] {
-            #expect(resourceArray.count == 1)
-            #expect(resourceArray.first?.text == "Resource: 42")
-        } else {
-            throw TestError("Unexpected result type: \(type(of: result))")
-        }
+        #expect(result as? String == "Resource: 42")
     }
+
+    @Test("A typed call returns the struct itself, the call for OpenAPI its JSON text")
+    func typedCallReturnsTheStruct() async throws {
+        let server = TypedHistoryServer()
+
+        let typed = try await server.callResourceTyped("history", arguments: ["days": 3])
+        #expect(typed as? TypedHistoryServer.History == .init(days: 3, samples: [0.5, 0.5, 0.5]))
+
+        let serialized = try await server.callResourceAsFunction("history", arguments: ["days": 3])
+        let text = try #require(serialized as? String)
+        let decoded = try JSONDecoder().decode(TypedHistoryServer.History.self, from: Data(text.utf8))
+        #expect(decoded == .init(days: 3, samples: [0.5, 0.5, 0.5]))
+    }
+
+    #if Server && OpenAPI
+    @Test("The OpenAPI endpoint answers a resource call with the serialized text")
+    func endpointAnswersWithText() async throws {
+        let transport = HTTPSSETransport(server: TypedHistoryServer(), host: "127.0.0.1", port: 0)
+        transport.serveOpenAPI = true
+        try await transport.start()
+        defer { Task { try? await transport.stop() } }
+
+        let url = try #require(URL(string: "http://127.0.0.1:\(transport.port)/typedhistoryserver/history"))
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = Data(#"{"days": 1}"#.utf8)
+
+        let (data, response) = try await URLSession.forTest().data(for: request)
+        #expect((response as? HTTPURLResponse)?.statusCode == 200)
+        let text = try JSONDecoder().decode(String.self, from: data)
+        let history = try JSONDecoder().decode(TypedHistoryServer.History.self, from: Data(text.utf8))
+        #expect(history == .init(days: 1, samples: [0.5]))
+    }
+    #endif
 }
 
 // MARK: - Test Tags Extension

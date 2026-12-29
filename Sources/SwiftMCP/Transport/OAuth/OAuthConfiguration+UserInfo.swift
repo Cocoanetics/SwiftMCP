@@ -8,6 +8,17 @@
 #if Server
 import SwiftCross
 
+/// Opt-in, task-scoped observations for diagnosing a failed public userinfo fetch.
+/// Values deliberately exclude URLs, tokens, cookies, bodies and error descriptions.
+internal enum UserInfoRequestDiagnostic: Equatable, Sendable {
+    case httpStatus(Int)
+    case decoded, decodingFailed, invalidResponse
+    case transportError(Int)
+    case cancelled, otherError
+
+    @TaskLocal static var observer: (@Sendable (UserInfoRequestDiagnostic) -> Void)?
+}
+
 extension OAuthConfiguration {
     /// Fetch user information from the OAuth provider using the access token.
     ///
@@ -36,16 +47,34 @@ extension OAuthConfiguration {
         // A cached answer can be the one for another user's token: the URL is the same.
         request.cachePolicy = .reloadIgnoringLocalCacheData
 
-        let (data, response) = try await URLSession.shared.data(for: request, timeLimit: validationTimeLimit)
-        guard let status = (response as? HTTPURLResponse)?.statusCode,
-              status < 500, status != 408, status != 429 else {
+        let data: Data, response: URLResponse
+        do {
+            (data, response) = try await URLSession.shared.data(for: request, timeLimit: validationTimeLimit)
+        } catch {
+            if let error = error as? URLError {
+                UserInfoRequestDiagnostic.observer?(.transportError(error.code.rawValue))
+            } else if error is CancellationError {
+                UserInfoRequestDiagnostic.observer?(.cancelled)
+            } else {
+                UserInfoRequestDiagnostic.observer?(.otherError)
+            }
+            throw error
+        }
+        guard let status = (response as? HTTPURLResponse)?.statusCode else {
+            UserInfoRequestDiagnostic.observer?(.invalidResponse)
+            throw URLError(.badServerResponse)
+        }
+        UserInfoRequestDiagnostic.observer?(.httpStatus(status))
+        guard status < 500, status != 408, status != 429 else {
             throw URLError(.badServerResponse)
         }
         guard status == 200 else { return nil }
 
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        return try? decoder.decode(UserInfo.self, from: data)
+        let info = try? decoder.decode(UserInfo.self, from: data)
+        UserInfoRequestDiagnostic.observer?(info == nil ? .decodingFailed : .decoded)
+        return info
     }
 }
 #endif

@@ -76,7 +76,7 @@ let package = Package(
 	dependencies: [
 		.package(url: "https://github.com/apple/swift-log.git", from: "1.11.0"),
 		.package(url: "https://github.com/apple/swift-argument-parser.git", from: "1.2.0"),
-		.package(url: "https://github.com/apple/swift-nio.git", from: "2.0.0"),
+		.package(url: "https://github.com/apple/swift-nio.git", from: "2.95.0"),
 		// Apple's version-independent HTTP currency types (HTTPRequest.Method,
 		// HTTPResponse.Status, HTTPFields). Zero-dependency and Foundation-free,
 		// so it lives in the *core* target (not behind `Server`) and is shared by
@@ -101,7 +101,7 @@ let package = Package(
 		// NIO-free (only swift-log + swift-async-algorithms), so it is linked
 		// only under the `Server` trait to keep the core dependency-light.
 		.package(url: "https://github.com/swift-server/swift-service-lifecycle.git", from: "2.6.0"),
-		.package(url: "https://github.com/Cocoanetics/SwiftCross.git", from: "1.2.1"),
+		.package(url: "https://github.com/Cocoanetics/SwiftCross.git", from: "1.5.0"),
 		// Foundation-only JSON family (value type + JSON Schema model + JSON-RPC
 		// 2.0 envelope types) plus the JSON-RPC *runtime* — a transport-agnostic
 		// `JSONRPCPeer` correlator, the `JSONRPCWire` framing/SSE codecs, and the

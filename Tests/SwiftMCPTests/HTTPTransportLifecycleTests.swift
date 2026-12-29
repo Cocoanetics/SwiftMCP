@@ -19,6 +19,15 @@ import SwiftCross
 @Suite("HTTP transport lifecycle", .serialized)
 struct HTTPTransportLifecycleTests {
 
+    /// Whether swift-nio's selector has the fault of #468. Only its Windows backend does.
+    private static var selectorPollsClosedSockets: Bool {
+        #if os(Windows)
+        true
+        #else
+        false
+        #endif
+    }
+
     @Test("start() is idempotent while running")
     func startIsIdempotent() async throws {
         let transport = HTTPSSETransport(server: Calculator(), host: "127.0.0.1", port: 0)
@@ -80,8 +89,17 @@ struct HTTPTransportLifecycleTests {
     /// test process with exit code 1 mid-test, with no failure or crash text and
     /// no closing summary, so Android runs a lighter churn; Linux and macOS keep
     /// the full one. The time limit turns a hang into a reported failure.
+    ///
+    /// Skipped on Windows (#468): swift-nio's `SelectorWSAPoll` can pass a socket it has
+    /// already closed to `WSAPoll`, which then fails with 10038 (`WSAENOTSOCK`). That ends the
+    /// event loop, and an assertion in `SelectableEventLoop.run()` takes the whole test process
+    /// down. Remove the skip once a swift-nio release fixes this (apple/swift-nio#3706).
     @Test(
         "stop() under connection churn neither crashes nor accepts late connections",
+        .disabled(
+            if: Self.selectorPollsClosedSockets,
+            "swift-nio can crash the test process: https://github.com/Cocoanetics/SwiftMCP/issues/468"
+        ),
         .loopbackExclusive, .timeLimit(.minutes(3))
     )
     func stopUnderConnectionChurn() async throws {
@@ -150,6 +168,14 @@ struct HTTPTransportLifecycleTests {
         }
     }
 
+    /// Regression for #491: a free port can become the client's own, which looks like a listener.
+    @Test("A socket connected to itself does not count as a listener")
+    func selfConnectionIsNoListener() throws {
+        let (socket, port) = try bindLoopbackSocket()
+        defer { closeSocket(socket) }
+        #expect(!connectToLoopback(socket, port: port))
+    }
+
     #if os(Windows)
     /// Windows repeats a refused attempt for two seconds, which made the churn test above hold the
     /// gate for half a minute (#457). The best of three, because the machine can be busy.
@@ -172,7 +198,13 @@ struct HTTPTransportLifecycleTests {
     /// leave the listener bound and the event loops running, with nothing left
     /// to stop them. Review of #219 caught the wait briefly becoming
     /// cancellable when it moved off the listener's close future.
-    @Test("Cancelling run() does not end it before the listener is closed")
+    ///
+    /// Exclusive like the churn test: another test's server could otherwise get the port right after
+    /// `stop()` and answer the last connection attempt (#491).
+    @Test(
+        "Cancelling run() does not end it before the listener is closed",
+        .loopbackExclusive, .timeLimit(.minutes(1))
+    )
     func cancellingRunKeepsWaitingForTheListener() async throws {
         let transport = HTTPSSETransport(server: Calculator(), host: "127.0.0.1", port: 0)
         let finished = HTTPTransportBox(false)
