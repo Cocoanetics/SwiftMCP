@@ -73,9 +73,11 @@ internal enum WebhookFoundationSession {
     }
     #endif
 
-    static func acquire(for url: URL) throws -> (URLSession, WebhookSessionRouter) {
+    static func acquire(
+        for url: URL, before deadline: ContinuousClock.Instant
+    ) async throws -> (URLSession, WebhookSessionRouter) {
         #if os(Windows) && compiler(>=6.4) && compiler(<6.5)
-        let entry = try originPool.acquire(for: WebhookOrigin(url))
+        let entry = try await originPool.acquire(for: WebhookOrigin(url), before: deadline)
         return (entry.session, entry.router)
         #else
         return pool.acquire()

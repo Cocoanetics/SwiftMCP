@@ -35,6 +35,7 @@ internal final class WebhookOriginSessionPool<Resource: Sendable>: @unchecked Se
     private let invalidate: @Sendable (Resource) -> Void
     private var entries: [UUID: Entry] = [:]
     private var retiredCount = 0
+    private var waitingCount = 0
     private var idleOrder: UInt64 = 0
 
     init(capacity: Int = 64, make: @escaping @Sendable (UUID) -> Resource,
@@ -43,6 +44,29 @@ internal final class WebhookOriginSessionPool<Resource: Sendable>: @unchecked Se
         self.capacity = capacity
         self.make = make
         self.invalidate = invalidate
+    }
+
+    /// Admission only: no URLSession task or POST exists while waiting. A
+    /// bounded sleep avoids retaining continuations or starting background work;
+    /// both cancellation and the caller's original deadline end the wait.
+    func acquire(for origin: WebhookOrigin, before deadline: ContinuousClock.Instant) async throws -> Resource {
+        var waiting = false
+        defer {
+            if waiting { lock.withLock { waitingCount -= 1 } }
+        }
+        while true {
+            try Task.checkCancellation()
+            guard ContinuousClock.now < deadline else { throw URLError(.timedOut) }
+            do {
+                return try acquire(for: origin)
+            } catch let error as URLError where error.code == .resourceUnavailable {
+                if !waiting {
+                    lock.withLock { waitingCount += 1 }
+                    waiting = true
+                }
+                try await Task.sleep(until: min(deadline, .now.advanced(by: .milliseconds(5))), clock: .continuous)
+            }
+        }
     }
 
     func acquire(for origin: WebhookOrigin) throws -> Resource {
@@ -104,6 +128,7 @@ internal final class WebhookOriginSessionPool<Resource: Sendable>: @unchecked Se
         }
     }
 
+    var admissionWaiterCount: Int { lock.withLock { waitingCount } }
     var retirementCount: Int { lock.withLock { retiredCount } }
     var liveCount: Int { lock.withLock { entries.count } }
     var inFlightCount: Int { lock.withLock { entries.values.filter(\.busy).count } }

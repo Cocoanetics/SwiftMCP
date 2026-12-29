@@ -75,18 +75,18 @@ public struct URLSessionWebhookTransport: MCPWebhookTransport {
         url: URL, headers: [String: String], body: Data, timeout: TimeInterval, bodyLimit: Int?
     ) async throws -> MCPWebhookResponse {
         guard timeout > 0 else { throw URLError(.timedOut) }
+        #if canImport(FoundationNetworking)
+        let deadline = ContinuousClock.now.advanced(by: .seconds(min(timeout, 31_536_000)))
+        #endif
 
         // libcurl's sigpipe_restore writes back the disposition it saved.
         // Set SIG_IGN first. This does not block SIGPIPE on this thread.
         POSIXSignalShield.ignoreSIGPIPE()
         let request = Self.makeRequest(url: url, headers: headers, body: body, timeout: timeout)
 
-        #if os(Windows) && compiler(>=6.4) && compiler(<6.5)
-        try Task.checkCancellation()
-        #endif
         let collector = ResponseCollector(bodyLimit: bodyLimit)
         #if canImport(FoundationNetworking)
-        let (session, router) = try WebhookFoundationSession.acquire(for: url)
+        let (session, router) = try await WebhookFoundationSession.acquire(for: url, before: deadline)
         let task = session.dataTask(with: request)
         router.register(collector, for: task)
         #else
@@ -104,7 +104,11 @@ public struct URLSessionWebhookTransport: MCPWebhookTransport {
         // `timeoutIntervalForResource` has no effect, so a trickling receiver would
         // otherwise hold up `emit` or callback verification indefinitely.
         let timer = Task {
+            #if os(Windows) && compiler(>=6.4) && compiler(<6.5)
+            try await Task.sleep(until: deadline, clock: .continuous)
+            #else
             try await Task.sleep(nanoseconds: Self.timeLimitNanoseconds(timeout))
+            #endif
             collector.finish(.failure(URLError(.timedOut, userInfo: [
                 NSLocalizedDescriptionKey: "No complete response within \(timeout) seconds"
             ])), cancelTask: true)

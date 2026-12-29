@@ -1,0 +1,70 @@
+#if Server
+import Foundation
+import Testing
+@testable import SwiftMCP
+
+@Suite("Webhook session admission", .tags(.unit), .timeLimit(.minutes(1)))
+struct WebhookAdmissionTests {
+    private var origin: WebhookOrigin { get throws { try WebhookOrigin(URL(string: "https://example.test")!) } }
+
+    @Test("Busy admission waits for callback release without allocating another session")
+    func busyAdmission() async throws {
+        let pool = WebhookOriginSessionPool<UUID>(capacity: 2, make: { $0 }, invalidate: { _ in })
+        let destination = try origin
+        let first = try pool.acquire(for: destination)
+        _ = try pool.acquire(for: destination)
+        let waiting = Task { try await pool.acquire(for: destination, before: .now.advanced(by: .seconds(5))) }
+        #expect(await HTTPTransportTestHelpers.waitForCondition { pool.admissionWaiterCount == 1 })
+        #expect(pool.liveCount == 2)
+        pool.release(first)
+        #expect(try await waiting.value == first)
+        #expect(pool.liveCount == 2)
+        #expect(pool.admissionWaiterCount == 0)
+    }
+
+    @Test("Retiring admission holds capacity until invalidation acknowledgement")
+    func retiringAdmission() async throws {
+        let pool = WebhookOriginSessionPool<UUID>(capacity: 1, make: { $0 }, invalidate: { _ in })
+        let destination = try origin
+        let first = try pool.acquire(for: destination)
+        pool.release(first) // capacity one retains no idle sessions
+        let waiting = Task { try await pool.acquire(for: destination, before: .now.advanced(by: .seconds(5))) }
+        #expect(await HTTPTransportTestHelpers.waitForCondition { pool.admissionWaiterCount == 1 })
+        #expect(pool.liveCount == 1)
+        #expect(pool.inFlightCount == 0)
+        pool.didInvalidate(first)
+        #expect(try await waiting.value != first)
+        #expect(pool.liveCount == 1)
+        #expect(pool.admissionWaiterCount == 0)
+    }
+
+    @Test("Saturated admission respects cancellation and the original deadline", arguments: [false, true])
+    func cancellationAndDeadline(retiring: Bool) async throws {
+        let pool = WebhookOriginSessionPool<UUID>(capacity: 1, make: { $0 }, invalidate: { _ in })
+        let destination = try origin
+        let first = try pool.acquire(for: destination)
+        if retiring { pool.release(first) }
+        let waiting = Task { try await pool.acquire(for: destination, before: .now.advanced(by: .seconds(5))) }
+        #expect(await HTTPTransportTestHelpers.waitForCondition { pool.admissionWaiterCount == 1 })
+        waiting.cancel()
+        await #expect(throws: CancellationError.self) { try await waiting.value }
+        #expect(pool.admissionWaiterCount == 0)
+        let deadline = ContinuousClock.now.advanced(by: .milliseconds(50))
+        let error = await #expect(throws: URLError.self) {
+            try await pool.acquire(for: destination, before: deadline)
+        }
+        #expect(error?.code == .timedOut)
+        #expect(ContinuousClock.now >= deadline)
+        #expect(pool.liveCount == 1)
+        #expect(pool.admissionWaiterCount == 0)
+        // Expired admission must never allocate, even if a slot is now free.
+        pool.release(first)
+        pool.didInvalidate(first)
+        let expired = await #expect(throws: URLError.self) {
+            try await pool.acquire(for: destination, before: deadline)
+        }
+        #expect(expired?.code == .timedOut)
+        #expect(pool.liveCount == 0)
+    }
+}
+#endif

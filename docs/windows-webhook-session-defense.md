@@ -8,14 +8,18 @@ cancellation path remain unchanged. MCPWebhookTransport stays replaceable.
 There are no dependencies or changes to the Server trait boundary, MCP calls,
 #471's lost-reply handling or #474's server selector.
 
-At most 64 sessions are live, including busy and retiring sessions. Admission
-at capacity returns URLError.resourceUnavailable before creating a task or
-sending a POST. It does not queue or replay a POST. At capacity an idle session
-is selected for retirement; the rejected call is still rejected. The next
-independent delivery may use the freed capacity. Normal completions retain at
-most 16 idle sessions, retiring the least recently used idle sessions to leave concurrency
-headroom. Busy sessions are never selected for retirement. Origin binding is
-permanent; a replacement is a new session, never a reassignment.
+At most 64 sessions are live, including busy and retiring sessions. Saturated
+admission waits cancellably for capacity within the original request deadline,
+before creating a URLSession task or sending any POST. A short bounded sleep
+checks capacity without spawning background work or retaining continuations.
+An idle session can retire to make room, but its slot stays occupied until the
+invalidation callback has returned. Expiration reports URLError.timedOut and
+cancellation reports CancellationError. This only retries local admission;
+it never retries a task or replays a POST. Once admitted, the response timer
+uses the same absolute deadline, so waiting never adds another timeout window.
+Normal completions retain at most 16 idle sessions, retiring the least recently
+used idle sessions to leave concurrency headroom. Busy sessions never retire.
+Origin binding is permanent; a replacement is a new session.
 
 The delegate queue is explicitly serial. Release is enqueued behind the final
 task callback, including cancellations, head-only and bounded-body completion.
@@ -34,7 +38,7 @@ remain necessary until that fault is resolved.
 ## Verification and adoption
 
 WebhookOriginSessionPoolTests deterministically covers normalized origin keys,
-128 concurrent admissions against the 64 cap, rejection while all sessions are
+128 concurrent admissions against the 64 cap, bounded capacity while all sessions are
 busy, no reuse across origins, delayed invalidation acknowledgements and
 recovery of capacity. Existing lifecycle tests cover cancellation before
 starting and during connection setup, timeouts, redirects and response limits.
@@ -76,3 +80,8 @@ Windows HTTPS pressure, cancellation and pooled-connection eviction tests pass
 with the special case disabled. Check pooled-TLS teardown separately before
 allowing session destruction on a newer curl. Retain redirect, privacy, deadline,
 head-only, bounded-response and Client-only dependency gates during that change.
+
+Admission regressions exercise busy and retiring saturation, callback-ordered
+capacity recovery, cancellation, deadline expiration and refusal to allocate
+after the deadline. The exclusive loopback gate also has a deterministic
+handoff regression: queued exclusive holders must enter one at a time.
