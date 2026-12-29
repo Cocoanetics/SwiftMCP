@@ -17,6 +17,27 @@ internal struct WebhookOrigin: Hashable, Sendable {
     }
 }
 
+/// A monotonic deadline supported by all deployment targets, including iOS 15.
+/// Keep admission and response collection on the same budget without wall-clock
+/// adjustments or the newer Clock API's deployment requirements.
+internal struct WebhookAdmissionDeadline: Sendable {
+    private let expiration: UInt64
+
+    init(timeout: TimeInterval) {
+        let seconds = timeout.isNaN ? 0 : max(0, min(timeout, 31_536_000))
+        let now = DispatchTime.now().uptimeNanoseconds
+        let (end, overflow) = now.addingReportingOverflow(UInt64(seconds * 1_000_000_000))
+        expiration = overflow ? UInt64.max : end
+    }
+
+    var remainingNanoseconds: UInt64 {
+        let now = DispatchTime.now().uptimeNanoseconds
+        return expiration > now ? expiration - now : 0
+    }
+
+    var hasExpired: Bool { remainingNanoseconds == 0 }
+}
+
 /// One request per resource; retiring resources still consume capacity. Callers
 /// release only after the task's last callback has returned, and acknowledge
 /// retirement only after the invalidation callback has returned.
@@ -49,14 +70,14 @@ internal final class WebhookOriginSessionPool<Resource: Sendable>: @unchecked Se
     /// Admission only: no URLSession task or POST exists while waiting. A
     /// bounded sleep avoids retaining continuations or starting background work;
     /// both cancellation and the caller's original deadline end the wait.
-    func acquire(for origin: WebhookOrigin, before deadline: ContinuousClock.Instant) async throws -> Resource {
+    func acquire(for origin: WebhookOrigin, before deadline: WebhookAdmissionDeadline) async throws -> Resource {
         var waiting = false
         defer {
             if waiting { lock.withLock { waitingCount -= 1 } }
         }
         while true {
             try Task.checkCancellation()
-            guard ContinuousClock.now < deadline else { throw URLError(.timedOut) }
+            guard !deadline.hasExpired else { throw URLError(.timedOut) }
             do {
                 return try acquire(for: origin)
             } catch let error as URLError where error.code == .resourceUnavailable {
@@ -64,7 +85,7 @@ internal final class WebhookOriginSessionPool<Resource: Sendable>: @unchecked Se
                     lock.withLock { waitingCount += 1 }
                     waiting = true
                 }
-                try await Task.sleep(until: min(deadline, .now.advanced(by: .milliseconds(5))), clock: .continuous)
+                try await Task.sleep(nanoseconds: min(5_000_000, deadline.remainingNanoseconds))
             }
         }
     }

@@ -76,7 +76,7 @@ public struct URLSessionWebhookTransport: MCPWebhookTransport {
     ) async throws -> MCPWebhookResponse {
         guard timeout > 0 else { throw URLError(.timedOut) }
         #if canImport(FoundationNetworking)
-        let deadline = ContinuousClock.now.advanced(by: .seconds(min(timeout, 31_536_000)))
+        let deadline = WebhookAdmissionDeadline(timeout: timeout)
         #endif
 
         // libcurl's sigpipe_restore writes back the disposition it saved.
@@ -105,7 +105,7 @@ public struct URLSessionWebhookTransport: MCPWebhookTransport {
         // otherwise hold up `emit` or callback verification indefinitely.
         let timer = Task {
             #if os(Windows) && compiler(>=6.4) && compiler(<6.5)
-            try await Task.sleep(until: deadline, clock: .continuous)
+            try await Task.sleep(nanoseconds: deadline.remainingNanoseconds)
             #else
             try await Task.sleep(nanoseconds: Self.timeLimitNanoseconds(timeout))
             #endif

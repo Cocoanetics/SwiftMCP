@@ -7,13 +7,25 @@ import Testing
 struct WebhookAdmissionTests {
     private var origin: WebhookOrigin { get throws { try WebhookOrigin(URL(string: "https://example.test")!) } }
 
+    @Test("Deadline conversion handles all timeout inputs without overflow",
+          arguments: [TimeInterval.nan, -.infinity, -1, 0, 0.5, .infinity, .greatestFiniteMagnitude])
+    func deadlineConversion(timeout: TimeInterval) {
+        let deadline = WebhookAdmissionDeadline(timeout: timeout)
+        #expect(deadline.remainingNanoseconds <= 31_536_000_000_000_000)
+        if !(timeout > 0) {
+            #expect(deadline.hasExpired)
+        } else {
+            #expect(deadline.remainingNanoseconds > 0)
+        }
+    }
+
     @Test("Busy admission waits for callback release without allocating another session")
     func busyAdmission() async throws {
         let pool = WebhookOriginSessionPool<UUID>(capacity: 2, make: { $0 }, invalidate: { _ in })
         let destination = try origin
         let first = try pool.acquire(for: destination)
         _ = try pool.acquire(for: destination)
-        let waiting = Task { try await pool.acquire(for: destination, before: .now.advanced(by: .seconds(5))) }
+        let waiting = Task { try await pool.acquire(for: destination, before: .init(timeout: 5)) }
         #expect(await HTTPTransportTestHelpers.waitForCondition { pool.admissionWaiterCount == 1 })
         #expect(pool.liveCount == 2)
         pool.release(first)
@@ -28,7 +40,7 @@ struct WebhookAdmissionTests {
         let destination = try origin
         let first = try pool.acquire(for: destination)
         pool.release(first) // capacity one retains no idle sessions
-        let waiting = Task { try await pool.acquire(for: destination, before: .now.advanced(by: .seconds(5))) }
+        let waiting = Task { try await pool.acquire(for: destination, before: .init(timeout: 5)) }
         #expect(await HTTPTransportTestHelpers.waitForCondition { pool.admissionWaiterCount == 1 })
         #expect(pool.liveCount == 1)
         #expect(pool.inFlightCount == 0)
@@ -44,17 +56,17 @@ struct WebhookAdmissionTests {
         let destination = try origin
         let first = try pool.acquire(for: destination)
         if retiring { pool.release(first) }
-        let waiting = Task { try await pool.acquire(for: destination, before: .now.advanced(by: .seconds(5))) }
+        let waiting = Task { try await pool.acquire(for: destination, before: .init(timeout: 5)) }
         #expect(await HTTPTransportTestHelpers.waitForCondition { pool.admissionWaiterCount == 1 })
         waiting.cancel()
         await #expect(throws: CancellationError.self) { try await waiting.value }
         #expect(pool.admissionWaiterCount == 0)
-        let deadline = ContinuousClock.now.advanced(by: .milliseconds(50))
+        let deadline = WebhookAdmissionDeadline(timeout: 0.05)
         let error = await #expect(throws: URLError.self) {
             try await pool.acquire(for: destination, before: deadline)
         }
         #expect(error?.code == .timedOut)
-        #expect(ContinuousClock.now >= deadline)
+        #expect(deadline.hasExpired)
         #expect(pool.liveCount == 1)
         #expect(pool.admissionWaiterCount == 0)
         // Expired admission must never allocate, even if a slot is now free.
