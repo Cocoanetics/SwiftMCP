@@ -8,6 +8,17 @@ $folder = Join-Path $env:RUNNER_TEMP 'swiftmcp-webhook-tls'
 $thumbFile = Join-Path $folder 'thumbprint.txt'
 $processFile = Join-Path $folder 'process.json'
 $certutil = Join-Path $env:SystemRoot 'System32/certutil.exe'
+function Resolve-FixtureExecutable([string]$Name) {
+    $resolved = Get-Command $Name -All -CommandType Application |
+        Where-Object { $_.Source -notmatch '(?i)[\\/]WindowsApps[\\/]' } |
+        Select-Object -First 1 -ExpandProperty Source
+    if ([string]::IsNullOrWhiteSpace($resolved) -or
+        -not [System.IO.Path]::IsPathFullyQualified($resolved) -or
+        -not (Test-Path -LiteralPath $resolved -PathType Leaf)) {
+        throw "Fixture executable $Name must resolve to one existing absolute path outside WindowsApps"
+    }
+    return $resolved
+}
 function Invoke-TrustCommand([string[]]$CommandArguments) {
     $command = Start-Process -FilePath $certutil -ArgumentList $CommandArguments -NoNewWindow -PassThru
     @{ id = $command.Id; started = $command.StartTime.ToUniversalTime().Ticks } |
@@ -47,14 +58,8 @@ New-Item -ItemType Directory $folder | Out-Null
 try {
     # Resolve before changing trust; the Swift child must not rely on Windows
     # environment-key casing or Foundation executable-permission heuristics.
-    # Get-Command can return multiple applications (including WindowsApps).
-    # Select one CommandInfo before reading Source or PowerShell joins paths.
-    $python = Get-Command python.exe -CommandType Application | Select-Object -First 1
-    $env:SWIFTMCP_WEBHOOK_PYTHON = $python.Source
-    if (-not [System.IO.Path]::IsPathFullyQualified($env:SWIFTMCP_WEBHOOK_PYTHON) -or
-        -not (Test-Path -LiteralPath $env:SWIFTMCP_WEBHOOK_PYTHON -PathType Leaf)) {
-        throw 'Fixture Python must be one existing absolute executable path'
-    }
+    $env:SWIFTMCP_WEBHOOK_PYTHON = Resolve-FixtureExecutable 'python.exe'
+    $swift = Resolve-FixtureExecutable 'swift.exe'
     Write-Host ('Webhook HTTPS phase: Python resolved to ' + $env:SWIFTMCP_WEBHOOK_PYTHON)
     & $env:SWIFTMCP_WEBHOOK_PYTHON --version
     if ($LASTEXITCODE -ne 0) { throw 'Fixture Python executable probe failed' }
@@ -81,7 +86,7 @@ try {
     $env:SSL_CERT_FILE = $certPath
     $env:SWIFTMCP_WEBHOOK_TLS = $folder
     Write-Host 'Webhook HTTPS phase: start isolated Swift test (four-minute limit)'
-    $runner = Start-Process -FilePath (Get-Command swift).Source -NoNewWindow -PassThru -ArgumentList @(
+    $runner = Start-Process -FilePath $swift -NoNewWindow -PassThru -ArgumentList @(
         'test', '--build-system', 'swiftbuild', '--skip-build', '--filter', 'WebhookHTTPSRetirementTests'
     )
     @{ id = $runner.Id; started = $runner.StartTime.ToUniversalTime().Ticks } |
