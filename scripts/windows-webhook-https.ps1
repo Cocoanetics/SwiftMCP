@@ -40,6 +40,9 @@ try {
     $env:SWIFTMCP_WEBHOOK_TLS = $folder
     swift test --build-system swiftbuild --skip-build --filter WebhookHTTPSRetirementTests
     if ($LASTEXITCODE -ne 0) { throw 'Windows pooled HTTPS retirement tests failed' }
+    $proof = Join-Path $folder 'completed.txt'
+    if (-not (Test-Path $proof)) { throw 'Windows HTTPS test did not execute to completion' }
+    Write-Host ('Windows pooled HTTPS evidence: ' + (Get-Content -Raw $proof))
 } finally {
     Remove-Item Env:SSL_CERT_FILE -ErrorAction SilentlyContinue
     Remove-Item Env:SWIFTMCP_WEBHOOK_TLS -ErrorAction SilentlyContinue

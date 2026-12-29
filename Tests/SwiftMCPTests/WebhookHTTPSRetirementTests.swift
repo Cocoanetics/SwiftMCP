@@ -78,6 +78,9 @@ struct WebhookHTTPSRetirementTests {
         let closed = Set(Self.events(at: eventFile).filter { $0.event == "closed" }.map(\.connection))
         #expect(closed.isDisjoint(with: connections.suffix(16)))
         try await checkCancellationAndDeadline(port: ports[0])
+        let folder = try #require(ProcessInfo.processInfo.environment["SWIFTMCP_WEBHOOK_TLS"])
+        let proof = "connections=\(connections.count), evicted=\(expectedClosed.count), retained=16"
+        try Data(proof.utf8).write(to: URL(fileURLWithPath: folder).appendingPathComponent("completed.txt"))
     }
 
     private func retainedEcho(port: Int, token: String, events: URL) async throws -> String {
