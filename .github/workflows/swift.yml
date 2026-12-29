@@ -16,13 +16,13 @@ env:
 jobs:
 
   build-macos:
-    # Only an explicitly selected same-repository PR can use the Studio.
-    # A unique job label lets a disposable runner serve just this attempt.
+    # GitHub first. MC opts in one job on one retry of this run.
     runs-on: >-
-      ${{ github.event_name == 'pull_request' &&
-          github.event.pull_request.head.repo.full_name == github.repository &&
-          vars.MC_TART_MACOS_PR == format('{0}', github.event.number) &&
-          format('mc-tart-macos-{0}-{1}', github.run_id, github.run_attempt) ||
+      ${{ github.run_attempt != '1' &&
+          ((github.event_name == 'push' && github.ref_type == 'branch') ||
+           (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) &&
+          vars[format('MC_TART_BUILD_MACOS_{0}_{1}', github.run_id, github.run_attempt)] == github.sha &&
+          format('mc-tart-build-macos-{0}-{1}', github.run_id, github.run_attempt) ||
           'xcode-27' }}
     timeout-minutes: 25
     steps:
@@ -42,13 +42,13 @@ jobs:
         run: swift test --disable-xctest --disable-index-store --build-system swiftbuild -v --skip-build
 
   build-ios:
-    # Only an explicitly selected same-repository PR can use the Studio.
-    # A unique job label lets a disposable runner serve just this attempt.
+    # GitHub first. MC opts in one job on one retry of this run.
     runs-on: >-
-      ${{ github.event_name == 'pull_request' &&
-          github.event.pull_request.head.repo.full_name == github.repository &&
-          vars.MC_TART_IOS_PR == format('{0}', github.event.number) &&
-          format('mc-tart-ios-{0}-{1}', github.run_id, github.run_attempt) ||
+      ${{ github.run_attempt != '1' &&
+          ((github.event_name == 'push' && github.ref_type == 'branch') ||
+           (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) &&
+          vars[format('MC_TART_BUILD_IOS_{0}_{1}', github.run_id, github.run_attempt)] == github.sha &&
+          format('mc-tart-build-ios-{0}-{1}', github.run_id, github.run_attempt) ||
           'xcode-27' }}
     timeout-minutes: 25
     steps:
