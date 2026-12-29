@@ -141,7 +141,26 @@ jobs:
       - name: Test — full (default traits)
         env:
           SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH: "32"
-        run: swift test --build-system swiftbuild -v --skip-build
+        shell: pwsh
+        run: |
+          # Trust only this public loopback fixture certificate, and remove it
+          # afterwards. Keep TLS verification enabled in the transport.
+          $certPath = Join-Path $PWD 'Tests/Fixtures/WebhookHTTPS/cert.pem'
+          $pem = Get-Content -Raw $certPath
+          $der = [Convert]::FromBase64String(($pem -replace '-----BEGIN CERTIFICATE-----|-----END CERTIFICATE-----|\s', ''))
+          $cert = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($der)
+          $store = [System.Security.Cryptography.X509Certificates.X509Store]::new('Root', 'CurrentUser')
+          $store.Open('ReadWrite')
+          $store.Add($cert)
+          $env:SSL_CERT_FILE = $certPath
+          try {
+            swift test --build-system swiftbuild -v --skip-build
+            if ($LASTEXITCODE -ne 0) { throw "Full Windows suite failed ($LASTEXITCODE)" }
+          } finally {
+            $store.Remove($cert)
+            $store.Close()
+            Remove-Item Env:SSL_CERT_FILE
+          }
 
   # Trait matrix: the tool/schema core and the `Client` feature must build
   # WITHOUT the `Server` trait, i.e. without swift-nio / swift-crypto /
