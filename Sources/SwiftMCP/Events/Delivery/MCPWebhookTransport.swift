@@ -81,9 +81,12 @@ public struct URLSessionWebhookTransport: MCPWebhookTransport {
         POSIXSignalShield.ignoreSIGPIPE()
         let request = Self.makeRequest(url: url, headers: headers, body: body, timeout: timeout)
 
+        #if os(Windows) && compiler(>=6.4) && compiler(<6.5)
+        try Task.checkCancellation()
+        #endif
         let collector = ResponseCollector(bodyLimit: bodyLimit)
         #if canImport(FoundationNetworking)
-        let (session, router) = WebhookFoundationSession.acquire()
+        let (session, router) = try WebhookFoundationSession.acquire(for: url)
         let task = session.dataTask(with: request)
         router.register(collector, for: task)
         #else
