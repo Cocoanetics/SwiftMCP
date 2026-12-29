@@ -32,7 +32,14 @@ jobs:
         run: swift test --build-system swiftbuild -v --skip-build
 
   build-ios:
-    runs-on: xcode-27
+    # Only an explicitly selected same-repository PR can use the Studio.
+    # A unique job label lets a disposable runner serve just this attempt.
+    runs-on: >-
+      ${{ github.event_name == 'pull_request' &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          vars.MC_TART_IOS_PR == format('{0}', github.event.number) &&
+          format('mc-tart-ios-{0}-{1}', github.run_id, github.run_attempt) ||
+          'xcode-27' }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v6
