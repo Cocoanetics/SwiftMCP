@@ -48,6 +48,12 @@ internal enum UserInfoSafeRead {
         attempt: Attempt
     ) async throws -> (Data, URLResponse) {
         try Task.checkCancellation()
+        // Unlimited validation has no stall threshold and never recovers.
+        if timeLimit == .infinity {
+            let result = try await attempt(Window(stallDeadline: .infinity, deadline: .infinity), Progress())
+            try Task.checkCancellation()
+            return result
+        }
         guard timeLimit.isFinite, timeLimit > 0 else { throw URLError(.timedOut) }
         let start = now()
         let deadline = start + timeLimit
@@ -112,7 +118,11 @@ internal enum UserInfoSafeRead {
                 try Task.checkCancellation()
                 guard ProcessInfo.processInfo.systemUptime < window.deadline else { throw URLError(.timedOut) }
                 // Refuse redirects: recovery must not replay a different endpoint.
-                let (bytes, response) = try await session.bytes(for: request, delegate: NoRedirectDelegate())
+                let (bytes, response) = try await session.bytes(for: request, delegate: NoRedirectDelegate {
+                    // SwiftCross buffers refused redirect bodies before bytes(for:)
+                    // returns. Headers already forbid recovery at this point.
+                    progress.markResponse()
+                })
                 defer { bytes.task.cancel() }
                 guard progress.markResponse() else { throw CancellationError() }
                 var body = Data()
@@ -125,6 +135,7 @@ internal enum UserInfoSafeRead {
             } catch { continuation.finish(throwing: error) }
         }
         let timer = Task {
+            guard window.deadline.isFinite else { return }
             try await wait(until: window.stallDeadline)
             if !progress.abandonIfWaiting() { try await wait(until: window.deadline) }
             continuation.finish(throwing: Failure.stalled)

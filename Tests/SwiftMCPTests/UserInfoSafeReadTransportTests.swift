@@ -23,6 +23,68 @@ struct UserInfoSafeReadTransportTests {
         #expect(server.acceptedConnections == 2)
     }
 
+    @Test("Unlimited validation reaches the transport")
+    func unlimited() async throws {
+        let server = try KeepAliveTestServer()
+        defer { server.stop() }
+        let (body, _) = try await UserInfoSafeRead.data(for: request(port: server.port), timeLimit: .infinity)
+        #expect(String(data: body, encoding: .utf8) == "conn=1:")
+        #expect(server.acceptedConnections == 1)
+    }
+
+    @Test("Redirect headers forbid recovery while the body stalls", arguments: [false, true])
+    func stalledRedirect(exceedsDeadline: Bool) async throws {
+        let requests = HTTPTransportBox(0)
+        let bodies = HTTPTransportBox<[AsyncStream<Data>.Continuation]>([])
+        defer { for body in bodies.value { body.finish() } }
+        let followed = HTTPTransportBox(0)
+        let server = HTTPSSETransport(host: "127.0.0.1", port: 0)
+        server.addRoute(.get, "/userinfo", handler: { _ in
+            requests.modify { $0 += 1 }
+            let chunks = AsyncStream<Data>.makeStream()
+            bodies.modify { $0.append(chunks.continuation) }
+            chunks.continuation.yield(Data("redirect".utf8))
+            if !exceedsDeadline {
+                let finish = Task {
+                    defer { chunks.continuation.finish() }
+                    do { try await Task.sleep(nanoseconds: 3_000_000_000) } catch { return }
+                }
+                chunks.continuation.onTermination = { _ in finish.cancel() }
+            }
+            return HTTPRouteResponse(status: .found, headerFields: [.location: "/target"], body: chunks.stream)
+        })
+        server.addRoute(.get, "/target", handler: { _ in
+            followed.modify { $0 += 1 }
+            return HTTPRouteResponse<Data?>(status: .ok, body: nil)
+        })
+        try await server.start()
+        do {
+            // A refused redirect is buffered by SwiftCross on affected Windows
+            // builds. Native Foundation may return it without waiting for its body.
+            if exceedsDeadline {
+                #if canImport(Darwin) || (os(Windows) && compiler(<6.5))
+                let error = await #expect(throws: URLError.self) {
+                    _ = try await UserInfoSafeRead.data(for: request(port: server.port), timeLimit: 4)
+                }
+                #expect(error?.code == .timedOut)
+                #else
+                _ = try await UserInfoSafeRead.data(for: request(port: server.port), timeLimit: 4)
+                #endif
+            } else {
+                let (body, response) = try await UserInfoSafeRead.data(for: request(port: server.port), timeLimit: 4)
+                #expect((response as? HTTPURLResponse)?.statusCode == 302)
+                #if os(Windows) && compiler(<6.5)
+                #expect(body == Data("redirect".utf8))
+                #else
+                _ = body
+                #endif
+            }
+            #expect(requests.value == 1)
+            #expect(followed.value == 0)
+            try await server.stop()
+        } catch { try? await server.stop(); throw error }
+    }
+
     @Test("Cancellation of a silent connection does not start recovery")
     func cancelSilentConnection() async throws {
         let server = try KeepAliveTestServer(neverAnswers: true)

@@ -104,7 +104,7 @@ struct UserInfoSafeReadTests {
         #expect(state.count == 1)
     }
 
-    @Test("Expired budgets never start a request", arguments: [0.0, -1, .infinity, .nan])
+    @Test("Expired budgets never start a request", arguments: [0.0, -1, -.infinity, .nan])
     func noBudget(limit: TimeInterval) async {
         let state = State()
         await #expect(throws: URLError.self) {
@@ -114,6 +114,31 @@ struct UserInfoSafeReadTests {
             }
         }
         #expect(state.count == 0)
+    }
+
+    @Test("Unlimited validation makes one attempt without a recovery deadline")
+    func unlimited() async throws {
+        let state = State()
+        let (body, _) = try await UserInfoSafeRead.run(timeLimit: .infinity) { window, _ in
+            _ = state.call()
+            #expect(window.stallDeadline == .infinity)
+            #expect(window.deadline == .infinity)
+            return Self.response()
+        }
+        #expect(body == Data("ok".utf8))
+        #expect(state.count == 1)
+    }
+
+    @Test("Unlimited validation never retries a stalled attempt")
+    func unlimitedStall() async {
+        let state = State()
+        await #expect(throws: UserInfoSafeRead.Failure.self) {
+            _ = try await UserInfoSafeRead.run(timeLimit: .infinity) { _, _ in
+                _ = state.call()
+                throw UserInfoSafeRead.Failure.stalled
+            }
+        }
+        #expect(state.count == 1)
     }
 
     @Test("Cancellation prevents both the first attempt and a retry", arguments: [false, true])
@@ -145,6 +170,25 @@ struct UserInfoSafeReadTests {
         #expect(progress.markResponse())
         #expect(!progress.abandonIfWaiting())
         #expect(progress.hasResponse)
+    }
+
+    @Test("Redirect callback records progress before refusing the redirect")
+    func redirectHeaders() throws {
+        let progress = UserInfoSafeRead.Progress()
+        let delegate = NoRedirectDelegate { progress.markResponse() }
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.finishTasksAndInvalidate() }
+        let url = URL(string: "https://example.com/userinfo")!
+        let task = session.dataTask(with: url)
+        defer { task.cancel() }
+        let response = try #require(HTTPURLResponse(url: url, statusCode: 302, httpVersion: nil,
+                                                   headerFields: ["Location": "/target"]))
+        delegate.urlSession(session, task: task, willPerformHTTPRedirection: response,
+                            newRequest: URLRequest(url: url.appendingPathComponent("target"))) { request in
+            #expect(request == nil)
+            #expect(progress.hasResponse)
+            #expect(!progress.abandonIfWaiting())
+        }
     }
 
     @Test("Each attempt has a distinct pool identity and no shared credentials or cache")
