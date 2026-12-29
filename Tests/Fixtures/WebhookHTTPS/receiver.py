@@ -1,6 +1,6 @@
 """Loopback TLS fixture; deliberately ignores Connection: close to retain TLS.
 
-The private key is public test data. Never use this certificate outside tests.
+Loads a fresh job-local certificate/key; no signing material lives in the repo.
 """
 import http.server
 import json
@@ -8,14 +8,33 @@ import pathlib
 import ssl
 import sys
 import threading
+import uuid
 
-root = pathlib.Path(__file__).parent
+root = pathlib.Path(sys.argv[2])
+events = pathlib.Path(sys.argv[1] + ".events")
+event_lock = threading.Lock()
+
+
+def record(event, connection, token=""):
+    with event_lock, events.open("a") as output:
+        output.write(json.dumps(dict(event=event, connection=connection, token=token)) + "\n")
+
 context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
 context.load_cert_chain(root / "cert.pem", root / "key.pem")
 
 
 class Receiver(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+
+    def setup(self):
+        super().setup()
+        self.connection_id = str(uuid.uuid4())
+
+    def finish(self):
+        try:
+            super().finish()
+        finally:
+            record("closed", self.connection_id)
 
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
@@ -31,6 +50,7 @@ class Receiver(http.server.BaseHTTPRequestHandler):
         self.wfile.write(body)
         self.wfile.flush()
         self.close_connection = False
+        record("response", self.connection_id, body.decode("utf-8"))
 
     def log_message(self, *_):
         pass

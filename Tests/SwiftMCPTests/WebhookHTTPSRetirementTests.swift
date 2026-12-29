@@ -4,71 +4,121 @@ import SwiftCross
 import Testing
 @testable import SwiftMCP
 
-/// The Windows test launcher installs only the fixture certificate and supplies
-/// SSL_CERT_FILE before Foundation initializes curl. No trust bypass in production.
-@Suite("Windows webhook HTTPS retirement", .tags(.unit), .loopbackShared, .timeLimit(.minutes(3)))
+@Suite("Windows webhook HTTPS retirement", .tags(.unit), .loopbackExclusive, .timeLimit(.minutes(3)))
 struct WebhookHTTPSRetirementTests {
-    @Test("Repeated pooled TLS eviction, cancellation, redirects and bounded bodies")
-    func repeatedHTTPSRetirement() async throws {
-        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("Fixtures/WebhookHTTPS")
-        let ready = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: ready) }
-        let python = try #require(ProcessInfo.processInfo.environment["PATH"]?.components(separatedBy: ";")
-            .map { URL(fileURLWithPath: $0).appendingPathComponent("python.exe") }
-            .first { FileManager.default.isExecutableFile(atPath: $0.path) })
+    private struct Event: Decodable {
+        let event: String
+        let connection: String
+        let token: String
+    }
+
+    private final class Fixture {
         let process = Process()
         let input = Pipe()
-        process.executableURL = python
-        process.arguments = [root.appendingPathComponent("receiver.py").path, ready.path]
-        process.standardInput = input
-        process.standardOutput = FileHandle.nullDevice
-        try process.run()
-        defer {
+        let ready = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        var events: URL { ready.appendingPathExtension("events") }
+
+        init() throws {
+            let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+                .appendingPathComponent("Fixtures/WebhookHTTPS")
+            let trust = try #require(ProcessInfo.processInfo.environment["SWIFTMCP_WEBHOOK_TLS"])
+            process.executableURL = try #require(ProcessInfo.processInfo.environment["PATH"]?
+                .components(separatedBy: ";").map { URL(fileURLWithPath: $0).appendingPathComponent("python.exe") }
+                .first { FileManager.default.isExecutableFile(atPath: $0.path) })
+            process.arguments = [root.appendingPathComponent("receiver.py").path, ready.path, trust]
+            process.standardInput = input
+            process.standardOutput = FileHandle.nullDevice
+            try process.run()
+        }
+
+        deinit {
             try? input.fileHandleForWriting.close()
-            process.waitUntilExit()
+            if process.isRunning { process.waitUntilExit() }
+            for path in [ready, events] { try? FileManager.default.removeItem(at: path) }
         }
-        let started = await HTTPTransportTestHelpers.waitForCondition {
+    }
+
+    /// Ignore only an unfinished final JSONL record while the fixture is writing.
+    private static func events(at url: URL) -> [Event] {
+        guard let data = try? Data(contentsOf: url), let text = String(data: data, encoding: .utf8) else { return [] }
+        return text.components(separatedBy: "\n").dropLast().compactMap {
+            try? JSONDecoder().decode(Event.self, from: Data($0.utf8))
+        }
+    }
+
+    @Test("Retire retained TLS connections before testing head/body cancellation separately")
+    func repeatedHTTPSRetirement() async throws {
+        let fixture = try Fixture()
+        defer { withExtendedLifetime(fixture) {} }
+        let ready = fixture.ready
+        try #require(await HTTPTransportTestHelpers.waitForCondition {
             FileManager.default.fileExists(atPath: ready.path)
-        }
-        try #require(started)
+        })
         let ports = try JSONDecoder().decode([Int].self, from: Data(contentsOf: ready))
-        let transport = URLSessionWebhookTransport()
+        try #require(ports.count == 72)
         let initialRetirements = WebhookFoundationSession.originPool.retirementCount
+        var connections: [String] = []
+        // Only fully consumed keep-alive responses in this phase. No head-only,
+        // bounded-read cancellation, deadlines or server closes can empty them.
         for round in 0..<3 {
             for port in ports {
-                let base = "https://127.0.0.1:\(port)"
-                let body = Data("round-\(round)-port-\(port)".utf8)
-                let echo = try await transport.post(
-                    url: URL(string: "\(base)/echo")!, headers: [:], body: body,
-                    timeout: 10, maxResponseBytes: 4096
-                )
-                #expect(echo.body == body)
-                let bounded = try await transport.post(
-                    url: URL(string: "\(base)/echo")!, headers: [:], body: body,
-                    timeout: 10, maxResponseBytes: 4
-                )
-                #expect(bounded.body == body.prefix(4))
-                let head = try await transport.post(
-                    url: URL(string: "\(base)/redirect")!, headers: [:], body: body, timeout: 10
-                )
-                #expect(head.statusCode == 302)
-                #expect(head.body == nil)
-                #expect(await HTTPTransportTestHelpers.waitForCondition { WebhookFoundationSession.inFlightCount == 0 })
+                let connection = try await retainedEcho(port: port, token: "\(round)-\(port)", events: fixture.events)
+                connections.append(connection)
                 #expect(WebhookFoundationSession.originPool.liveCount <= 64)
             }
         }
-        #expect(WebhookFoundationSession.originPool.retirementCount - initialRetirements >= 100)
+        let expectedClosed = Set(connections.dropLast(16))
+        let eventFile = fixture.events
+        #expect(await HTTPTransportTestHelpers.waitForCondition {
+            let closed = Set(Self.events(at: eventFile).filter { $0.event == "closed" }.map(\.connection))
+            return closed.isSuperset(of: expectedClosed)
+        })
+        #expect(expectedClosed.count >= 100)
+        #expect(WebhookFoundationSession.originPool.retirementCount - initialRetirements >= expectedClosed.count)
+        let closed = Set(Self.events(at: eventFile).filter { $0.event == "closed" }.map(\.connection))
+        #expect(closed.isDisjoint(with: connections.suffix(16)))
         try await checkCancellationAndDeadline(port: ports[0])
+    }
+
+    private func retainedEcho(port: Int, token: String, events: URL) async throws -> String {
+        let body = Data(token.utf8)
+        for _ in 0..<2 {
+            let echo = try await URLSessionWebhookTransport().post(
+                url: URL(string: "https://127.0.0.1:\(port)/echo")!, headers: [:], body: body,
+                timeout: 10, maxResponseBytes: 4096
+            )
+            #expect(echo.body == body)
+            try #require(await HTTPTransportTestHelpers.waitForCondition {
+                WebhookFoundationSession.inFlightCount == 0
+            })
+        }
+        try #require(await HTTPTransportTestHelpers.waitForCondition {
+            Self.events(at: events).filter { $0.event == "response" && $0.token == token }.count == 2
+        })
+        let responses = Self.events(at: events).filter { $0.event == "response" && $0.token == token }
+        try #require(responses.count == 2)
+        let connection = try #require(responses.first?.connection)
+        #expect(responses.allSatisfy { $0.connection == connection })
+        #expect(!Self.events(at: events).contains { $0.event == "closed" && $0.connection == connection })
+        return connection
     }
 
     private func checkCancellationAndDeadline(port: Int) async throws {
         let pool = WebhookFoundationSession.originPool
         let transport = URLSessionWebhookTransport()
-        let silent = URL(string: "https://127.0.0.1:\(port)/silent")!
-        let operation = Task {
-            try await transport.post(url: silent, headers: [:], body: Data(), timeout: 10)
-        }
+        let base = "https://127.0.0.1:\(port)"
+        let body = Data("bounded-response".utf8)
+        let bounded = try await transport.post(
+            url: URL(string: "\(base)/echo")!, headers: [:], body: body, timeout: 10, maxResponseBytes: 4
+        )
+        #expect(bounded.body == body.prefix(4))
+        let head = try await transport.post(
+            url: URL(string: "\(base)/redirect")!, headers: [:], body: body, timeout: 10
+        )
+        #expect(head.statusCode == 302)
+        #expect(head.body == nil)
+        let silent = URL(string: "\(base)/silent")!
+        let operation = Task { try await transport.post(url: silent, headers: [:], body: Data(), timeout: 10) }
         try await Task.sleep(nanoseconds: 100_000_000)
         operation.cancel()
         await #expect(throws: CancellationError.self) { try await operation.value }

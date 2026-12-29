@@ -39,16 +39,28 @@ busy, no reuse across origins, delayed invalidation acknowledgements and
 recovery of capacity. Existing lifecycle tests cover cancellation before
 starting and during connection setup, timeouts, redirects and response limits.
 
-The required full Windows CI suite additionally runs
-WebhookHTTPSRetirementTests. Its Python standard-library fixture offers 72
-loopback TLS origins and deliberately ignores Connection: close. Three rounds
-check exact echoes, bounded reads, redirect refusal and head-only responses,
-then cancellation and a deadline. An explicit retirement count requires at
-least 100 completed retirements, so completing requests without eviction cannot
-pass. The public fixture key is test data. CI temporarily trusts its certificate
-in the current user's store and sets SSL_CERT_FILE before starting the process;
-it removes that trust afterwards. Production TLS verification is unchanged.
-The Client-only NIO-free build/test steps and full Windows suite remain gates.
+The Windows CI job runs the full suite with the HTTPS suite excluded, then
+requires the dedicated WebhookHTTPSRetirementTests invocation to pass as well.
+The lifecycle and HTTPS suites use the exclusive loopback gate so their child
+requests cannot collectively exhaust the global cap. The Python fixture offers
+72 loopback TLS origins and deliberately ignores Connection: close. Three rounds
+of fully consumed keep-alive echoes assert reuse of the same connection, verify
+it remains open before eviction, and require the first 200 connections to close
+after their sessions retire while the last 16 stay open. Server-side connection
+IDs, response records and EOF records provide independent evidence in addition
+to the pool retirement counter. Head-only, bounded reads, cancellation and
+deadline checks follow in a separate phase, so they cannot empty the connections
+whose retirement is being measured.
+
+No certificates or keys are committed. The dedicated launcher rejects every
+runner except disposable GitHub-hosted runners before mutating trust. It creates
+a random one-day, non-CA loopback certificate/key under RUNNER_TEMP, records its
+thumbprint before adding current-user trust, and exports SSL_CERT_FILE only to
+the dedicated test process and its fixture child. Cleanup runs both in finally
+and in a separate always() workflow step on failure/cancellation; disposable
+host teardown covers forced job termination where no further step can run.
+The regular full suite and Client-only gates run without fixture trust.
+Production TLS verification is unchanged.
 
 Windows execution is required before adoption; the local macOS checks cannot
 establish Windows TLS teardown safety. This change claims no measured crash-rate
