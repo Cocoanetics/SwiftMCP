@@ -10,6 +10,9 @@ on:
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
+# The suite uses Swift Testing only. Disable XCTest support on test builds and
+# runs: SwiftBuild's unused XCTest discovery otherwise requires an index store.
+# The Windows job checks for new XCTest sources on every PR, on all platforms.
 jobs:
 
   build-macos:
@@ -34,9 +37,9 @@ jobs:
           echo "$version"
           echo "$version" | grep -qE 'Swift version 6\.4(\.[0-9]+)?([[:space:]]|$)' || { echo "::error::Expected Swift 6.4.x"; exit 1; }
       - name: Build (macOS)
-        run: swift build --build-system swiftbuild --build-tests -v
+        run: swift build --disable-index-store --build-system swiftbuild --build-tests --disable-xctest -v
       - name: Test (macOS)
-        run: swift test --build-system swiftbuild -v --skip-build
+        run: swift test --disable-xctest --disable-index-store --build-system swiftbuild -v --skip-build
 
   build-ios:
     # Only an explicitly selected same-repository PR can use the Studio.
@@ -75,7 +78,7 @@ jobs:
         # *dependency* (not first-party SwiftMCPMacros), and xcodebuild refuses to
         # run a dependency's macro plugin untrusted in non-interactive CI. The
         # other jobs use `swift build`, which trusts package macros by default.
-        run: xcodebuild -scheme SwiftMCP -destination 'generic/platform=iOS' -skipMacroValidation build
+        run: xcodebuild -scheme SwiftMCP -destination 'generic/platform=iOS' -skipMacroValidation COMPILER_INDEX_STORE_ENABLE=NO build
 
   build-linux:
     runs-on: ubuntu-latest
@@ -90,9 +93,9 @@ jobs:
           echo "$version"
           echo "$version" | grep -qE 'Swift version 6\.4(\.[0-9]+)?([[:space:]]|$)' || { echo "::error::Expected Swift 6.4.x"; exit 1; }
       - name: Build (Linux)
-        run: swift build --build-system swiftbuild --build-tests -v
+        run: swift build --disable-index-store --build-system swiftbuild --build-tests --disable-xctest -v
       - name: Test (Linux)
-        run: swift test --build-system swiftbuild -v --skip-build
+        run: swift test --disable-xctest --disable-index-store --build-system swiftbuild -v --skip-build
 
   # Windows runs in two parts within a single job, and both have to pass:
   #
@@ -102,12 +105,15 @@ jobs:
   #    the client, these steps fail.
   #
   # 2. The full, default-traits package builds, and the whole suite runs,
-  #    server tests included (#429).
+  #    server tests included (#429). It uses a patched swift-nio until a release
+  #    has the fix for the crash of #468; see docs/windows-swift-nio.md.
   build-windows:
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v6
+      - name: Guard Swift Testing-only CI configuration
+        run: python scripts/check-ci-test-framework.py
       - name: Setup Swift
         uses: SwiftyLab/setup-swift@latest
         with:
@@ -144,18 +150,26 @@ jobs:
           "VCToolsInstallDir=$($toolset.FullName)\" >> $env:GITHUB_ENV
           "Using: $($toolset.Name)"
       - name: Build SwiftMCP library — Client trait only (no swift-nio)
-        run: swift build --build-system swiftbuild --target SwiftMCP --traits Client
+        run: swift build --disable-index-store --build-system swiftbuild --target SwiftMCP --traits Client
       - name: Test — non-server suite (Client + OpenAPI, no swift-nio)
-        run: swift test --build-system swiftbuild --traits "Client,OpenAPI"
+        run: swift test --disable-xctest --disable-index-store --build-system swiftbuild --traits "Client,OpenAPI"
+      # Both steps fail if swift-nio resolves to anything but the patched commit.
+      # The second one checks what the build used, before the tests rely on it.
+      - name: Use the swift-nio with the WSAPoll fix
+        run: python scripts/use-patched-swift-nio.py
       - name: Build — full (default traits, with swift-nio)
-        run: swift build --build-system swiftbuild --build-tests -v
+        run: swift build --disable-index-store --build-system swiftbuild --build-tests --disable-xctest -v
+      - name: Verify the swift-nio that was built
+        run: python scripts/use-patched-swift-nio.py --verify
       # At most 32 test cases at a time, as on Android. Swift Testing would start all
       # of them at once: more than 1,100, most with a server of their own. On this
       # machine's four cores some requests to them then got no answer for a minute.
       - name: Test — full (default traits)
         env:
           SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH: "32"
-        run: swift test --build-system swiftbuild -v --skip-build
+          # Verified above, so stopUnderConnectionChurn can run.
+          SWIFTMCP_PATCHED_SWIFT_NIO: "1"
+        run: swift test --disable-xctest --disable-index-store --build-system swiftbuild -v --skip-build
 
   # Trait matrix: the tool/schema core and the `Client` feature must build
   # WITHOUT the `Server` trait, i.e. without swift-nio / swift-crypto /
@@ -177,13 +191,13 @@ jobs:
           echo "$version"
           echo "$version" | grep -qE 'Swift version 6\.4(\.[0-9]+)?([[:space:]]|$)' || { echo "::error::Expected Swift 6.4.x"; exit 1; }
       - name: Build SwiftMCP library — core only (all traits disabled)
-        run: swift build --build-system swiftbuild --target SwiftMCP --disable-default-traits
+        run: swift build --disable-index-store --build-system swiftbuild --target SwiftMCP --disable-default-traits
       - name: Build SwiftMCP library — Client trait only (no swift-nio)
-        run: swift build --build-system swiftbuild --target SwiftMCP --traits Client
+        run: swift build --disable-index-store --build-system swiftbuild --target SwiftMCP --traits Client
       - name: Build whole package — Client + OpenAPI (no swift-nio)
-        run: swift build --build-system swiftbuild --traits "Client,OpenAPI"
+        run: swift build --disable-index-store --build-system swiftbuild --traits "Client,OpenAPI"
       - name: Test — non-server suite (Client + OpenAPI, no swift-nio)
-        run: swift test --build-system swiftbuild --traits "Client,OpenAPI"
+        run: swift test --disable-xctest --disable-index-store --build-system swiftbuild --traits "Client,OpenAPI"
 
   # A downstream package that depends on SwiftMCP with only the `Server` trait
   # (#360). `@MCPServer` always emits a nested `Client`, which then binds to the
@@ -202,7 +216,7 @@ jobs:
           echo "$version"
           echo "$version" | grep -qE 'Swift version 6\.4(\.[0-9]+)?([[:space:]]|$)' || { echo "::error::Expected Swift 6.4.x"; exit 1; }
       - name: Build @MCPServer consumer — Server trait only
-        run: swift build --build-system swiftbuild --package-path Tests/Fixtures/ServerOnlyConsumer
+        run: swift build --disable-index-store --build-system swiftbuild --package-path Tests/Fixtures/ServerOnlyConsumer
 
   # A normal Android run (build + emulator boot + test) finishes in ~8 min. But
   # when a test FAILS, the emulator teardown can hang (`adb emu kill` → "stop:
@@ -244,7 +258,7 @@ jobs:
           # ubuntu26.04 host toolchain (the download 404s).
           swift-version: "6.4.2"
           # Use the backend that fixes macro-dependent Android test discovery (SwiftPM #8094).
-          swift-build-flags: --build-system swiftbuild
+          swift-build-flags: --build-system swiftbuild --disable-index-store --disable-xctest
           run-tests: false
       # The action frees this space only when it runs the tests itself.
       - name: Free disk space for the emulator
@@ -350,4 +364,4 @@ jobs:
             https://download.swift.org/swift-6.4.2-release/static-sdk/swift-6.4.2-RELEASE/swift-6.4.2-RELEASE_static-linux-0.1.0.artifactbundle.tar.gz \
             --checksum 3786b179936d9cc9e266dd506bd1654176358d7b25288e243359f4d17cc4dc5a
       - name: Build (Static Linux SDK, musl)
-        run: swift build --swift-sdk x86_64-swift-linux-musl
+        run: swift build --disable-index-store --swift-sdk x86_64-swift-linux-musl
