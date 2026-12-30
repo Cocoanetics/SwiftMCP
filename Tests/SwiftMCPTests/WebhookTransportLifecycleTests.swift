@@ -14,7 +14,7 @@ import SwiftCross
 import Testing
 @testable import SwiftMCP
 
-@Suite("Webhook transport lifecycle", .tags(.unit), .loopbackShared, .timeLimit(.minutes(1)))
+@Suite("Webhook transport lifecycle", .tags(.unit), .loopbackExclusive, .timeLimit(.minutes(1)))
 struct WebhookTransportLifecycleTests {
     @Test("Webhook delivery and verification enforce the whole-request timeout")
     func webhookWholeRequestTimeout() async throws {

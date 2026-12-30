@@ -10,19 +10,10 @@
 import Foundation
 import SwiftCross
 
-/// Process-wide sessions for webhook deliveries and callback verifications.
-///
-/// Each session runs one request at a time, so there are as many as ever ran at
-/// once. They are kept forever, because releasing one aborts the process under
-/// libcurl 8.11+ (see ``SharedFoundationSessions``). Foundation also targets
-/// every session at a shared serial queue, so cancelling a DNS lookup can still
-/// delay other sessions until the lookup ends.
-///
-/// Keep each session serial until its task's completion callback. This preserves
-/// per-task routing, but does not establish safety from the Windows socket-close
-/// fault in curl 8.9.1: even a serial session can evict a connection while it is
-/// still watched when several receivers answer immediately. Webhooks remain an
-/// open part of #465; see docs/webhook-connection-measurement.md.
+/// Serial webhook sessions. Windows Swift 6.1–6.4 uses origin-bound, bounded sessions
+/// with callback-ordered retirement (#494). Other FoundationNetworking platforms
+/// retain the historical process-lifetime pool because newer curl versions have
+/// a separate pooled-TLS teardown fault; see `SharedFoundationSessions`.
 internal enum WebhookFoundationSession {
     private struct Entry {
         let session: URLSession
@@ -41,7 +32,7 @@ internal enum WebhookFoundationSession {
                     return (entries[index].session, entries[index].router)
                 }
                 let index = entries.count
-                let router = WebhookSessionRouter { self.release(index) }
+                let router = WebhookSessionRouter(didComplete: { self.release(index) })
                 let session = SharedFoundationSessions.makeIsolatedSession(delegate: router)
                 entries.append(Entry(session: session, router: router, busy: true))
                 return (session, router)
@@ -59,10 +50,58 @@ internal enum WebhookFoundationSession {
 
     private static let pool = Pool()
 
-    static func acquire() -> (URLSession, WebhookSessionRouter) { pool.acquire() }
+    // Swift 6.1–6.4 Windows ships the affected curl 8.9.1. Do not extend this
+    // selector to toolchains with the separate pooled-TLS teardown fault.
+    #if os(Windows) && compiler(<6.5)
+    static let originPool: WebhookOriginSessionPool<OriginSession> = .init(make: { id in
+        let queue = OperationQueue()
+        queue.maxConcurrentOperationCount = 1
+        let router = WebhookSessionRouter(didComplete: {
+            queue.addOperation { originPool.release(id) }
+        }, didInvalidate: {
+            queue.addOperation { originPool.didInvalidate(id) }
+        })
+        let session = SharedFoundationSessions.makeIsolatedSession(delegate: router, delegateQueue: queue)
+        return OriginSession(id: id, session: session, router: router)
+    }, invalidate: { entry in
+        entry.session.finishTasksAndInvalidate()
+    })
+
+    static func reserve(
+        for url: URL, before deadline: WebhookAdmissionDeadline
+    ) async throws -> WebhookFoundationLease {
+        let entry = try await originPool.acquire(for: WebhookOrigin(url), before: deadline)
+        return WebhookFoundationLease(session: entry.session, router: entry.router, deadline: deadline) {
+            originPool.release(entry.id)
+        }
+    }
+
+    struct OriginSession: Sendable {
+        let id: UUID
+        let session: URLSession
+        let router: WebhookSessionRouter
+    }
+    #endif
+
+    static func acquire(
+        for url: URL, before deadline: WebhookAdmissionDeadline
+    ) async throws -> (URLSession, WebhookSessionRouter) {
+        #if os(Windows) && compiler(<6.5)
+        let entry = try await originPool.acquire(for: WebhookOrigin(url), before: deadline)
+        return (entry.session, entry.router)
+        #else
+        return pool.acquire()
+        #endif
+    }
 
     /// Includes cancelled tasks until Foundation reports completion.
-    static var inFlightCount: Int { pool.inFlightCount }
+    static var inFlightCount: Int {
+        #if os(Windows) && compiler(<6.5)
+        originPool.inFlightCount
+        #else
+        pool.inFlightCount
+        #endif
+    }
 }
 
 /// Routes the `URLSessionDataDelegate` callbacks of one webhook session to the
@@ -72,8 +111,16 @@ internal final class WebhookSessionRouter: NSObject, URLSessionDataDelegate, @un
     private var collectors: [Int: ResponseCollector] = [:]
     private let didComplete: @Sendable () -> Void
 
-    init(didComplete: @escaping @Sendable () -> Void) {
+    private let didInvalidate: @Sendable () -> Void
+
+    init(didComplete: @escaping @Sendable () -> Void,
+         didInvalidate: @escaping @Sendable () -> Void = {}) {
         self.didComplete = didComplete
+        self.didInvalidate = didInvalidate
+    }
+
+    func urlSession(_ session: URLSession, didBecomeInvalidWithError error: Error?) {
+        didInvalidate()
     }
 
     func register(_ collector: ResponseCollector, for task: URLSessionTask) {
@@ -118,4 +165,33 @@ internal final class WebhookSessionRouter: NSObject, URLSessionDataDelegate, @un
         completionHandler(nil)
     }
 }
+/// Owns an unused reservation until a task takes it or preparation aborts.
+internal final class WebhookFoundationLease: @unchecked Sendable {
+    let deadline: WebhookAdmissionDeadline
+    private let session: URLSession
+    private let router: WebhookSessionRouter
+    private let release: @Sendable () -> Void
+    private let lock = NSLock()
+    private var consumed = false
+
+    init(session: URLSession, router: WebhookSessionRouter, deadline: WebhookAdmissionDeadline,
+         release: @escaping @Sendable () -> Void) {
+        self.session = session
+        self.router = router
+        self.deadline = deadline
+        self.release = release
+    }
+
+    func take() throws -> (URLSession, WebhookSessionRouter) {
+        try Task.checkCancellation()
+        return try lock.withLock {
+            guard !consumed, !deadline.hasExpired else { throw MCPWebhookAdmissionError.capacityUnavailable }
+            consumed = true
+            return (session, router)
+        }
+    }
+
+    deinit { if !consumed { release() } }
+}
+
 #endif

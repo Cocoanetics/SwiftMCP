@@ -1,8 +1,9 @@
 # Webhook connection-close measurement (#465, #479)
 
 Serial webhook sessions are not established safe from curl 8.9.1's early socket
-close. #479 is **part of #465** and must not close it. No production mitigation
-is implemented in this PR.
+close. #479 is **part of #465** and must not close it. This measurement itself implemented no production mitigation. The separate
+#494 defense and its evidence requirements are documented in
+[windows-webhook-session-defense.md](windows-webhook-session-defense.md).
 
 ## Comparison
 

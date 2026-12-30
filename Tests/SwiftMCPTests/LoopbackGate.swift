@@ -37,7 +37,7 @@ actor LoopbackGate {
         if exclusive { exclusiveHeld = false } else { holders -= 1 }
         while let next = waiters.first {
             if next.exclusive {
-                guard holders == 0 else { return }
+                guard holders == 0 && !exclusiveHeld else { return }
             } else if exclusiveHeld {
                 return
             }

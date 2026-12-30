@@ -17,6 +17,8 @@ public enum MCPCallbackVerificationFailure: String, Error, Sendable, Equatable {
     case challengeFailed = "challenge_failed"
     /// The receiver did not answer within the delivery timeout.
     case timeout
+    /// The local server could not admit a request; the callback was not contacted.
+    case localCapacity = "local_capacity"
     /// The URL was blocked by the policy, did not resolve, or the connection failed.
     case unreachable
 }
@@ -34,6 +36,10 @@ extension MCPEventDeliveryEngine {
         configuration: MCPEventDeliveryConfiguration
     ) async -> MCPCallbackVerificationFailure? {
         guard let target = URL(string: url) else { return .unreachable }
+        let transport: any MCPWebhookTransport
+        do {
+            transport = try await configuration.transport.admitted(url: target, timeout: configuration.timeout)
+        } catch is MCPWebhookAdmissionError { return .localCapacity } catch { return .unreachable }
         do {
             // The same vetting as every delivery attempt: HTTPS, public addresses only.
             _ = try await configuration.urlPolicy.validate(url, resolver: configuration.resolver)
@@ -53,10 +59,12 @@ extension MCPEventDeliveryEngine {
         )
         let response: MCPWebhookResponse
         do {
-            response = try await configuration.transport.post(
+            response = try await transport.post(
                 url: target, headers: headers, body: body,
                 timeout: configuration.timeout, maxResponseBytes: verificationResponseLimit
             )
+        } catch is MCPWebhookAdmissionError {
+            return .localCapacity
         } catch {
             return (error as? URLError)?.code == .timedOut ? .timeout : .unreachable
         }

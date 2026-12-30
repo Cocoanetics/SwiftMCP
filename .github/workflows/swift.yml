@@ -169,7 +169,16 @@ jobs:
           SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH: "32"
           # Verified above, so stopUnderConnectionChurn can run.
           SWIFTMCP_PATCHED_SWIFT_NIO: "1"
-        run: swift test --disable-xctest --disable-index-store --build-system swiftbuild -v --skip-build
+        run: swift test --disable-xctest --disable-index-store --build-system swiftbuild -v --skip-build --skip WebhookHTTPSRetirementTests
+      - name: Test — isolated Windows pooled HTTPS retirement
+        timeout-minutes: 6
+        shell: pwsh
+        run: ./scripts/windows-webhook-https.ps1
+      - name: Remove ephemeral webhook trust after failure or cancellation
+        timeout-minutes: 2
+        if: always() && runner.environment == 'github-hosted'
+        shell: pwsh
+        run: ./scripts/windows-webhook-https.ps1 -Cleanup
 
   # Trait matrix: the tool/schema core and the `Client` feature must build
   # WITHOUT the `Server` trait, i.e. without swift-nio / swift-crypto /
