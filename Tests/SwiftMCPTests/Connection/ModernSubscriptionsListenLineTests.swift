@@ -18,7 +18,7 @@ extension ModernSubscriptionsListenTests {
         defer {
             LoopbackTeardown.run {
                 await proxy.disconnect()
-                relay.stop()
+                await relay.stop()
             }
         }
         try await proxy.establishConnection(clientName: "tester", clientVersion: "1")

@@ -69,7 +69,7 @@ extension MCPServerProxy {
             sessionID = UUID().uuidString
             // Talk to the embedded server over JSONFoundation's in-memory loopback
             // pair — no OS pipes — with the same peer driving the client end.
-            let loopback = InProcessServerLoopback(server: server)
+            let loopback = InProcessServerLoopback(server: server, shutdownGrace: inProcessShutdownGrace)
             loopback.start()
             inProcessLoopback = loopback
             await startLinePeer(transport: loopback.clientTransport)
@@ -101,7 +101,11 @@ extension MCPServerProxy {
         )
     }
 
-    /// Disconnects from the MCP server.
+    /// Disconnects from the MCP server and cancels in-process handlers.
+    /// Waits up to five seconds for cooperative handlers to finish. If this
+    /// caller is cancelled, cancellation is still requested but waiting ends
+    /// early. Neither caller cancellation nor grace expiry proves quiescence;
+    /// handlers that ignore cancellation may continue running.
     public func disconnect() async {
         connectedSessionGeneration = nil
         isDisconnecting = true
@@ -119,21 +123,31 @@ extension MCPServerProxy {
         httpSession = nil
         endpointURL = nil
 
-        switch config {
-        case .stdio, .stdioHandles, .tcp, .unix:
-            // Closing the peer fails its in-flight requests and tears down the
-            // transport it owns (which stops the underlying connection).
-            await linePeer?.close()
-            linePeer = nil
-            lineTransport = nil
-            inProcessLoopback?.stop()
-            inProcessLoopback = nil
-        case .sse:
-            break
+        let peer = linePeer
+        linePeer = nil
+        lineTransport = nil
+        if let loopback = inProcessLoopback {
+            retiringLoopbacks.append(loopback)
         }
-
+        inProcessLoopback = nil
         sessionID = nil
         subscribedResourceURIs = []
+        let retiring = retiringLoopbacks
+
+        await peer?.close()
+        for loopback in retiring {
+            let result = await loopback.stop()
+            if result.canRetire {
+                retiringLoopbacks.removeAll { $0 === loopback }
+            }
+            if !result.quiet {
+                let reason = result.expired ? "shutdown grace expired" : "waiting caller cancelled"
+                logger.warning("""
+                    In-process shutdown: \(reason); \(result.remainingHandlers) handlers remain,
+                    read loop running: \(result.readLoopRunning)
+                    """)
+            }
+        }
     }
 
     /// Drives a line-based transport (stdio / TCP / in-process) through the shared
