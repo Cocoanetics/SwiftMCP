@@ -93,7 +93,8 @@ private struct LineClient {
     }
 
     func stop() {
-        loopback.stop()
+        let loopback = self.loopback
+        LoopbackTeardown.run { _ = await loopback.stop() }
     }
 
     @discardableResult

@@ -109,10 +109,10 @@ private final class LateProbeRelay: @unchecked Sendable {
         ]
     }
 
-    func stop() {
+    func stop() async {
         tasks.forEach { $0.cancel() }
         clientTransport.close()
-        loopback.stop()
+        _ = await loopback.stop()
     }
 }
 
@@ -196,7 +196,7 @@ struct InProcessLoopbackNotificationTests {
         try await expectUpdatesOnlyWhileSubscribed(proxy, to: Self.updates[0], server: server, recorder: recorder)
 
         await proxy.disconnect()
-        relay.stop()
+        await relay.stop()
     }
 
     /// Reports a resource as updated before, during and after a subscription,

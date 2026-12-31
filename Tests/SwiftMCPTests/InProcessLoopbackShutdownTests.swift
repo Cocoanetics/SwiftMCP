@@ -27,6 +27,7 @@ private actor ShutdownServer {
 
     func setProxy(_ proxy: MCPServerProxy?) { self.proxy = proxy }
 
+    /// Sleeps until cancellation and records completion.
     @MCPTool
     func cooperative() async {
         started = true
@@ -34,6 +35,7 @@ private actor ShutdownServer {
         ended = true
     }
 
+    /// Waits for an explicit release, ignoring cancellation.
     @MCPTool
     func stubborn() async {
         started = true
@@ -42,6 +44,7 @@ private actor ShutdownServer {
         ended = true
     }
 
+    /// Disconnects its own proxy from the handler.
     @MCPTool
     func selfDisconnect() async {
         started = true
@@ -50,6 +53,7 @@ private actor ShutdownServer {
         ended = true
     }
 
+    /// Disconnects its own proxy from a detached task.
     @MCPTool
     func detachedSelfDisconnect() async {
         started = true
