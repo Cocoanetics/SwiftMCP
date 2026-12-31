@@ -135,10 +135,10 @@ final class ReorderingListenRelay: @unchecked Sendable {
         lock.withLock { listens }
     }
 
-    func stop() {
+    func stop() async {
         tasks.forEach { $0.cancel() }
         clientTransport.close()
-        loopback.stop()
+        _ = await loopback.stop()
     }
 
     private func isListen(_ message: JSONRPCMessage) -> Bool {
