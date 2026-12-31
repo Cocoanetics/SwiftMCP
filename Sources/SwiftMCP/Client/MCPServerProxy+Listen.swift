@@ -126,18 +126,31 @@ extension MCPServerProxy {
             throw MCPServerProxyError.communicationError("subscriptions/listen was not started")
         }
         let timeout = listenAcknowledgementTimeout
-        Task { [weak self] in
-            try? await Task.sleep(nanoseconds: timeout)
-            await self?.completeListenAcknowledgement(
-                generation: generation,
-                result: .failure(MCPServerProxyError.communicationError(
-                    "Timed out waiting for subscriptions/listen acknowledgement"
-                ))
-            )
+        if listenAcknowledgementTimers[generation] == nil {
+            listenAcknowledgementTimers[generation] = Task { [weak self] in
+                do { try await Task.sleep(nanoseconds: timeout) } catch { return }
+                await self?.listenAcknowledgementTimedOut(generation)
+            }
         }
         return try await withCheckedThrowingContinuation { continuation in
             listenAcknowledgementWaiters[generation, default: []].append(continuation)
         }
+    }
+
+    private func listenAcknowledgementTimedOut(_ generation: Int) {
+        guard !Task.isCancelled else { return }
+        completeListenAcknowledgement(
+            generation: generation,
+            result: .failure(MCPServerProxyError.communicationError(
+                "Timed out waiting for subscriptions/listen acknowledgement"
+            ))
+        )
+    }
+
+    private func removeListenWaiters(_ generation: Int) -> [CheckedContinuation<ListenAcknowledgement, Error>] {
+        let waiters = listenAcknowledgementWaiters.removeValue(forKey: generation) ?? []
+        listenAcknowledgementTimers.removeValue(forKey: generation)?.cancel()
+        return waiters
     }
 
     /// Records a `notifications/subscriptions/acknowledged` for one of our listen requests.
@@ -169,7 +182,8 @@ extension MCPServerProxy {
     ) {
         guard generation == listenGeneration, listenAcknowledgementResults[generation] == nil else { return }
         listenAcknowledgementResults = [generation: result]
-        if let waiters = listenAcknowledgementWaiters.removeValue(forKey: generation), !waiters.isEmpty {
+        let waiters = removeListenWaiters(generation)
+        if !waiters.isEmpty {
             for continuation in waiters {
                 switch result {
                 case .success(let filter):
@@ -184,7 +198,7 @@ extension MCPServerProxy {
 
     private func failListenAcknowledgements(upTo generation: Int, with error: Error) {
         for waiting in listenAcknowledgementWaiters.keys where waiting <= generation {
-            for continuation in listenAcknowledgementWaiters.removeValue(forKey: waiting) ?? [] {
+            for continuation in removeListenWaiters(waiting) {
                 continuation.resume(throwing: error)
             }
         }
@@ -271,9 +285,10 @@ extension MCPServerProxy {
             // A server that never acknowledges must not hold back every later
             // filter: after the timeout the next listen supersedes this one.
             let timeout = listenAcknowledgementTimeout
-            Task { [weak self] in
-                try? await Task.sleep(nanoseconds: timeout)
-                await self?.releaseLineListenTurn(heldBy: generation)
+            lineListenTurnTimer?.cancel()
+            lineListenTurnTimer = Task { [weak self] in
+                do { try await Task.sleep(nanoseconds: timeout) } catch { return }
+                await self?.lineListenTurnTimedOut(generation)
             }
         }
     }
@@ -298,10 +313,17 @@ extension MCPServerProxy {
         }
     }
 
+    private func lineListenTurnTimedOut(_ generation: Int) {
+        guard !Task.isCancelled else { return }
+        releaseLineListenTurn(heldBy: generation)
+    }
+
     /// Lets the next line listen go out once `generation` was acknowledged,
     /// answered, or cancelled.
     private func releaseLineListenTurn(heldBy generation: Int) {
         guard lineListenAwaitingAcknowledgement == generation else { return }
+        lineListenTurnTimer?.cancel()
+        lineListenTurnTimer = nil
         lineListenAwaitingAcknowledgement = nil
         let waiters = lineListenTurnWaiters
         lineListenTurnWaiters = []

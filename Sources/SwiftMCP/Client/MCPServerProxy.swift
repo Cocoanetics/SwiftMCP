@@ -197,6 +197,8 @@ public final actor MCPServerProxy {
     /// The task holding the modern `subscriptions/listen` request open, and the
     /// generation that invalidates superseded ones (`MCPServerProxy+Listen.swift`).
     internal var listenTask: Task<Void, Never>?
+    internal var listenAcknowledgementTimers: [Int: Task<Void, Never>] = [:]
+    internal var lineListenTurnTimer: Task<Void, Never>?
     internal var listenGeneration: Int = 0
     /// Waiters must not follow a successor across an explicit cancellation.
     internal var listenCancellationGeneration: Int = 0
@@ -292,6 +294,8 @@ public final actor MCPServerProxy {
     /// The in-process server runner for `.stdioHandles`, retained so its loopback
     /// server end keeps running and can be torn down on `disconnect`.
     internal var inProcessLoopback: InProcessServerLoopback?
+    internal var retiringLoopbacks: [InProcessServerLoopback] = []
+    internal var inProcessShutdownGrace: TimeInterval = 5
     internal var endpointContinuation: CheckedContinuation<URL, Error>?
     /// The first general GET attempt's outcome, retained if it beats the waiter.
     internal var generalSSEResult: Result<Void, Error>?
